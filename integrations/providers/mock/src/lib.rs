@@ -6,6 +6,9 @@ use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
 pub struct Echo;
 #[async_trait]
 impl ModelProvider for Echo {
+    fn stream_support(&self) -> toma_model::StreamSupport {
+        toma_model::StreamSupport::Text
+    }
     async fn stream(
         &self,
         request: ModelRequest<'_>,

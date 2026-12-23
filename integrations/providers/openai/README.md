@@ -9,3 +9,11 @@
 `run_stream` 使用同一个固定端点和模型，发送 stream 请求。实现按 SSE 事件边界处理字节流，支持跨网络块的 Unicode 文本、CRLF 和单个函数的分段参数。文本由 DeltaSink 逐段接收。函数参数仅在适配器内合并，在收到合法 finish_reason 和 [DONE] 后才提交给运行时。不支持多个选择、并行工具调用、拒答、截断和混合文本工具结果。连接提前关闭、错误结果和超过 4 MiB 的流不会被接受为完整回复。
 
 [协议夹具测试](src/stream.rs)覆盖任意分块、工具参数拼接和未完成流。未使用真实 API 凭证。参考[函数调用流](https://developers.openai.com/api/docs/guides/function-calling?api-mode=chat)和[Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
+
+## 完成额度与请求检查
+
+`OpenAi::new(model, key)?.max_completion_tokens(512)?` 会在普通和流式两种请求中附带 max_completion_tokens，禁止使用零。默认不发送该字段。配置仅在内存中构造，示例和测试未发出付费请求。使用前需核对具体模型是否支持该字段及其额度。参见[创建 Chat Completion 的参数](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)。
+
+该适配器声明 StreamSupport::TextAndTools。函数名只接受 1 到 64 个 ASCII 字母、数字、下划线或连字符，参数 Schema 必须明确为 object。使用标量参数的本地 Rust 工具需先将参数包装为结构体。完整回复和 SSE 均拒绝多个选择、混合内容、旧式 function_call 和非文本音频。
+
+配置了 Runtime 的估算器时，输入预算会至少预留适配器声明的完成额度。运行时只负责估算，实际分词、计费与供应商响应仍须在受权环境核对。

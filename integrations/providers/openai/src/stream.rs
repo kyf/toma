@@ -14,11 +14,12 @@ struct Function {
 }
 impl Function {
     fn start(call: &Value) -> Result<Self> {
-        if call["type"] != "function" {
+        let name = required(&call["function"]["name"])?;
+        if call["type"] != "function" || !super::function_name(name) {
             return Err(Error::Protocol);
         }
         Ok(Self {
-            name: required(&call["function"]["name"])?.into(),
+            name: name.into(),
             id: required(&call["id"])?.into(),
             arguments: String::new(),
         })
@@ -69,6 +70,7 @@ impl Completion {
             || !delta.is_object()
             || (!delta["role"].is_null() && delta["role"] != "assistant")
             || !delta["refusal"].is_null()
+            || !delta["audio"].is_null()
             || !delta["function_call"].is_null()
         {
             return Err(Error::Protocol);

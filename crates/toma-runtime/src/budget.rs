@@ -2,7 +2,7 @@
 use crate::{AgentDefinition, Journal, Runtime};
 use serde::Deserialize;
 use toma_core::{Error, EventKind, Result, ToolSpec, Turn};
-use toma_model::{ModelProvider, ModelRequest};
+use toma_model::{ModelProvider, ModelRequest, StreamSupport};
 
 /// The reserve reduces the input allowance. It does not cap generated output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -87,9 +87,22 @@ impl ModelBinding {
         history: &'a [Turn],
         journal: &mut Journal<'_>,
     ) -> Result<ModelRequest<'a>> {
+        if !tools.is_empty() && !self.provider.capabilities().tool_calling {
+            return Err(Error::UnsupportedModel);
+        }
+        if journal.previews.is_some() {
+            match self.provider.stream_support() {
+                StreamSupport::Unsupported => return Err(Error::UnsupportedModel),
+                StreamSupport::Text if !tools.is_empty() => return Err(Error::UnsupportedModel),
+                _ => {}
+            }
+        }
         let byte_limit = def.max_context_bytes.unwrap_or(usize::MAX);
         let selected = if let Some(counter) = &self.counter {
-            let budget = counter.budget.tighten(def.token_budget);
+            let mut budget = counter.budget.tighten(def.token_budget);
+            if let Some(limit) = self.provider.max_output_tokens() {
+                budget.reserve_output = budget.reserve_output.max(limit.get() as usize);
+            }
             let input_limit = budget
                 .window
                 .checked_sub(budget.reserve_output)

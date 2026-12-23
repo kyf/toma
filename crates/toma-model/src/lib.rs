@@ -7,6 +7,15 @@ pub struct ModelCapabilities {
     pub tool_calling: bool,
 }
 
+/// Explicit opt-in. A model can support functions without streaming them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StreamSupport {
+    #[default]
+    Unsupported,
+    Text,
+    TextAndTools,
+}
+
 pub struct ModelRequest<'a> {
     pub instructions: &'a str,
     pub history: &'a [Turn],
@@ -31,7 +40,14 @@ pub trait ModelProvider: Send + Sync {
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities::default()
     }
-    /// Opt in by implementing stream. Never convert a failed stream into a second model request.
+    fn stream_support(&self) -> StreamSupport {
+        StreamSupport::Unsupported
+    }
+    /// Explicit upper bound requested from the provider, if configured.
+    fn max_output_tokens(&self) -> Option<std::num::NonZeroU32> {
+        None
+    }
+    /// Declare stream_support as well. Never retry a failed stream as a second model request.
     async fn stream(
         &self,
         _request: ModelRequest<'_>,

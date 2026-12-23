@@ -2,7 +2,7 @@
 mod stream;
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{num::NonZeroU32, time::Duration};
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
 use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
 
@@ -10,6 +10,7 @@ pub struct OpenAi {
     client: reqwest::Client,
     model: String,
     key: String,
+    max_completion_tokens: Option<NonZeroU32>,
 }
 impl OpenAi {
     pub fn new(model: impl Into<String>, key: impl Into<String>) -> Result<Self> {
@@ -21,13 +22,51 @@ impl OpenAi {
             .https_only(true)
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
             .build()
             .map_err(|_| Error::Model)?;
-        Ok(Self { client, model, key })
+        Ok(Self {
+            client,
+            model,
+            key,
+            max_completion_tokens: None,
+        })
+    }
+    /// Set a provider-side completion limit for ordinary and streamed requests.
+    pub fn max_completion_tokens(mut self, limit: u32) -> Result<Self> {
+        self.max_completion_tokens = Some(
+            NonZeroU32::new(limit).ok_or_else(|| Error::Config("zero completion limit".into()))?,
+        );
+        Ok(self)
+    }
+
+    fn body(&self, req: ModelRequest<'_>, stream: bool) -> Result<Value> {
+        let mut body = encode(&self.model, req)?;
+        if let Some(limit) = self.max_completion_tokens {
+            body["max_completion_tokens"] = json!(limit.get());
+        }
+        if stream {
+            body["stream"] = json!(true);
+        }
+        Ok(body)
     }
 }
 
+fn function_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
 fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
+    if req
+        .tools
+        .iter()
+        .any(|t| !function_name(&t.name) || t.input_schema["type"] != "object")
+    {
+        return Err(Error::UnsupportedModel);
+    }
     let mut messages = vec![];
     if !req.instructions.is_empty() {
         messages.push(json!({"role":"developer","content":req.instructions}));
@@ -53,9 +92,23 @@ fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
 }
 
 fn decode(reply: Value) -> Result<Reply> {
-    let choice = &reply["choices"][0];
+    if reply.get("error").is_some() {
+        return Err(Error::Model);
+    }
+    let [choice] = reply["choices"]
+        .as_array()
+        .ok_or(Error::Protocol)?
+        .as_slice()
+    else {
+        return Err(Error::Protocol);
+    };
     let message = &choice["message"];
-    if message["role"] != "assistant" || !message["refusal"].is_null() {
+    if choice.get("index").is_some_and(|index| index != 0)
+        || message["role"] != "assistant"
+        || !message["refusal"].is_null()
+        || !message["function_call"].is_null()
+        || !message["audio"].is_null()
+    {
         return Err(Error::Protocol);
     }
     match choice["finish_reason"].as_str() {
@@ -75,7 +128,7 @@ fn decode(reply: Value) -> Result<Reply> {
                 return Err(Error::Protocol);
             };
             if call["type"] != "function"
-                || message["content"].as_str().is_some_and(|s| !s.is_empty())
+                || !(message["content"].is_null() || message["content"] == "")
             {
                 return Err(Error::Protocol);
             }
@@ -89,12 +142,12 @@ fn decode(reply: Value) -> Result<Reply> {
             Ok(Reply::Call(ToolCall {
                 id: call["id"]
                     .as_str()
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| !s.trim().is_empty())
                     .ok_or(Error::Protocol)?
                     .into(),
                 name: function["name"]
                     .as_str()
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| function_name(s))
                     .ok_or(Error::Protocol)?
                     .into(),
                 arguments,
@@ -123,13 +176,18 @@ impl OpenAi {
 
 #[async_trait]
 impl ModelProvider for OpenAi {
+    fn stream_support(&self) -> toma_model::StreamSupport {
+        toma_model::StreamSupport::TextAndTools
+    }
+    fn max_output_tokens(&self) -> Option<NonZeroU32> {
+        self.max_completion_tokens
+    }
     async fn stream(
         &self,
         request: ModelRequest<'_>,
         sink: &mut dyn DeltaSink,
     ) -> Result<StreamEnd> {
-        let mut body = encode(&self.model, request)?;
-        body["stream"] = json!(true);
+        let body = self.body(request, true)?;
         let mut response = self.post(&body).await?;
         let is_sse = response
             .headers()
@@ -152,7 +210,7 @@ impl ModelProvider for OpenAi {
         toma_model::ModelCapabilities { tool_calling: true }
     }
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
-        let body = encode(&self.model, request)?;
+        let body = self.body(request, false)?;
         let mut response = self.post(&body).await?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Error::Model)? {
@@ -210,5 +268,82 @@ mod tests {
             ),
             Ok(Reply::Final(json!("hello")))
         );
+    }
+
+    #[test]
+    fn output_limit_is_opt_in_and_shared_by_both_modes() {
+        let req = || ModelRequest {
+            instructions: "x",
+            history: &[],
+            tools: &[],
+        };
+        let provider = OpenAi::new("fixture", "unused").unwrap();
+        assert!(
+            provider
+                .body(req(), false)
+                .unwrap()
+                .get("max_completion_tokens")
+                .is_none()
+        );
+        let provider = provider.max_completion_tokens(128).unwrap();
+        assert_eq!(provider.max_output_tokens().unwrap().get(), 128);
+        for stream in [false, true] {
+            let body = provider.body(req(), stream).unwrap();
+            assert_eq!(body["max_completion_tokens"], 128);
+            assert_eq!(body.get("stream").is_some(), stream);
+        }
+        assert!(provider.max_completion_tokens(0).is_err());
+    }
+    #[test]
+    fn only_supported_function_shapes_can_be_sent() {
+        for (name, kind) in [
+            ("space name", "object"),
+            ("lookup", "integer"),
+            ("客户", "object"),
+        ] {
+            let tool = toma_core::ToolSpec {
+                name: name.into(),
+                description: "".into(),
+                input_schema: json!({"type":kind}),
+            };
+            assert_eq!(
+                encode(
+                    "fixture",
+                    ModelRequest {
+                        instructions: "",
+                        history: &[],
+                        tools: &[tool]
+                    }
+                ),
+                Err(Error::UnsupportedModel)
+            );
+        }
+    }
+    #[test]
+    fn rejects_extra_choices_mixed_or_legacy_results() {
+        let ok =
+            json!({"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}});
+        assert_eq!(decode(json!({"choices":[ok,ok]})), Err(Error::Protocol));
+        assert_eq!(
+            decode(json!({"choices":[ok],"error":{}})),
+            Err(Error::Model)
+        );
+        for key in ["audio", "function_call"] {
+            let mut legacy = ok.clone();
+            legacy["message"][key] = json!({});
+            assert_eq!(decode(json!({"choices":[legacy]})), Err(Error::Protocol));
+        }
+        let mut wrong = ok;
+        wrong["index"] = json!(1);
+        assert_eq!(decode(json!({"choices":[wrong]})), Err(Error::Protocol));
+        for (name, id, content) in [
+            ("lookup", " ", Value::Null),
+            ("invalid name", "c", Value::Null),
+            ("lookup", "c", json!([])),
+        ] {
+            let choice = json!({"index":0,"finish_reason":"tool_calls","message":{"role":"assistant",
+                "content":content,"tool_calls":[{"type":"function","id":id,"function":{"name":name,"arguments":"{}"}}]}});
+            assert_eq!(decode(json!({"choices":[choice]})), Err(Error::Protocol));
+        }
     }
 }

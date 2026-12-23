@@ -4,7 +4,9 @@ pub use toma_communication as communication;
 pub use toma_core::*;
 pub use toma_engine::{Strategy, ToolLoop};
 pub use toma_macros::tool;
-pub use toma_model::{DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, StreamEnd};
+pub use toma_model::{
+    DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, StreamEnd, StreamSupport,
+};
 pub use toma_policy::Policy;
 pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,

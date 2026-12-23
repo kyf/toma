@@ -305,9 +305,6 @@ impl Runtime {
             }
             match action {
                 Action::CallModel => {
-                    if !specs.is_empty() && !model.provider.capabilities().tool_calling {
-                        return Err(Error::UnsupportedModel);
-                    }
                     let request = model.request(def, &instructions, &specs, &history, journal)?;
                     // Counting and observation are synchronous host callbacks.
                     if cancel.is_cancelled() || journal.previews.is_some_and(Sender::is_closed) {

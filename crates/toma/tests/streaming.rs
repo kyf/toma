@@ -76,6 +76,9 @@ async fn slow_reader_backpressures_until_timeout() {
 struct Interrupted;
 #[async_trait]
 impl ModelProvider for Interrupted {
+    fn stream_support(&self) -> toma::StreamSupport {
+        toma::StreamSupport::Text
+    }
     async fn generate(&self, _: ModelRequest<'_>) -> Result<Reply> {
         panic!("stream failure must never fall back")
     }
@@ -184,6 +187,9 @@ async fn unsupported_streaming_fails_without_generating() {
 struct StreamTool(bool);
 #[async_trait]
 impl ModelProvider for StreamTool {
+    fn stream_support(&self) -> toma::StreamSupport {
+        toma::StreamSupport::TextAndTools
+    }
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities { tool_calling: true }
     }
@@ -242,4 +248,78 @@ async fn only_complete_unmixed_calls_enter_the_tool_loop() {
             assert!(rx.recv().await.is_none());
         }
     }
+}
+
+struct Limited {
+    support: StreamSupport,
+    limit: u32,
+}
+#[async_trait]
+impl ModelProvider for Limited {
+    fn stream_support(&self) -> StreamSupport {
+        self.support
+    }
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities { tool_calling: true }
+    }
+    fn max_output_tokens(&self) -> Option<std::num::NonZeroU32> {
+        std::num::NonZeroU32::new(self.limit)
+    }
+    async fn generate(&self, _: ModelRequest<'_>) -> Result<Reply> {
+        Ok(Reply::Final(json!("ok")))
+    }
+    async fn stream(&self, _: ModelRequest<'_>, _: &mut dyn DeltaSink) -> Result<StreamEnd> {
+        panic!("incompatible stream must not reach provider")
+    }
+}
+
+#[tokio::test]
+async fn stream_support_is_checked_before_counting_or_dispatch() {
+    let agent = Agent::builder("x").tool("increment").build().unwrap();
+    for support in [StreamSupport::Unsupported, StreamSupport::Text] {
+        let rt = Runtime::new(Limited { support, limit: 4 })
+            .tool(increment())
+            .unwrap()
+            .token_counter("default", 32, 2, |_| panic!("unexpected estimation"))
+            .unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let report = rt
+            .run_stream(&agent, &scope(), "x", &Cancellation::default(), tx)
+            .await;
+        assert_eq!(report.output, Err(Error::UnsupportedModel));
+        assert!(rx.recv().await.is_none());
+        terminal(&report, RunStatus::Failed);
+    }
+}
+#[tokio::test]
+async fn provider_completion_limit_is_a_floor_for_input_reservation() {
+    let rt = Runtime::new(Limited {
+        support: StreamSupport::TextAndTools,
+        limit: 8,
+    })
+    .token_counter("default", 16, 3, |_| Ok(8))
+    .unwrap();
+    let report = rt.run(&agent(), &scope(), "ok").await;
+    assert_eq!(report.output, Ok(json!("ok")));
+    assert!(report.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::TokensEstimated {
+            input: 8,
+            reserve_output: 8,
+            window: 16
+        }
+    )));
+    let smaller = Agent::builder("x").token_budget(15, 2).build().unwrap();
+    let (tx, _rx) = mpsc::channel(1);
+    assert_eq!(
+        rt.run_stream(&smaller, &scope(), "small", &Cancellation::default(), tx)
+            .await
+            .output,
+        Err(Error::ContextLimit)
+    );
+    let stricter = Agent::builder("x").token_budget(16, 9).build().unwrap();
+    assert_eq!(
+        rt.run(&stricter, &scope(), "small").await.output,
+        Err(Error::ContextLimit)
+    );
 }
