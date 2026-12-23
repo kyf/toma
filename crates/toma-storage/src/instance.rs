@@ -1,4 +1,4 @@
-//! Versioned root-instance snapshots between successful exchanges.
+//! Versioned root-instance snapshots with a single durable event slot.
 use super::{MAX_CHECKPOINT_BYTES, valid};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,7 @@ impl InstanceKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstancePhase {
     Sleeping,
+    Queued,
     Processing,
     Closed,
 }
@@ -55,6 +56,33 @@ pub struct Exchange {
     pub answer: Value,
 }
 
+/// The first inbox format retains all IDs and refuses new events at capacity.
+pub const MAX_EVENT_IDS: usize = 1024;
+pub const MAX_EVENT_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeliveryStatus {
+    Queued,
+    Processing,
+    Completed,
+    Failed,
+    Withdrawn,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    id: String,
+    input: String,
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    id: String,
+    status: DeliveryStatus,
+}
+
 pub enum InstanceCommand {
     Create {
         name: String,
@@ -63,6 +91,13 @@ pub enum InstanceCommand {
         steps: u32,
         max_pairs: usize,
     },
+    Enqueue {
+        id: String,
+        input: String,
+    },
+    ClaimEvent {
+        id: String,
+    },
     Claim,
     Park {
         remaining: u32,
@@ -70,6 +105,23 @@ pub enum InstanceCommand {
         exchange: Option<Exchange>,
     },
     Close,
+}
+
+fn valid_event(id: &str, input: &str) -> bool {
+    valid(id) && input.len() <= MAX_EVENT_BYTES
+}
+
+impl InstanceCommand {
+    /// Bound both fields before copying untrusted input into an owned command.
+    pub fn enqueue(id: &str, input: &str) -> Result<Self> {
+        if !valid_event(id, input) {
+            return Err(Error::InvalidInput);
+        }
+        Ok(Self::Enqueue {
+            id: id.into(),
+            input: input.into(),
+        })
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +137,73 @@ struct Record {
     revision: u64,
     phase: InstancePhase,
     history: Vec<Exchange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending: Option<Pending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    receipts: Vec<Receipt>,
+}
+
+impl Record {
+    fn valid_inbox(&self) -> bool {
+        let count = self.receipts.len() + usize::from(self.pending.is_some());
+        if count > MAX_EVENT_IDS || self.format != if count == 0 { 1 } else { 2 } {
+            return false;
+        }
+        // Enqueue adds one revision beyond a normal two-transition turn.
+        let Some(base) = self.revision.checked_sub(count as u64) else {
+            return false;
+        };
+        if base == 0
+            || base.is_multiple_of(2)
+                != matches!(
+                    self.phase,
+                    InstancePhase::Processing | InstancePhase::Closed
+                )
+        {
+            return false;
+        }
+        let finished = (base - 1) / 2;
+        let mut ids = std::collections::HashSet::new();
+        let mut delivered = 0;
+        let mut failed = 0;
+        for (index, receipt) in self.receipts.iter().enumerate() {
+            if !valid(&receipt.id) || !ids.insert(&receipt.id) {
+                return false;
+            }
+            match receipt.status {
+                DeliveryStatus::Completed => delivered += 1,
+                DeliveryStatus::Failed => failed += 1,
+                DeliveryStatus::Withdrawn
+                    if self.phase == InstancePhase::Closed && index + 1 == self.receipts.len() => {}
+                _ => return false,
+            }
+        }
+        if delivered + failed > finished
+            || self.history.len() as u64 + failed > finished
+            || (delivered > 0 && self.phase != InstancePhase::Closed && self.history.is_empty())
+        {
+            return false;
+        }
+        match &self.pending {
+            Some(p) => {
+                matches!(
+                    self.phase,
+                    InstancePhase::Queued | InstancePhase::Processing
+                ) && self.remaining > 0
+                    && valid_event(&p.id, &p.input)
+                    && !ids.contains(&p.id)
+            }
+            None => self.phase != InstancePhase::Queued,
+        }
+    }
+    fn acknowledge(&mut self, status: DeliveryStatus) {
+        if let Some(pending) = self.pending.take() {
+            self.receipts.push(Receipt {
+                id: pending.id,
+                status,
+            });
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -125,8 +244,47 @@ impl InstanceState {
     pub fn history(&self) -> &[Exchange] {
         &self.0.history
     }
+    /// Only for the authenticated host. The queued body is sensitive.
+    pub fn pending_event(&self) -> Option<(&str, &str)> {
+        self.0
+            .pending
+            .as_ref()
+            .map(|p| (p.id.as_str(), p.input.as_str()))
+    }
+    pub fn delivery_status(&self, id: &str) -> Option<DeliveryStatus> {
+        if self.0.pending.as_ref().is_some_and(|p| p.id == id) {
+            return Some(if self.phase() == InstancePhase::Processing {
+                DeliveryStatus::Processing
+            } else {
+                DeliveryStatus::Queued
+            });
+        }
+        self.0
+            .receipts
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| r.status)
+    }
     pub fn belongs_to(&self, key: &InstanceKey) -> Result<bool> {
         Ok(self.0.key == key.encoded()?)
+    }
+
+    /// Check that taking the slot changed only the phase and revision.
+    pub fn is_claim_of(&self, previous: &Self) -> bool {
+        let (a, b) = (&self.0, &previous.0);
+        a.phase == InstancePhase::Processing
+            && matches!(b.phase, InstancePhase::Sleeping | InstancePhase::Queued)
+            && Some(a.revision) == b.revision.checked_add(1)
+            && a.format == b.format
+            && a.key == b.key
+            && a.name == b.name
+            && a.version == b.version
+            && a.expires_at_ms == b.expires_at_ms
+            && a.remaining == b.remaining
+            && a.max_pairs == b.max_pairs
+            && a.history == b.history
+            && a.pending == b.pending
+            && a.receipts == b.receipts
     }
 
     pub fn advance(
@@ -171,6 +329,42 @@ impl InstanceState {
                     revision,
                     phase: InstancePhase::Sleeping,
                     history: Vec::new(),
+                    pending: None,
+                    receipts: Vec::new(),
+                }
+            }
+            (Some(old), InstanceCommand::Enqueue { id, input }) => {
+                if !valid_event(&id, &input) {
+                    return Err(Error::InvalidInput);
+                }
+                if old.delivery_status(&id).is_some() {
+                    return Err(Error::Conflict);
+                }
+                if old.phase() == InstancePhase::Closed {
+                    return Err(Error::InvalidTransition);
+                }
+                if old.remaining() == 0 {
+                    return Err(Error::StepLimit);
+                }
+                if old.phase() != InstancePhase::Sleeping || old.0.receipts.len() >= MAX_EVENT_IDS {
+                    return Err(Error::Full);
+                }
+                Record {
+                    format: 2,
+                    revision,
+                    phase: InstancePhase::Queued,
+                    pending: Some(Pending { id, input }),
+                    ..old.0.clone()
+                }
+            }
+            (Some(old), InstanceCommand::ClaimEvent { id })
+                if old.phase() == InstancePhase::Queued
+                    && old.delivery_status(&id) == Some(DeliveryStatus::Queued) =>
+            {
+                Record {
+                    revision,
+                    phase: InstancePhase::Processing,
+                    ..old.0.clone()
                 }
             }
             (Some(old), InstanceCommand::Claim)
@@ -201,6 +395,16 @@ impl InstanceState {
                     max_pairs,
                     ..old.0.clone()
                 };
+                if let (Some(p), Some(pair)) = (&record.pending, &exchange)
+                    && p.input != pair.user
+                {
+                    return Err(Error::InvalidTransition);
+                }
+                record.acknowledge(if exchange.is_some() {
+                    DeliveryStatus::Completed
+                } else {
+                    DeliveryStatus::Failed
+                });
                 if let Some(exchange) = exchange {
                     record.history.push(exchange);
                 }
@@ -209,21 +413,27 @@ impl InstanceState {
                     .drain(..record.history.len().saturating_sub(max_pairs));
                 record
             }
-            (Some(old), InstanceCommand::Close) if old.phase() == InstancePhase::Sleeping => {
-                Record {
+            (Some(old), InstanceCommand::Close)
+                if matches!(old.phase(), InstancePhase::Sleeping | InstancePhase::Queued) =>
+            {
+                let mut record = Record {
                     revision,
                     phase: InstancePhase::Closed,
                     remaining: 0,
                     history: Vec::new(),
                     ..old.0.clone()
-                }
+                };
+                record.acknowledge(DeliveryStatus::Withdrawn);
+                record
             }
             _ => return Err(Error::InvalidTransition),
         };
         let next = Self(record);
         let bytes = next.encode()?;
         // Leave space for larger revisions and the longer Processing phase.
-        if next.phase() == InstancePhase::Sleeping && bytes.len() > MAX_CHECKPOINT_BYTES - 64 {
+        if (next.phase() == InstancePhase::Sleeping && bytes.len() > MAX_CHECKPOINT_BYTES - 64)
+            || (next.phase() == InstancePhase::Queued && bytes.len() > MAX_CHECKPOINT_BYTES - 256)
+        {
             return Err(Error::ContextLimit);
         }
         if Self::decode(key, &bytes)
@@ -247,7 +457,7 @@ impl InstanceState {
             return Err(Error::Storage);
         }
         let r: Record = serde_json::from_slice(bytes).map_err(|_| Error::Storage)?;
-        if r.format != 1
+        if !r.valid_inbox()
             || r.key != key.encoded()?
             || r.revision == 0
             || !valid(&r.name)
@@ -255,7 +465,6 @@ impl InstanceState {
             || r.expires_at_ms == 0
             || !(1..=1024).contains(&r.max_pairs)
             || r.history.len() > r.max_pairs
-            || (r.phase == InstancePhase::Sleeping) == r.revision.is_multiple_of(2)
             || (r.phase == InstancePhase::Processing && r.remaining == 0)
             || (r.phase == InstancePhase::Closed && (r.remaining != 0 || !r.history.is_empty()))
         {

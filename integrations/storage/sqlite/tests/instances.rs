@@ -332,3 +332,6 @@ async fn oversized_success_is_not_delivered_but_steps_are_accounted() {
     assert!(state.history().is_empty());
     assert_eq!(state.phase(), InstancePhase::Sleeping);
 }
+
+#[path = "instances/inbox.rs"]
+mod inbox;

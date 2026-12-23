@@ -305,5 +305,6 @@ pub trait RunStore: Send + Sync {
 
 mod instance;
 pub use instance::{
-    Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState, InstanceStore,
+    DeliveryStatus, Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState,
+    InstanceStore, MAX_EVENT_BYTES, MAX_EVENT_IDS,
 };

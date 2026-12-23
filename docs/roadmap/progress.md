@@ -89,9 +89,16 @@
 - 新增六项测试，验证跨连接竞争、重开恢复、模板与权限变化、过期、超限结果、处理中断不重放。cargo test --locked -p toma-storage-sqlite 合计 18 项通过。bash scripts/check.sh 共 117 项测试、十个离线示例、CLI 及文档检查通过。[示例](../../examples/sleeping-instance/README.md)展示两次重开后保留两轮、剩余两步。
 - 当前由宿主显式唤醒。处理中途退出会留下 Processing，自动接管和多步回放尚未提供。租户并发额度只在单进程内实施。
 
+## 2026-12-23 · 长期实例的持久收件与去重
+
+- [0e46a7e 的推送检查](https://github.com/kyf/toma/actions/runs/51361317266)通过。首次 enqueue_event 将格式 1 升级到格式 2。宿主凭实例、修订号与事件 ID 调用 deliver_event，只执行落盘正文。单一事务提交问答、剩余步骤与交付状态。普通唤醒不能跳过待处理事件。
+- [新增六项测试](../../integrations/storage/sqlite/tests/instances/inbox.rs)。重开后两个连接并发竞争，模型调用一次。在模型已开始后丢弃投递任务，重开后保持 Processing，再次投递没有触发模型。还验证了内存与 SQLite 行为一致、权限与版本、到期、超限、重复 ID、错误快照和旧格式升级。
+- cargo test --locked -p toma-storage-sqlite 共 24 项通过。bash scripts/check.sh 本地通过，共 123 项测试、十个离线示例、CLI 和严格文档检查。[示例](../../examples/sleeping-instance/README.md)重开数据库后使用事件 ID 取得第二轮正文，保留两轮问答及剩余两步。
+- 当前仅支持宿主显式投递，单实例同时容纳一个待处理事件，终身保留至多 1024 个事件 ID。回执不证明外部写入结果。处理中断后禁止自动重放。
+
 ## 下一个可独立验收的增量
 
-1. 将外部事件绑定到稳定的实例和休眠修订号，增加持久化收件与去重，验证同一事件重投及中断时不重复执行。
+1. 为中断的 Processing 增加经授权的核对与终结路径。保留审计证据，拒绝陈旧修订和重复核对，不重新执行副作用或虚构成功问答。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

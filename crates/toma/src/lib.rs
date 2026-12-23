@@ -20,7 +20,7 @@ pub use toma_sandbox::{
 pub use toma_skill::{Skill, SkillCatalog};
 pub use toma_storage as storage;
 pub use toma_storage::{
-    InstanceKey, InstancePhase, InstanceState, InstanceStore, RunChange, RunKey, RunPhase,
-    RunState, RunStore, WriteIntent,
+    DeliveryStatus, InstanceKey, InstancePhase, InstanceState, InstanceStore, RunChange, RunKey,
+    RunPhase, RunState, RunStore, WriteIntent,
 };
 pub use toma_tool::{DynTool, Tool, WriteContext, WriteTool};

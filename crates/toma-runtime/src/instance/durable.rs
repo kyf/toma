@@ -26,6 +26,11 @@ pub struct WakeReport {
     pub report: RunReport,
 }
 
+enum Trigger<'a> {
+    Direct(&'a str),
+    Event(&'a str),
+}
+
 impl InstancePool<'_> {
     /// Check the pinned template and authorized scope before persisting a sleeping identity.
     pub async fn create_sleeping(
@@ -74,19 +79,66 @@ impl InstancePool<'_> {
         input: &str,
         cancel: &Cancellation,
     ) -> Result<WakeReport> {
+        self.wake_inner(store, key, expected, Trigger::Direct(input), cancel)
+            .await
+    }
+
+    /// Save a host-identified input without running the model. On a conflict, inspect
+    /// the existing delivery status instead of assigning a fresh ID to a retry.
+    pub async fn enqueue_event(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        expected: u64,
+        id: &str,
+        input: &str,
+    ) -> Result<InstanceState> {
+        let old = self.authorized_state(store, key, expected).await?;
+        if old.expires_at_ms() <= now_ms()? {
+            return Err(Error::Timeout);
+        }
+        store
+            .change_instance(key, expected, InstanceCommand::enqueue(id, input)?)
+            .await
+    }
+
+    /// Claim the named event at its queued revision and run only its persisted input.
+    /// A claimed event is never automatically dispatched a second time.
+    pub async fn deliver_event(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        expected: u64,
+        id: &str,
+        cancel: &Cancellation,
+    ) -> Result<WakeReport> {
+        self.wake_inner(store, key, expected, Trigger::Event(id), cancel)
+            .await
+    }
+
+    async fn wake_inner(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        expected: u64,
+        trigger: Trigger<'_>,
+        cancel: &Cancellation,
+    ) -> Result<WakeReport> {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
-        let old = store.load_instance(key).await?.ok_or(Error::Denied)?;
-        if !old.belongs_to(key)? {
-            return Err(Error::Denied);
-        }
-        if old.revision() != expected {
-            return Err(Error::Conflict);
-        }
-        if old.phase() != InstancePhase::Sleeping {
-            return Err(Error::InvalidTransition);
-        }
+        let old = self.authorized_state(store, key, expected).await?;
+        let (input, claim) = match (trigger, old.phase()) {
+            (Trigger::Direct(input), InstancePhase::Sleeping) => (input, InstanceCommand::Claim),
+            (Trigger::Event(id), InstancePhase::Queued) => {
+                let (stored, input) = old.pending_event().ok_or(Error::Storage)?;
+                if stored != id {
+                    return Err(Error::Conflict);
+                }
+                (input, InstanceCommand::ClaimEvent { id: id.into() })
+            }
+            _ => return Err(Error::InvalidTransition),
+        };
         if old.remaining() == 0 {
             return Err(Error::StepLimit);
         }
@@ -116,19 +168,8 @@ impl InstancePool<'_> {
                 .push(Turn::Assistant(Reply::Final(pair.answer.clone())));
         }
         root.control.check(key.scope())?;
-        let claimed = store
-            .change_instance(key, expected, InstanceCommand::Claim)
-            .await?;
-        if claimed.phase() != InstancePhase::Processing
-            || !claimed.belongs_to(key)?
-            || claimed.revision() != expected.checked_add(1).ok_or(Error::Storage)?
-            || claimed.name() != old.name()
-            || claimed.version() != old.version()
-            || claimed.expires_at_ms() != old.expires_at_ms()
-            || claimed.remaining() != old.remaining()
-            || claimed.max_pairs() != old.max_pairs()
-            || claimed.history() != old.history()
-        {
+        let claimed = store.change_instance(key, expected, claim).await?;
+        if !claimed.is_claim_of(&old) {
             return Err(Error::Storage);
         }
         let report = root.send(input).await;
@@ -159,8 +200,7 @@ impl InstancePool<'_> {
         }
     }
 
-    /// Permanently close an idle identity and remove its conversation from the current snapshot.
-    pub async fn close_sleeping(
+    async fn authorized_state(
         &self,
         store: &dyn InstanceStore,
         key: &InstanceKey,
@@ -170,9 +210,6 @@ impl InstancePool<'_> {
         if !old.belongs_to(key)? {
             return Err(Error::Denied);
         }
-        if old.revision() != expected {
-            return Err(Error::Conflict);
-        }
         let template = self
             .templates
             .get(&super::TemplateId::new(old.name(), old.version())?)
@@ -180,6 +217,20 @@ impl InstancePool<'_> {
         if !(template.allowed)(key.scope(), None) {
             return Err(Error::Denied);
         }
+        if old.revision() != expected {
+            return Err(Error::Conflict);
+        }
+        Ok(old)
+    }
+
+    /// Close the identity, withdraw any unclaimed event and clear the current history.
+    pub async fn close_sleeping(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        expected: u64,
+    ) -> Result<InstanceState> {
+        self.authorized_state(store, key, expected).await?;
         store
             .change_instance(key, expected, InstanceCommand::Close)
             .await
