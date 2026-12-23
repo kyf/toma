@@ -5,7 +5,8 @@ mod instance;
 use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
-    AgentInstance, AgentTemplate, InstanceLimits, InstancePool, TemplateId, WakeReport,
+    AgentInstance, AgentTemplate, InstanceCursor, InstanceLimits, InstancePool, QueuedEvent,
+    QueuedPage, TemplateId, WakeReport,
 };
 mod output;
 mod stream;

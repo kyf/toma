@@ -38,6 +38,7 @@
 - [x] 固定版本模板、独立的内存会话、临时实例、子实例权限收缩与租户名额回收。
 - [x] [长期实例](../../examples/sleeping-instance/README.md)按轮次休眠和唤醒，重开 SQLite 验证模板版本、身份、历史、并发独占、有效期与剩余步骤。
 - [x] [持久收件](../../integrations/storage/sqlite/tests/instances/inbox.rs)绑定固定实例、事件 ID 和修订号。内存与 SQLite 均验证重复投递、失败回执与关闭撤回，SQLite 重开后验证竞争和处理中断。
+- [x] [受权分页查询](../../integrations/storage/sqlite/tests/instances/discovery.rs)按租户、主体、会话发现排队事件，重启后无须预存实例与事件 ID。发现不取得执行资格。
 - [ ] 接入完整多步快照与持久化模板。补充 PostgreSQL 后端契约测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。服务化入口仍需重跑同一组验收。
 - [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。

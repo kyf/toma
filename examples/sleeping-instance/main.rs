@@ -1,7 +1,7 @@
 use std::time::Duration;
 use toma::{
     Agent, AgentTemplate, Cancellation, DeliveryStatus, InstanceKey, InstanceLimits, InstancePool,
-    InstanceStore, Runtime, Scope, WakeReport,
+    Runtime, Scope, WakeReport,
 };
 use toma_mock::Echo;
 use toma_storage_sqlite::SqliteStore;
@@ -39,10 +39,10 @@ fn show(wake: WakeReport) -> toma::Result<u64> {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("sessions.db");
-    let key = InstanceKey::new(Scope::new("demo", "user", "conversation")?, "assistant-1")?;
+    let scope = Scope::new("demo", "user", "conversation")?;
     let cancel = Cancellation::default();
-    let event = "ticket-42-updated";
     {
+        let key = InstanceKey::new(scope.clone(), "assistant-1")?;
         let store = SqliteStore::open(&path).await?;
         let runtime = Runtime::new(Echo);
         let pool = pool(&runtime)?;
@@ -51,27 +51,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .wake(&store, &key, state.revision(), "first", &cancel)
             .await?;
         let revision = show(first)?;
-        pool.enqueue_event(&store, &key, revision, event, "second")
+        pool.enqueue_event(&store, &key, revision, "ticket-42-updated", "second")
             .await?;
     }
 
-    // Fresh runtime and connection. The host does not resubmit the event body.
+    // Fresh runtime and connection. Only the authenticated scope is known.
     let store = SqliteStore::open(&path).await?;
     let runtime = Runtime::new(Echo);
     let pool = pool(&runtime)?;
-    let state = store
-        .load_instance(&key)
-        .await?
-        .ok_or(toma::Error::Storage)?;
-    if state.delivery_status(event) == Some(DeliveryStatus::Queued) {
-        let second = pool
-            .deliver_event(&store, &key, state.revision(), event, &cancel)
+    let mut cursor = None;
+    loop {
+        let page = pool
+            .queued_events(&store, &scope, cursor.as_ref(), 8)
             .await?;
-        assert_eq!(
-            second.state.delivery_status(event),
-            Some(DeliveryStatus::Completed)
-        );
-        show(second)?;
+        for item in page.events {
+            let second = pool
+                .deliver_event(&store, &item.key, item.revision, &item.event_id, &cancel)
+                .await?;
+            assert_eq!(
+                second.state.delivery_status(&item.event_id),
+                Some(DeliveryStatus::Completed)
+            );
+            show(second)?;
+        }
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
     }
     Ok(())
 }

@@ -338,3 +338,6 @@ mod inbox;
 
 #[path = "instances/review.rs"]
 mod review;
+
+#[path = "instances/discovery.rs"]
+mod discovery;

@@ -1,19 +1,20 @@
 //! Ephemeral store for an embedded host. Clones share one revision domain.
 use async_trait::async_trait;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
+    ops::Bound::Excluded,
     sync::{Arc, Mutex},
 };
 use toma_core::{Error, Result};
 use toma_storage::{
-    InstanceCommand, InstanceKey, InstanceState, InstanceStore, RunKey, RunState, RunStore,
-    Transition,
+    InstanceCommand, InstanceIndex, InstanceKey, InstanceRange, InstanceState, InstanceStore,
+    RunKey, RunState, RunStore, Transition,
 };
 
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     runs: Arc<Mutex<HashMap<RunKey, RunState>>>,
-    instances: Arc<Mutex<HashMap<InstanceKey, InstanceState>>>,
+    instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
 }
 
 #[async_trait]
@@ -42,11 +43,12 @@ impl RunStore for MemoryStore {
 #[async_trait]
 impl InstanceStore for MemoryStore {
     async fn load_instance(&self, key: &InstanceKey) -> Result<Option<InstanceState>> {
+        let encoded = key.encoded()?;
         Ok(self
             .instances
             .lock()
             .map_err(|_| Error::Storage)?
-            .get(key)
+            .get(&encoded)
             .cloned())
     }
     async fn change_instance(
@@ -55,9 +57,23 @@ impl InstanceStore for MemoryStore {
         expected: u64,
         change: InstanceCommand,
     ) -> Result<InstanceState> {
+        let encoded = key.encoded()?;
         let mut map = self.instances.lock().map_err(|_| Error::Storage)?;
-        let next = InstanceState::advance(key, map.get(key), expected, change)?;
-        map.insert(key.clone(), next.clone());
+        let next = InstanceState::advance(key, map.get(&encoded), expected, change)?;
+        map.insert(encoded, next.clone());
         Ok(next)
+    }
+}
+
+#[async_trait]
+impl InstanceIndex for MemoryStore {
+    async fn instance_keys(&self, range: &InstanceRange) -> Result<Vec<String>> {
+        let (lower, upper) = range.bounds();
+        let map = self.instances.lock().map_err(|_| Error::Storage)?;
+        Ok(map
+            .range::<str, _>((Excluded(lower), Excluded(upper)))
+            .take(range.fetch_count())
+            .map(|(key, _)| key.clone())
+            .collect())
     }
 }

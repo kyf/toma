@@ -303,7 +303,9 @@ pub trait RunStore: Send + Sync {
     -> Result<RunState>;
 }
 
+mod index;
 mod instance;
+pub use index::{InstanceIndex, InstanceRange, MAX_ENCODED_KEY_BYTES, MAX_SCAN_LIMIT};
 pub use instance::{
     DeliveryStatus, Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState,
     InstanceStore, InterruptionReview, MAX_EVENT_BYTES, MAX_EVENT_IDS,

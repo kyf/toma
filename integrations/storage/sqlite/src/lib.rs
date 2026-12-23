@@ -5,8 +5,8 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::spawn_blocking};
 use toma_core::{Error, Result};
 use toma_storage::{
-    InstanceCommand, InstanceKey, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, RunKey,
-    RunState, RunStore, Transition,
+    InstanceCommand, InstanceIndex, InstanceKey, InstanceRange, InstanceState, InstanceStore,
+    MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES, RunKey, RunState, RunStore, Transition,
 };
 
 #[derive(Clone)]
@@ -167,6 +167,35 @@ impl InstanceStore for SqliteStore {
                 let blob = next.encode()?;
                 Ok((next, blob))
             })
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl InstanceIndex for SqliteStore {
+    async fn instance_keys(&self, range: &InstanceRange) -> Result<Vec<String>> {
+        let range = range.clone();
+        self.access(move |db| {
+            let (lower, upper) = range.bounds();
+            let mut statement = db.prepare(
+                "SELECT CASE WHEN length(CAST(instance_key AS BLOB)) <= ?4 THEN instance_key END
+                FROM toma_instances_v1 WHERE instance_key > ?1 AND instance_key < ?2
+                ORDER BY instance_key LIMIT ?3"
+            ).map_err(|_| Error::Storage)?;
+            statement
+                .query_map(
+                    params![
+                        lower,
+                        upper,
+                        range.fetch_count() as i64,
+                        MAX_ENCODED_KEY_BYTES as i64
+                    ],
+                    |row| row.get(0),
+                )
+                .map_err(|_| Error::Storage)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|_| Error::Storage)
         })
         .await
     }

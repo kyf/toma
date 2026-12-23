@@ -12,11 +12,18 @@ pub struct InstanceKey {
     id: String,
 }
 impl InstanceKey {
-    pub fn new(scope: Scope, id: &str) -> Result<Self> {
-        if ![&scope.tenant, &scope.subject, &scope.session, id]
+    pub(crate) fn validate_scope(scope: &Scope) -> Result<()> {
+        if ![scope.tenant.as_str(), &scope.subject, &scope.session]
             .into_iter()
             .all(valid)
         {
+            return Err(Error::Config("invalid instance key".into()));
+        }
+        Ok(())
+    }
+    pub fn new(scope: Scope, id: &str) -> Result<Self> {
+        Self::validate_scope(&scope)?;
+        if !valid(id) {
             return Err(Error::Config("invalid instance key".into()));
         }
         Ok(Self {

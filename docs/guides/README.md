@@ -219,3 +219,14 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 4. 遇到 Conflict 时重读状态。已提交的正常问答不会被旧的核对覆盖，已关闭的实例也不允许迟到的休眠写回。通过 `state.interruption_review()` 可以核验审核人、时间、证据引用、原修订号与可选的事件 ID。仅向有权限的宿主展示。应由宿主单独保管原始核对记录。
 
 [核对测试](../../integrations/storage/sqlite/tests/instances/review.rs)覆盖越权、错误快照、并发提交、正常写回、过期和损坏记录。[模型中断测试](../../integrations/storage/sqlite/tests/instances/inbox.rs)演示重开后的核对。此操作永久终结该身份，不接管执行、不撤销业务操作、不重新投递。
+
+## 16. 重启后找回待处理事件
+
+如果宿主只保留了已认证的 Scope，可以使用 [queued_events 示例](../../examples/sleeping-instance/main.rs)找回候选事件。内存和 SQLite 实现可选的 InstanceIndex。普通 InstanceStore 仍可凭已知实例键运行。
+
+1. 调用 `pool.queued_events(&store, &scope, None, 8).await?`。一次限定一个租户、用户和会话。每页检查 1 至 64 个实例，按规范化键排序。只返回尚未过期、模板仍注册且获授权的 Queued 实例。每项只含实例键、事件 ID 和修订号。查询不调用模型，不预留名额，也不会扣减步骤。
+2. 继续请求时传入 `page.next.as_ref()`。即使当前页没有事件，也要检查 next。过滤掉的休眠、处理中、已关闭、已过期或无权访问的实例也计入扫描限额。游标仅供受信宿主在当前进程内使用，切换作用域时会被拒绝。不可将存储层键、游标或分页信息直接暴露给客户端。
+3. 使用每项原有的 key、revision、event_id 调用 deliver_event。投递时仍需检查完整权限和执行限制。两个工作者可以发现同一条事件，只有获得原修订号的处理资格后才能执行。若收到 Conflict，重新核对状态。发现后撤权也会阻止执行。
+4. 页面之间没有全局快照。排在游标之前的新事件需从头扫描才能发现。宿主控制扫描次数、取消和时间限制。遇到存储错误时先核对后端，不跳过损坏记录。本接口没有启动常驻消费者或定时任务。
+
+可运行 `cargo test --locked -p toma-storage-sqlite --test instances discovery` 复现[作用域、分页与重启测试](../../integrations/storage/sqlite/tests/instances/discovery.rs)。

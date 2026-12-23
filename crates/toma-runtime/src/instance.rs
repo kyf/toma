@@ -1,6 +1,8 @@
 //! In-memory, capability-limited instances of immutable host-registered agents.
+mod discovery;
 mod durable;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
+pub use discovery::{InstanceCursor, QueuedEvent, QueuedPage};
 pub use durable::WakeReport;
 use std::{
     collections::{HashMap, HashSet},

@@ -11,7 +11,7 @@ use toma_storage::{
     Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState, InstanceStore,
 };
 
-fn now_ms() -> Result<u64> {
+pub(super) fn now_ms() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Timeout)?
@@ -200,6 +200,18 @@ impl InstancePool<'_> {
         }
     }
 
+    pub(super) fn template_allows_root(
+        &self,
+        scope: &Scope,
+        state: &InstanceState,
+    ) -> Result<bool> {
+        let id = super::TemplateId::new(state.name(), state.version())?;
+        Ok(self
+            .templates
+            .get(&id)
+            .is_some_and(|template| (template.allowed)(scope, None)))
+    }
+
     async fn authorized_state(
         &self,
         store: &dyn InstanceStore,
@@ -207,14 +219,7 @@ impl InstancePool<'_> {
         expected: u64,
     ) -> Result<InstanceState> {
         let old = store.load_instance(key).await?.ok_or(Error::Denied)?;
-        if !old.belongs_to(key)? {
-            return Err(Error::Denied);
-        }
-        let template = self
-            .templates
-            .get(&super::TemplateId::new(old.name(), old.version())?)
-            .ok_or(Error::Denied)?;
-        if !(template.allowed)(key.scope(), None) {
+        if !old.belongs_to(key)? || !self.template_allows_root(key.scope(), &old)? {
             return Err(Error::Denied);
         }
         if old.revision() != expected {
