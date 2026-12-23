@@ -173,7 +173,18 @@ write_tools = ["follow_up"]
 参见[可运行的父子实例](../../examples/multi-agent/main.rs)与[实例契约测试](../../crates/toma/tests/instances.rs)。Agent 可来自 Builder 或 TOML。宿主构造 AgentTemplate，显式提供版本和授权回调。根实例的父模板参数为 None，子实例的父模板参数包含名称和固定版本。相同名称和版本不能重复注册。调用方不能替换模板内的工具、模型、策略或版本。
 
 - InstancePool 绑定一个 Runtime。按已认证 Scope 和确切版本调用 spawn。实例 ID 仅在本池存活期间唯一，持久化操作应另用宿主提供的 RunKey。每个池按租户计算同时存活的句柄数。保持单一受信池才能共享这一限额。
-- run_once 消耗句柄，完成或放弃后释放名额。重复调用 send 或 send_stream 保留独立的有界会话。取消或到期后拒绝执行，宿主仍须释放句柄才会归还名额。实例没有后台常驻线程，没有自动落盘、休眠或唤醒。
+- run_once 消耗句柄，完成或放弃后释放名额。重复调用 send 或 send_stream 保留独立的有界会话。取消或到期后拒绝执行，宿主仍须释放句柄才会归还名额。这类句柄没有后台常驻线程或自动落盘行为。需要跨进程恢复会话时使用下一节的持久实例入口。
 - child 需要父模板明确允许该名称和版本，还要通过子模板授权。子实例继承同一 Scope 和模型，不能增加工具或技能，不能放松已有输出契约、步骤、超时、字节或 Token 限制。即使版本不同也拒绝同名祖先。子实例借用父句柄，不能活得比父实例更久。兄弟可并发处理，父子不共享对话。
 - 根深度为 0，最大深度可配至 32。整棵实例树共享根创建时的绝对截止时间、取消信号和原子步骤计数。每次策略决策前重检祖先与当前模板授权，再扣一步。已开始的决策即使失败也消耗预算。发送新消息或创建子实例不会重置总量。一次 send 仍受 Agent 自身单轮限制。
 - 池仅管理通过实例句柄发起的运行，独立 Runtime 和 WriteRun 不自动加入实例树。授权回调必须快速、同步且可信。业务服务仍需在写入前核对身份与权限。
+
+## 13. 长期实例在两轮之间休眠
+
+[完整示例](../../examples/sleeping-instance/main.rs)每轮重新打开 SQLite 并注册相同版本模板。运行 `cargo run --locked -p toma-storage-sqlite --example sleeping-instance` 即可验证历史和步数没有重置。内存与 SQLite 共用 [InstanceStore 验收](../../integrations/storage/sqlite/tests/instances.rs)。
+
+1. 从认证后的 Scope 和宿主分配的稳定 ID 创建 InstanceKey。租户、用户、会话、实例 ID 全部参与定位。调用 `pool.create_sleeping(&store, &key, "support", "v1").await?`。首次修订号为 1，重复创建返回 Conflict。存储固定模板名与版本，模板代码和授权回调仍由宿主在启动时注册。
+2. 每个新输入绑定当时的休眠修订号。调用 `pool.wake(&store, &key, revision, input, &cancel).await?`。框架检查授权、模板版本、到期时间和剩余预算，通过版本比较取得唯一处理资格，转为 Processing，之后才执行模型或工具。竞争失败时不要替换成最新修订号再次投递同一事件。
+3. 运行结束后，写回剩余步骤和完整的成功问答，重新进入 Sleeping。每次唤醒和休眠各增加一个修订号。先核对外层存储结果，再检查 WakeReport.report.output。用 WakeReport.state.revision() 处理下一个新输入。失败轮次只消耗已开始的步骤。超大或无法无损保存的结果不交付，前一轮历史保留，宿主应重新读取状态。
+4. 休眠时不占用执行名额。实例只在当前池中受并发限额约束。重启后的历史上限与步骤额度只能收紧，原绝对到期时间不会后移。宿主需维护可信系统时间。使用 `close_sleeping` 终结该身份，在当前快照中清空会话。关闭不会清除数据库旧页或备份。
+
+**中断处理。** 正常取消时发送 Cancellation 并等待 wake 返回。直接丢弃 Future、运行中进程退出或落盘状态不明时，重读 InstanceStore。Processing 表示仍需核对，当前不自动接管或重放。RunEvent::Ended 只说明一次运行结束，不能作为休眠已落盘的凭证。此接口由宿主主动调用，尚无后台定时器、多步恢复和自动迁移。真实业务写入仍需通过专用审批和核对机制。

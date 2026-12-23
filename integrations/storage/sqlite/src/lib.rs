@@ -4,7 +4,10 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::spawn_blocking};
 use toma_core::{Error, Result};
-use toma_storage::{MAX_CHECKPOINT_BYTES, RunKey, RunState, RunStore, Transition};
+use toma_storage::{
+    InstanceCommand, InstanceKey, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, RunKey,
+    RunState, RunStore, Transition,
+};
 
 #[derive(Clone)]
 pub struct SqliteStore(Arc<Mutex<Connection>>);
@@ -28,6 +31,10 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_write_runs_v1 (
                     run_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_instances_v1 (
+                    instance_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;",
             )?;
             Ok(db)
@@ -49,48 +56,117 @@ impl SqliteStore {
     }
 }
 
-fn read(conn: &Connection, key: &RunKey) -> Result<Option<RunState>> {
-    // Do not allocate a corrupt, arbitrarily large blob on the Rust side.
-    let bytes:Option<Vec<u8>>=conn.query_row(
-        "SELECT CASE WHEN length(checkpoint) <= ?2 THEN checkpoint END FROM toma_write_runs_v1 WHERE run_key=?1",
-        params![key.encoded()?,MAX_CHECKPOINT_BYTES as i64],|row|row.get(0))
-        .optional().map_err(|_|Error::Storage)?;
-    bytes.map(|blob| RunState::decode(key, &blob)).transpose()
+#[derive(Clone, Copy)]
+enum Table {
+    Writes,
+    Instances,
+}
+impl Table {
+    fn read(self, conn: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
+        // Do not allocate a corrupt, arbitrarily large blob on the Rust side.
+        let sql = match self {
+            Self::Writes => {
+                "SELECT CASE WHEN length(checkpoint)<=?2 THEN checkpoint END
+                FROM toma_write_runs_v1 WHERE run_key=?1"
+            }
+            Self::Instances => {
+                "SELECT CASE WHEN length(checkpoint)<=?2 THEN checkpoint END
+                FROM toma_instances_v1 WHERE instance_key=?1"
+            }
+        };
+        conn.query_row(sql, params![key, MAX_CHECKPOINT_BYTES as i64], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|_| Error::Storage)
+    }
+
+    fn change<T>(
+        self,
+        conn: &mut Connection,
+        key: &str,
+        advance: impl FnOnce(Option<&[u8]>) -> Result<(T, Vec<u8>)>,
+    ) -> Result<T> {
+        // Serialize the read/compare/write across independent connections.
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| Error::Storage)?;
+        let current = self.read(&tx, key)?;
+        let (next, bytes) = advance(current.as_deref())?;
+        let sql = match self {
+            Self::Writes => {
+                "INSERT INTO toma_write_runs_v1 (run_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
+            Self::Instances => {
+                "INSERT INTO toma_instances_v1 (instance_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(instance_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
+        };
+        if tx
+            .execute(sql, params![key, bytes])
+            .map_err(|_| Error::Storage)?
+            != 1
+        {
+            return Err(Error::Storage);
+        }
+        tx.commit().map_err(|_| Error::Storage)?;
+        Ok(next)
+    }
 }
 
 #[async_trait]
 impl RunStore for SqliteStore {
     async fn load(&self, key: &RunKey) -> Result<Option<RunState>> {
         let key = key.clone();
-        self.access(move |conn| read(conn, &key)).await
+        self.access(move |db| {
+            Table::Writes
+                .read(db, &key.encoded()?)?
+                .map(|blob| RunState::decode(&key, &blob))
+                .transpose()
+        })
+        .await
     }
-
-    async fn commit(
-        &self,
-        key: &RunKey,
-        expected: u64,
-        transition: Transition,
-    ) -> Result<RunState> {
+    async fn commit(&self, key: &RunKey, expected: u64, change: Transition) -> Result<RunState> {
         let key = key.clone();
-        self.access(move |conn| {
-            // Serialize the read/compare/write across independent processes.
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(|_| Error::Storage)?;
-            let current = read(&tx, &key)?;
-            let next = RunState::advance(&key, current.as_ref(), expected, transition)?;
-            let affected = tx
-                .execute(
-                    "INSERT INTO toma_write_runs_v1 (run_key,checkpoint) VALUES (?1,?2)
-                ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint",
-                    params![key.encoded()?, next.encode()?],
-                )
-                .map_err(|_| Error::Storage)?;
-            if affected != 1 {
-                return Err(Error::Storage);
-            }
-            tx.commit().map_err(|_| Error::Storage)?;
-            Ok(next)
+        self.access(move |db| {
+            Table::Writes.change(db, &key.encoded()?, |bytes| {
+                let current = bytes.map(|b| RunState::decode(&key, b)).transpose()?;
+                let next = RunState::advance(&key, current.as_ref(), expected, change)?;
+                let blob = next.encode()?;
+                Ok((next, blob))
+            })
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl InstanceStore for SqliteStore {
+    async fn load_instance(&self, key: &InstanceKey) -> Result<Option<InstanceState>> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Instances
+                .read(db, &key.encoded()?)?
+                .map(|blob| InstanceState::decode(&key, &blob))
+                .transpose()
+        })
+        .await
+    }
+    async fn change_instance(
+        &self,
+        key: &InstanceKey,
+        expected: u64,
+        change: InstanceCommand,
+    ) -> Result<InstanceState> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Instances.change(db, &key.encoded()?, |bytes| {
+                let current = bytes.map(|b| InstanceState::decode(&key, b)).transpose()?;
+                let next = InstanceState::advance(&key, current.as_ref(), expected, change)?;
+                let blob = next.encode()?;
+                Ok((next, blob))
+            })
         })
         .await
     }

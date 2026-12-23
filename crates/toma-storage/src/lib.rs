@@ -302,3 +302,8 @@ pub trait RunStore: Send + Sync {
     async fn commit(&self, key: &RunKey, expected: u64, transition: Transition)
     -> Result<RunState>;
 }
+
+mod instance;
+pub use instance::{
+    Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState, InstanceStore,
+};

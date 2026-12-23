@@ -25,3 +25,7 @@ serde.workspace = true
 [[example]]
 name = "sales-assistant"
 path = "../../../examples/sales-assistant/main.rs"
+
+[[example]]
+name = "sleeping-instance"
+path = "../../../examples/sleeping-instance/main.rs"
