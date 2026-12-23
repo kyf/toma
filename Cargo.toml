@@ -19,6 +19,9 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+quote = "1"
+syn = { version = "3", features = ["full"] }
+toma-macros = { path = "crates/toma-macros" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 async-trait = "0.1"
 serde = { version = "1", features = ["derive"] }

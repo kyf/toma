@@ -1512,6 +1512,7 @@ dependencies = [
  "toma-communication",
  "toma-core",
  "toma-engine",
+ "toma-macros",
  "toma-mock",
  "toma-model",
  "toma-policy",
@@ -1577,6 +1578,10 @@ version = "0.1.0-dev"
 [[package]]
 name = "toma-macros"
 version = "0.1.0-dev"
+dependencies = [
+ "quote",
+ "syn",
+]
 
 [[package]]
 name = "toma-mcp"

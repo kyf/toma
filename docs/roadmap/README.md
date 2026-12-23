@@ -9,20 +9,20 @@
 | 定义 | SDK、TOML、模型别名、显式注册、离线 CLI | 版本、授权模板、动态实例与配置迁移 |
 | 运行 | 临时 Run、有界 Session、自定义 Strategy、步骤上限、超时、取消、元数据事件 | Task 和实例持久化、等待恢复、流式输出、全局配额 |
 | 模型 | Echo、Scripted、Chat Completions 单工具子集 | 真实服务联调、能力协商、流式、多模态、模型路由 |
-| 工具 | 类型化 Tool、Schema、白名单、宿主策略、工具 ID 对应 | 宏、动态 Schema 校验、审批、幂等、重试与核对 |
+| 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、工具 ID 对应 | 动态 Schema 校验、审批、幂等、重试与核对 |
 | 扩展 | Skill 显式激活、MCP 工具发现和完整 JSON 调用子集 | 资源加载、脚本、stdio、SSE、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制 | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、请求回复、隔离路由 | 可恢复收发箱、委派、移交、订阅、Team 与 A2A |
 | 数据与治理 | 进程内状态、回调和回归测试 | 存储、知识、长期记忆、追踪、计费、评估套件 |
 
-21 个核心包中，capability、context、memory、knowledge、workflow、coordination、storage、scheduler、observability、eval 和 macros 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
+21 个核心包中，capability、context、memory、knowledge、workflow、coordination、storage、scheduler、observability 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
 ## M1 · 可嵌入的开发者版本
 
 - [x] 形成同一份定义、可替换策略、模型与工具闭环、基本权限、取消和受限执行示例。
 - [x] 在不提供外部凭证的情况下，使用约 50 行以内的业务组装代码运行强类型工具、多轮对话和离线协议示例。
-- [x] 结构化输出契约、业务校验和工具调用能力预检。失败结果不进入会话。
-- [ ] 补充流式事件、上下文预算、工具宏和更多模型能力检查。验证中断后不交付半成品。
+- [x] 结构化输出契约、业务校验、工具调用能力预检和强类型工具宏。失败结果不进入会话。
+- [ ] 补充流式事件、上下文预算和更多模型能力检查。验证中断后不交付半成品。
 - [ ] 完成 MCP stdio 与 HTTP 兼容性验证、技能目录按需加载和容器沙盒。验证未授权文件、网络与进程不能访问，无法满足隔离策略时拒绝。
 
 ## M2 · 可靠的长期任务

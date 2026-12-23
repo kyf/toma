@@ -55,7 +55,27 @@ timeout_ms = 30000
 | Sandbox | 导入、导出签名、线性内存、fuel 和参数 |
 | Timeout 或 Cancelled | 先核对外部系统是否已经执行，再决定是否重新尝试 |
 
-## 6. 校验模型交付的结构化结果
+## 6. 将业务函数注册成工具
+
+SDK 重导出 `#[toma::tool]`。给异步函数添加说明即可生成无参构造函数。函数接收宿主 Scope 与明确的输入类型，返回 Result。工具名默认等于函数名，可用 name 显式覆盖。
+
+```rust
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Query { customer_id: u64 }
+
+#[toma::tool(description = "查询演示客户")]
+async fn customer(scope: &Scope, query: Query) -> Result<u64> {
+    if scope.tenant != "demo" || scope.subject != "sales-1" || query.customer_id != 7 {
+        return Err(toma::Error::Denied);
+    }
+    Ok(query.customer_id)
+}
+```
+
+在宿主中调用 `runtime.tool(customer())?` 注册，再用 `Agent::builder("sales").tool("customer").build()?` 选择。参见[可编译示例](../../examples/custom-tool/main.rs)。第一版宏用于非泛型自由函数，依赖按 toma 名称导入。需要持有数据库连接等状态时直接实现 Tool trait。宏不更改工具的信任级别。
+
+## 7. 校验模型交付的结构化结果
 
 宿主注册强类型契约与业务判定器，配置通过名称引用。下面要求工单属于当前用户，且编号为正。
 

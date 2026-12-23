@@ -9,6 +9,7 @@ description = "开发者入口，重导出可嵌入的 SDK 和配置类型。"
 workspace = true
 
 [dependencies]
+toma-macros.workspace = true
 async-trait.workspace = true
 toma-core.workspace = true
 toma-engine.workspace = true

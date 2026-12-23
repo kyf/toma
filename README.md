@@ -16,7 +16,7 @@ cd toma
 cargo run --locked -p toma --example custom-tool
 ```
 
-这个例子会输出 `4 steps, {"customer_id":7,"days_inactive":16}`。第一次模型决策提出工具请求，运行时检查并执行查询，再把对应结果送回模型，最后交付输出。示例模型是确定性的，查询走真实的强类型 Rust 处理函数。
+这个例子会输出 `4 steps, {"customer_id":7,"days_inactive":16}`。第一次模型决策提出工具请求，运行时检查并执行查询，再把对应结果送回模型，最后交付输出。示例模型是确定性的，查询走真实的强类型 Rust 处理函数。参见[用 #[toma::tool] 注册业务函数](examples/custom-tool/main.rs)。
 
 也可以从 TOML 启动内置的离线 Echo 模型。
 

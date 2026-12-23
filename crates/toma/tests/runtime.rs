@@ -342,3 +342,21 @@ async fn missing_contract_fails_and_model_capability_is_checked() {
         Err(Error::UnsupportedModel)
     );
 }
+
+#[toma::tool(name = "lookup", description = "Query by customer number")]
+async fn query_customer(scope: &Scope, query: Query) -> Result<Value> {
+    Ok(json!({"id":query.id,"owner":scope.subject}))
+}
+
+#[tokio::test]
+async fn attributed_tool_preserves_description_schema_and_scope() {
+    let tool = query_customer();
+    let spec = tool.spec().unwrap();
+    assert_eq!(spec.name, "lookup");
+    assert_eq!(spec.description, "Query by customer number");
+    let rt = Runtime::new(Inspect).tool(tool).unwrap();
+    assert_eq!(
+        rt.run(&agent(), &scope(), "lookup").await.output,
+        Ok(json!({"id":7,"owner":"user"}))
+    );
+}
