@@ -9,6 +9,7 @@ description = "管理运行生命周期、能力检查和执行预算。"
 workspace = true
 
 [dependencies]
+futures-util.workspace = true
 toma-core.workspace = true
 toma-storage.workspace = true
 toma-engine.workspace = true

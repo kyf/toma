@@ -230,3 +230,14 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 4. 页面之间没有全局快照。排在游标之前的新事件需从头扫描才能发现。宿主控制扫描次数、取消和时间限制。遇到存储错误时先核对后端，不跳过损坏记录。本接口没有启动常驻消费者或定时任务。
 
 可运行 `cargo test --locked -p toma-storage-sqlite --test instances discovery` 复现[作用域、分页与重启测试](../../integrations/storage/sqlite/tests/instances/discovery.rs)。
+
+## 17. 让宿主一次处理一页事件
+
+如果业务只需要知道每项处理的结果，可用 `pool.dispatch_batch(&store, &scope, cursor.as_ref(), 16, 4, &cancel).await?`。这个调用最多检查 16 个实例，同时处理至多 4 个事件。扫描量和并发上限分别允许 1 至 64，实际并发还受当前实例池的租户名额限制。框架不会自行创建后台消费者。参见[工单示例](../../examples/event-batch/main.rs)。
+
+- 返回的 BatchReport.items 按完成顺序排列。使用每项的 event 关联原实例、事件 ID 和排队修订号。只在受信宿主内处理这些标识。每项各自重新鉴权和取得执行资格。一个事件投递失败不会取消同批其他事件。
+- 先检查整个调用的 Result，再检查每项的 result。若该项返回错误，使用原事件 ID 读取持久状态。Full 可能表示池名额已占满，Conflict 可能表示其他工作者已处理。不要直接更换修订号重投。
+- 每项 result 成功时，BatchDelivery.revision 指向提交后的修订号。还需检查 run_result，模型失败或执行中取消也能成功保存失败回执。报告不收集输出和对话历史。需要实时取得具体回答时使用上一节的逐条投递接口。
+- 未取消时继续使用 next，空页也可能有后续。发出取消信号后等待 dispatch_batch 结束。发现阶段取消会返回 Cancelled，投递阶段取消会停止领取新任务，等待已开始的处理结束，并返回 cancelled 为 true、next 为空的报告。后续使用新的令牌从头扫描尚未领取的事件。直接丢弃 Future 可能留下 Processing。
+
+运行 `cargo test --locked -p toma-storage-sqlite --test instances batch` 可复现[并发、取消、失败与抢占测试](../../integrations/storage/sqlite/tests/instances/batch.rs)。

@@ -2125,6 +2125,7 @@ name = "toma-runtime"
 version = "0.1.0-dev"
 dependencies = [
  "async-trait",
+ "futures-util",
  "schemars",
  "serde",
  "serde_json",

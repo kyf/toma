@@ -1,7 +1,9 @@
 //! In-memory, capability-limited instances of immutable host-registered agents.
+mod batch;
 mod discovery;
 mod durable;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
+pub use batch::{BatchDelivery, BatchItem, BatchReport};
 pub use discovery::{InstanceCursor, QueuedEvent, QueuedPage};
 pub use durable::WakeReport;
 use std::{

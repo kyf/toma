@@ -341,3 +341,6 @@ mod review;
 
 #[path = "instances/discovery.rs"]
 mod discovery;
+
+#[path = "instances/batch.rs"]
+mod batch;
