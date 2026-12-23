@@ -7,3 +7,8 @@ description = "按权限、相关性和模型预算组装单次上下文。"
 
 [lints]
 workspace = true
+
+[dependencies]
+toma-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

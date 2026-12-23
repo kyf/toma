@@ -261,10 +261,22 @@ impl Runtime {
                     if !specs.is_empty() && !model.capabilities().tool_calling {
                         return Err(Error::UnsupportedModel);
                     }
+                    let visible = if let Some(limit) = def.max_context_bytes {
+                        let window = toma_context::fit(&instructions, &specs, &history, limit)?;
+                        if window.dropped_pairs > 0 {
+                            journal.record(EventKind::ContextTrimmed {
+                                dropped_pairs: window.dropped_pairs,
+                                bytes: window.bytes,
+                            });
+                        }
+                        window.turns
+                    } else {
+                        history.as_slice()
+                    };
                     let reply = model
                         .generate(ModelRequest {
                             instructions: &instructions,
-                            history: &history,
+                            history: visible,
                             tools: &specs,
                         })
                         .await?;

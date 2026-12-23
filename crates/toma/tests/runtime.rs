@@ -360,3 +360,48 @@ async fn attributed_tool_preserves_description_schema_and_scope() {
         Ok(json!({"id":7,"owner":"user"}))
     );
 }
+
+#[tokio::test]
+async fn context_budget_trims_only_the_request_and_preserves_session() {
+    let rt = Runtime::new(Recall);
+    let a = Agent::from_toml("[agent]\nname='chat'\nmax_context_bytes=130").unwrap();
+    let mut s = rt.session(&a, scope(), 4).unwrap();
+    assert!(s.send("one").await.output.is_ok());
+    let long = "z".repeat(100);
+    let r = s.send(&long).await;
+    assert_eq!(r.output, Ok(json!([long])));
+    assert!(r.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::ContextTrimmed {
+            dropped_pairs: 1,
+            ..
+        }
+    )));
+    assert_eq!(
+        s.send(&"z".repeat(200)).await.output,
+        Err(Error::ContextLimit)
+    );
+    let r = s.send("two").await;
+    assert!(r.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::ContextTrimmed {
+            dropped_pairs: 2,
+            ..
+        }
+    )));
+    assert_eq!(r.output, Ok(json!(["two"])));
+}
+
+#[tokio::test]
+async fn oversized_fixed_instructions_fail_before_calling_model() {
+    assert!(Agent::builder("x").max_context_bytes(0).build().is_err());
+    let a = Agent::builder("x")
+        .instructions("x".repeat(128))
+        .max_context_bytes(128)
+        .timeout_ms(500)
+        .build()
+        .unwrap();
+    let report = Runtime::new(Pending).run(&a, &scope(), "input").await;
+    assert_eq!(report.output, Err(Error::ContextLimit));
+    assert_eq!(report.steps, 1);
+}

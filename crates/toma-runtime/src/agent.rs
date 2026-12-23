@@ -31,6 +31,8 @@ pub struct AgentDefinition {
     pub skills: Vec<String>,
     #[serde(default = "default_steps")]
     pub max_steps: u32,
+    #[serde(default)]
+    pub max_context_bytes: Option<usize>,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
 }
@@ -39,6 +41,7 @@ impl AgentDefinition {
         if self.name.trim().is_empty()
             || self.model.trim().is_empty()
             || self.output.as_ref().is_some_and(|s| s.trim().is_empty())
+            || self.max_context_bytes == Some(0)
             || !(1..=10_000).contains(&self.max_steps)
             || !(1..=86_400_000).contains(&self.timeout_ms)
         {
@@ -76,6 +79,7 @@ impl Agent {
                 isolated_tools: vec![],
                 skills: vec![],
                 max_steps: default_steps(),
+                max_context_bytes: None,
                 timeout_ms: default_timeout(),
             },
             strategy: Arc::new(ToolLoop),
@@ -124,6 +128,11 @@ impl AgentBuilder {
     }
     pub fn output(mut self, name: impl Into<String>) -> Self {
         self.0.definition.output = Some(name.into());
+        self
+    }
+    /// Bound each model request using Toma's compact JSON measurement.
+    pub fn max_context_bytes(mut self, bytes: usize) -> Self {
+        self.0.definition.max_context_bytes = Some(bytes);
         self
     }
     pub fn max_steps(mut self, value: u32) -> Self {

@@ -23,6 +23,8 @@ pub enum Error {
     Protocol,
     #[error("execution limit reached")]
     StepLimit,
+    #[error("current exchange exceeds model context budget")]
+    ContextLimit,
     #[error("run timed out")]
     Timeout,
     #[error("cancelled")]
@@ -128,6 +130,7 @@ pub enum EventKind {
     Proposed(ActionKind),
     ToolStarted { name: String },
     ToolFinished { name: String },
+    ContextTrimmed { dropped_pairs: usize, bytes: usize },
     ModelFinished,
     Ended(RunStatus),
 }

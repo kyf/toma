@@ -33,6 +33,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 toma = { path = "crates/toma" }
 toma-core = { path = "crates/toma-core" }
+toma-context = { path = "crates/toma-context" }
 toma-engine = { path = "crates/toma-engine" }
 toma-model = { path = "crates/toma-model" }
 toma-tool = { path = "crates/toma-tool" }

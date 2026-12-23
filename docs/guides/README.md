@@ -97,3 +97,11 @@ let agent = Agent::builder("tickets").output("ticket").build()?;
 TOML 在 [agent] 下设置 `output = "ticket"`。Runtime 将 Schema 提示加入请求，先解析返回的 JSON 值或 JSON 文本，再用 Serde 反序列化为 T 并执行业务断言。提示本身不保证格式。校验失败返回 InvalidOutput，不交付成果、不写入会话历史。拒绝额外属性需在业务类型上声明 deny_unknown_fields。跨系统的真实写入仍需要外部凭证核对。
 
 自定义 ModelProvider 默认声明仅支持文本。需要工具时，提供者应显式实现 capabilities 并声明 tool_calling。Runtime 在携带工具发出模型请求前检查该声明，不匹配时返回 UnsupportedModel。宿主仍需选择具有对应能力的实际模型。
+
+## 8. 限定模型请求的上下文大小
+
+Builder 的 `max_context_bytes(16384)` 和 TOML 的 `[agent]` 字段 `max_context_bytes = 16384` 等价。未配置时沿用原有的会话问答对数限制。配置为零会在创建定义时失败。
+
+每次调用模型前，框架对紧凑 JSON 元组 `[instructions, tools, turns]` 计算 UTF-8 字节数，含指令、已激活的技能、结果契约、工具 Schema 和消息转义开销。先完整保留本轮用户输入及每组工具请求和结果，再从新到旧加入完整的历史问答对。遇到装不下的一对就停止。裁剪只影响本次模型视图，不删除 Session 中的问答。ContextTrimmed 元数据给出丢弃对数和最终字节数。
+
+本轮自身超过预算时返回 ContextLimit，停止下一次模型请求，不会截断工具结果。已经执行的动作仍有效。此上限控制内部请求表示的大小，不能当作供应商的 Token 数、实际 HTTP 载荷或进程内存上限。

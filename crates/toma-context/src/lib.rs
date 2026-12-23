@@ -1,2 +1,3 @@
-//! 按权限、相关性和模型预算组装单次上下文。
-//! 预留模块。接口和验收边界见仓库中的 docs/roadmap。
+//! Whole-exchange history windows for a model request.
+mod window;
+pub use window::{Window, fit};
