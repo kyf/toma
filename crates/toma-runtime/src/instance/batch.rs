@@ -7,6 +7,8 @@ use toma_storage::{InstanceIndex, MAX_SCAN_LIMIT};
 
 /// Committed turn metadata. Neither conversation history nor model output is retained here.
 pub struct BatchDelivery {
+    /// Local runtime ID. Combine with the producer alias when correlating audit events.
+    pub run_id: u64,
     pub revision: u64,
     /// A stored failure is distinct from failure to acquire or commit the turn.
     pub run_result: Result<()>,
@@ -55,6 +57,7 @@ impl InstancePool<'_> {
                     .deliver_event(store, &event.key, event.revision, &event.event_id, cancel)
                     .await
                     .map(|wake| BatchDelivery {
+                        run_id: wake.report.id,
                         revision: wake.state.revision(),
                         run_result: wake.report.output.map(|_| ()),
                     });

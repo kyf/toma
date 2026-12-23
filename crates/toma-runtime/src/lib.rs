@@ -8,6 +8,7 @@ pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
     InstanceCursor, InstanceLimits, InstancePool, QueuedEvent, QueuedPage, TemplateId, WakeReport,
 };
+pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
 pub use toma_scheduler::EventInbox;
 mod output;
 mod stream;
@@ -65,12 +66,20 @@ struct Entry {
 }
 
 type Observer = dyn Fn(&RunEvent) + Send + Sync;
+type Resolve = dyn Fn(&Scope, u64) -> Option<AuditContext> + Send + Sync;
+type Emit = dyn Fn(AuditEvent) + Send + Sync;
+
+struct Audit {
+    resolve: Box<Resolve>,
+    emit: Box<Emit>,
+}
 
 struct Journal<'a> {
     id: u64,
     step: u32,
     events: Vec<RunEvent>,
     observer: &'a Observer,
+    audit: Option<(AuditContext, &'a Emit)>,
     previews: Option<&'a Sender<Preview>>,
     control: Option<&'a instance::Control<'a>>,
 }
@@ -93,6 +102,9 @@ impl Journal<'_> {
             kind,
         };
         (self.observer)(&event);
+        if let Some((context, emit)) = self.audit {
+            emit(context.project(&event));
+        }
         self.events.push(event);
     }
 }
@@ -103,6 +115,7 @@ pub struct Runtime {
     outputs: HashMap<String, output::Contract>,
     policies: Vec<Box<dyn Policy>>,
     observer: Arc<Observer>,
+    audit: Option<Audit>,
 }
 impl Runtime {
     pub fn new(model: impl ModelProvider + 'static) -> Self {
@@ -114,6 +127,7 @@ impl Runtime {
             outputs: HashMap::new(),
             policies: vec![],
             observer: Arc::new(|_| {}),
+            audit: None,
         }
     }
     pub fn model(mut self, name: &str, model: impl ModelProvider + 'static) -> Result<Self> {
@@ -142,6 +156,22 @@ impl Runtime {
     }
     pub fn observe(mut self, observer: impl Fn(&RunEvent) + Send + Sync + 'static) -> Self {
         self.observer = Arc::new(observer);
+        self
+    }
+
+    /// Bind one set of host-assigned aliases to each run. An unresolved binding
+    /// denies execution before any model or tool is called. The sink receives
+    /// only the allowlisted projection. Both callbacks must be fast and nonblocking.
+    /// This does not persist records or replace the trusted raw observer.
+    pub fn audit(
+        mut self,
+        resolve: impl Fn(&Scope, u64) -> Option<AuditContext> + Send + Sync + 'static,
+        emit: impl Fn(AuditEvent) + Send + Sync + 'static,
+    ) -> Self {
+        self.audit = Some(Audit {
+            resolve: Box::new(resolve),
+            emit: Box::new(emit),
+        });
         self
     }
     fn register(mut self, spec: ToolSpec, binding: Binding) -> Result<Self> {
@@ -213,24 +243,34 @@ impl Runtime {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
+        let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
+        let id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
+        let audit = self
+            .audit
+            .as_ref()
+            .and_then(|a| (a.resolve)(scope, id).map(|context| (context, a.emit.as_ref())));
         let mut journal = Journal {
-            id: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
+            id,
             step: 0,
             events: vec![],
             observer: &*self.observer,
+            audit,
             previews,
             control,
         };
         journal.record(EventKind::Started);
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
-        let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
-        let output = tokio::select! {
-            biased;
-            _=cancel.cancelled()=>Err(Error::Cancelled),
-            _=stream::disconnected(previews)=>Err(Error::Cancelled),
-            _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
-            result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
+        let output = if self.audit.is_some() && audit.is_none() {
+            Err(Error::Denied)
+        } else {
+            tokio::select! {
+                biased;
+                _=cancel.cancelled()=>Err(Error::Cancelled),
+                _=stream::disconnected(previews)=>Err(Error::Cancelled),
+                _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
+                result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
+            }
         };
         let status = match &output {
             Ok(_) => RunStatus::Completed,

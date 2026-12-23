@@ -23,6 +23,7 @@ unsafe_code = "forbid"
 [workspace.dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 toma-scheduler = { path = "crates/toma-scheduler" }
+toma-observability = { path = "crates/toma-observability" }
 toma-storage = { path = "crates/toma-storage" }
 toma-storage-memory = { path = "integrations/storage/memory" }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }

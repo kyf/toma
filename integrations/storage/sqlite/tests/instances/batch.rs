@@ -251,3 +251,73 @@ async fn overlapping_sqlite_batches_cannot_dispatch_any_event_twice() {
         assert_eq!(state.delivery_status("e"), Some(DeliveryStatus::Completed));
     }
 }
+
+#[tokio::test]
+async fn worker_correlates_redacted_runs_without_exposing_the_durable_event_key() {
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let records = events.clone();
+    let rt = Runtime::new(Count::default()).audit(
+        |scope, run_id| {
+            assert_eq!(scope.tenant, "org");
+            AuditContext::new(12, 13, 14, 15, run_id).ok()
+        },
+        move |audit| records.lock().unwrap().push(audit),
+    );
+    let pool = pool(
+        &rt,
+        InstanceLimits {
+            max_live_per_tenant: 2,
+            ..limits()
+        },
+    );
+    let dir = tempdir().unwrap();
+    let db = SqliteStore::open(dir.path().join("audit.db"))
+        .await
+        .unwrap();
+    let scope = key("org").scope().clone();
+    let (inbox, mut worker) = pool.event_worker(&db, scope.clone(), 8, 2).unwrap();
+    for (id, question) in [
+        ("private-instance-1", "private-prompt"),
+        ("private-instance-2", "fail"),
+    ] {
+        let k = InstanceKey::new(scope.clone(), id).unwrap();
+        pool.create_sleeping(&inbox, &k, "chat", "v1")
+            .await
+            .unwrap();
+        pool.enqueue_event(&inbox, &k, 1, "private-notification", question)
+            .await
+            .unwrap();
+    }
+    let batch = worker
+        .next_batch(&Cancellation::default())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(batch.items.len(), 2);
+    let audit = events.lock().unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for item in batch.items {
+        let saved = item.result.unwrap();
+        assert!(ids.insert(saved.run_id));
+        let expected = if item.event.key.id() == "private-instance-1" {
+            RunStatus::Completed
+        } else {
+            RunStatus::Failed
+        };
+        assert_eq!(saved.run_result.is_ok(), expected == RunStatus::Completed);
+        let run = audit
+            .iter()
+            .filter(|e| e.run_id == saved.run_id)
+            .collect::<Vec<_>>();
+        assert_eq!(run.first().unwrap().kind, AuditKind::Started);
+        assert_eq!(
+            run.last().unwrap().kind,
+            AuditKind::Ended { status: expected }
+        );
+        for (i, record) in run.iter().enumerate() {
+            assert_eq!(record.context.operation.get(), saved.run_id);
+            assert_eq!(record.sequence, i as u64);
+        }
+    }
+    assert!(!serde_json::to_string(&*audit).unwrap().contains("private-"));
+}

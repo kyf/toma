@@ -130,9 +130,16 @@
 - bash scripts/check.sh 本地通过，含 151 项测试、十二个离线示例、CLI 和文档检查。生产者释放后，消费者处理完已触发的扫描即可退出。
 - 信号只在同一进程内生效。其他连接写入、未确认的提交、临时缺少权限或名额需要重新核对后由宿主 request_scan。没有后台轮询，不保证跨进程即时唤醒。
 
+## 2026-12-24 · 运行事件的脱敏审计
+
+- [00b59c4 的推送检查](https://github.com/kyf/toma/actions/runs/51431802784)通过。toma-observability 对 RunEvent 按字段白名单生成版本 1 的 AuditEvent。Runtime::audit 为每次运行绑定宿主分配的进程、租户、主体、根任务和操作代号。启用后映射缺失即拒绝执行。原始观察器可独立使用。RunReport 的 Debug 输出不再包含结果、工具名或错误正文。
+- [六项 SDK 测试](../../crates/toma/tests/audit.rs)验证投影、关联、并发隔离、未绑定拒绝、取消、失败、流式预览和回调停止工具执行。[消费者测试](../../integrations/storage/sqlite/tests/instances/batch.rs)验证同一作用域内的并发实例能通过 BatchDelivery.run_id 关联到各自的成功和失败事件。
+- cargo test --locked -p toma --test audit 六项通过。cargo test --locked -p toma-storage-sqlite 共 45 项通过。bash scripts/check.sh 本地 158 项测试、十二个离线示例、CLI 与文档检查通过。
+- 宿主负责代号映射与审计归档。运行结束不保证外部副作用或休眠提交已确认。独立 WriteRun 事务、可靠归档及到期删除尚未接入此通道。
+
 ## 下一个可独立验收的增量
 
-1. 在运行时提供字段白名单审计输出。使用宿主分配的关联标识，验证并发隔离、取消、错误和工具标识不泄露，保留可信原始观察入口。
+1. 为模型调用实现基于输入估算、输出上限和整数费率的预算预留。验证并发争用、溢出、跨作用域拒绝、失败和取消。区分预留上限与实际计费。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

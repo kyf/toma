@@ -252,3 +252,35 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。跨进程通知、后台重试和全局配额尚未实现。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test instances worker` 查看[唤醒与中断测试](../../integrations/storage/sqlite/tests/instances/worker.rs)。
+
+## 19. 输出脱敏审计事件
+
+当业务需要把多次调用按任务关联，同时让日志系统看不到提示词、调用参数和客户信息时，使用 `Runtime::audit`。下面用固定映射演示单个任务。实际系统由宿主的身份和任务服务分配非零数字代号，单独保护代号与真实身份的映射。禁止把密钥、手机号或原始用户 ID 转成数字后直接填入。
+
+```rust
+use toma::{AuditContext, AuditKind, Runtime, Scope};
+use toma_mock::Echo;
+
+let expected = Scope::new("demo", "operator", "session-1")?;
+let runtime = Runtime::new(Echo).audit(
+    move |scope, run_id| {
+        if scope != &expected {
+            return None;
+        }
+        AuditContext::new(8, 11, 23, 42, run_id).ok()
+    },
+    |event| {
+        if let AuditKind::Ended { status } = event.kind {
+            println!("run={} status={status:?}", event.run_id);
+        }
+    },
+);
+```
+
+- 第一个回调在每次 Run 开始时调用一次。按顺序绑定进程实例、租户、主体、根任务和操作代号。例子用 run_id 作为当前进程内一次操作的代号。跨 Run 的同一业务操作应沿用稳定代号。不同进程或重启后更换 producer，使用 producer、run_id 和 sequence 识别单条记录。
+- 显式启用 audit 后，如果映射返回 None，Runtime 返回 Denied，不分派模型或工具，也不把该次运行归到其他主体。宿主需在身份接入处单独记录未映射请求。未配置 audit 时原有接入方式不变。
+- 第二个回调收到版本 1 的 AuditEvent。字段仅包含关联代号、步骤、序号、固定事件类型、状态和相关计量数值。工具名称、调用 ID、参数、模型内容、流式文本、错误原文和凭证均不进入该通道。Token 字段表示估算值及预留值。RunReport 的 Debug 也只显示运行编号、状态、步数和事件数。原始 RunReport、RunEvent 和 observe 回调仍属于受信边界。
+- 单批处理及事件消费者返回的 BatchDelivery.run_id 可与当前进程的审计记录关联。Ended 表示运行结束，休眠提交结果仍须检查 BatchItem.result 与持久状态。审计通道不覆盖单独的 WriteRun 存储事务。
+- 两个回调同步执行，需快速返回。对外写入请交给宿主控制的有界通道，明确满队列、持久化失败和访问控制策略。此接口不提供可靠归档、防篡改、删除或跨服务追踪。只在回调接收端记录白名单字段，避免额外打印原始对象。
+
+参见 [SDK 审计测试](../../crates/toma/tests/audit.rs)与 [SQLite 消费者关联测试](../../integrations/storage/sqlite/tests/instances/batch.rs)。

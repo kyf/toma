@@ -161,11 +161,22 @@ pub struct RunEvent {
     pub step: u32,
     pub kind: EventKind,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RunReport {
     pub id: u64,
     pub status: RunStatus,
     pub steps: u32,
     pub events: Vec<RunEvent>,
     pub output: Result<Value>,
+}
+
+impl std::fmt::Debug for RunReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunReport")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .field("steps", &self.steps)
+            .field("event_count", &self.events.len())
+            .finish_non_exhaustive()
+    }
 }

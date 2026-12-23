@@ -2099,6 +2099,10 @@ dependencies = [
 [[package]]
 name = "toma-observability"
 version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "toma-core",
+]
 
 [[package]]
 name = "toma-openai"
@@ -2134,6 +2138,7 @@ dependencies = [
  "toma-core",
  "toma-engine",
  "toma-model",
+ "toma-observability",
  "toma-policy",
  "toma-sandbox",
  "toma-scheduler",

@@ -1,2 +1,3 @@
-//! 脱敏追踪、指标、成本和审计输出。
-//! 预留模块。接口和验收边界见仓库中的 docs/roadmap。
+//! Versioned, allowlisted audit projections for runtime events.
+mod audit;
+pub use audit::{AuditContext, AuditEvent, AuditKind};

@@ -7,3 +7,7 @@ description = "脱敏追踪、指标、成本和审计输出。"
 
 [lints]
 workspace = true
+
+[dependencies]
+serde.workspace = true
+toma-core.workspace = true
