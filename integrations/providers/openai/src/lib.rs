@@ -105,6 +105,9 @@ fn decode(reply: Value) -> Result<Reply> {
 
 #[async_trait]
 impl ModelProvider for OpenAi {
+    fn capabilities(&self) -> toma_model::ModelCapabilities {
+        toma_model::ModelCapabilities { tool_calling: true }
+    }
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
         let body = encode(&self.model, request)?;
         let mut response = self

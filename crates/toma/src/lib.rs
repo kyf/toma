@@ -3,7 +3,7 @@ pub use async_trait::async_trait;
 pub use toma_communication as communication;
 pub use toma_core::*;
 pub use toma_engine::{Strategy, ToolLoop};
-pub use toma_model::{ModelProvider, ModelRequest};
+pub use toma_model::{ModelCapabilities, ModelProvider, ModelRequest};
 pub use toma_policy::Policy;
 pub use toma_runtime::{Agent, AgentBuilder, AgentDefinition, Cancellation, Runtime, Session};
 pub use toma_sandbox::Sandbox;

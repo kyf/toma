@@ -22,6 +22,8 @@ pub struct AgentDefinition {
     #[serde(default)]
     pub instructions: String,
     #[serde(default)]
+    pub output: Option<String>,
+    #[serde(default)]
     pub tools: Vec<String>,
     #[serde(default)]
     pub isolated_tools: Vec<String>,
@@ -36,6 +38,7 @@ impl AgentDefinition {
     fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty()
             || self.model.trim().is_empty()
+            || self.output.as_ref().is_some_and(|s| s.trim().is_empty())
             || !(1..=10_000).contains(&self.max_steps)
             || !(1..=86_400_000).contains(&self.timeout_ms)
         {
@@ -68,6 +71,7 @@ impl Agent {
                 name: name.into(),
                 model: default_model(),
                 instructions: String::new(),
+                output: None,
                 tools: vec![],
                 isolated_tools: vec![],
                 skills: vec![],
@@ -116,6 +120,10 @@ impl AgentBuilder {
     }
     pub fn skill(mut self, value: impl Into<String>) -> Self {
         self.0.definition.skills.push(value.into());
+        self
+    }
+    pub fn output(mut self, name: impl Into<String>) -> Self {
+        self.0.definition.output = Some(name.into());
         self
     }
     pub fn max_steps(mut self, value: u32) -> Self {

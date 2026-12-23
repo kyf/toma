@@ -1642,6 +1642,7 @@ dependencies = [
 name = "toma-runtime"
 version = "0.1.0-dev"
 dependencies = [
+ "schemars",
  "serde",
  "serde_json",
  "tokio",

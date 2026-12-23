@@ -15,6 +15,10 @@ pub enum Error {
     Unknown(String),
     #[error("invalid tool input")]
     InvalidInput,
+    #[error("output failed validation")]
+    InvalidOutput,
+    #[error("model does not support required tools")]
+    UnsupportedModel,
     #[error("invalid model or protocol response")]
     Protocol,
     #[error("execution limit reached")]

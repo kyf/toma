@@ -54,3 +54,26 @@ timeout_ms = 30000
 | Protocol | 调用 ID、协议版本、结果类型、未支持的多调用或不完整回复 |
 | Sandbox | 导入、导出签名、线性内存、fuel 和参数 |
 | Timeout 或 Cancelled | 先核对外部系统是否已经执行，再决定是否重新尝试 |
+
+## 6. 校验模型交付的结构化结果
+
+宿主注册强类型契约与业务判定器，配置通过名称引用。下面要求工单属于当前用户，且编号为正。
+
+```rust
+#[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    owner: String,
+    number: u32,
+}
+
+let runtime = Runtime::new(Echo)
+    .output("ticket", |scope: &Scope, t: &Ticket| {
+        scope.subject == t.owner && t.number > 0
+    })?;
+let agent = Agent::builder("tickets").output("ticket").build()?;
+```
+
+TOML 在 [agent] 下设置 `output = "ticket"`。Runtime 将 Schema 提示加入请求，先解析返回的 JSON 值或 JSON 文本，再用 Serde 反序列化为 T 并执行业务断言。提示本身不保证格式。校验失败返回 InvalidOutput，不交付成果、不写入会话历史。拒绝额外属性需在业务类型上声明 deny_unknown_fields。跨系统的真实写入仍需要外部凭证核对。
+
+自定义 ModelProvider 默认声明仅支持文本。需要工具时，提供者应显式实现 capabilities 并声明 tool_calling。Runtime 在携带工具发出模型请求前检查该声明，不匹配时返回 UnsupportedModel。宿主仍需选择具有对应能力的实际模型。

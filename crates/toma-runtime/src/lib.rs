@@ -1,5 +1,6 @@
 //! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
 mod agent;
+mod output;
 pub use agent::{Agent, AgentBuilder, AgentDefinition};
 
 use std::{
@@ -73,6 +74,7 @@ pub struct Runtime {
     models: HashMap<String, Box<dyn ModelProvider>>,
     tools: HashMap<String, Entry>,
     skills: HashMap<String, Skill>,
+    outputs: HashMap<String, output::Contract>,
     policies: Vec<Box<dyn Policy>>,
     observer: Arc<Observer>,
 }
@@ -83,6 +85,7 @@ impl Runtime {
             models: HashMap::from([("default".into(), model)]),
             tools: HashMap::new(),
             skills: HashMap::new(),
+            outputs: HashMap::new(),
             policies: vec![],
             observer: Arc::new(|_| {}),
         }
@@ -92,6 +95,19 @@ impl Runtime {
             return Err(Error::Config("empty or duplicate model".into()));
         }
         self.models.insert(name.into(), Box::new(model));
+        Ok(self)
+    }
+    /// Accept JSON values or serialized JSON text. Always validate the typed value before delivery.
+    pub fn output<T, F>(mut self, name: &str, accept: F) -> Result<Self>
+    where
+        T: serde::de::DeserializeOwned + serde::Serialize + schemars::JsonSchema,
+        F: Fn(&Scope, &T) -> bool + Send + Sync + 'static,
+    {
+        if name.trim().is_empty() || self.outputs.contains_key(name) {
+            return Err(Error::Config("empty or duplicate output contract".into()));
+        }
+        self.outputs
+            .insert(name.into(), output::Contract::new(accept)?);
         Ok(self)
     }
     pub fn policy(mut self, policy: impl Policy + 'static) -> Self {
@@ -201,6 +217,19 @@ impl Runtime {
                 .ok_or_else(|| Error::Unknown(name.clone()))?;
             instructions.push_str(&format!("\n\n[skill {name}]\n{}", skill.activate()));
         }
+        let contract = def
+            .output
+            .as_ref()
+            .map(|name| {
+                self.outputs
+                    .get(name)
+                    .ok_or_else(|| Error::Unknown(name.clone()))
+            })
+            .transpose()?;
+        if let Some(contract) = contract {
+            instructions.push_str("\nReturn only JSON matching this schema: ");
+            instructions.push_str(&contract.schema);
+        }
         let mut specs = vec![];
         for name in def.tools.iter().chain(&def.isolated_tools) {
             let entry = self
@@ -229,6 +258,9 @@ impl Runtime {
             }
             match action {
                 Action::CallModel => {
+                    if !specs.is_empty() && !model.capabilities().tool_calling {
+                        return Err(Error::UnsupportedModel);
+                    }
                     let reply = model
                         .generate(ModelRequest {
                             instructions: &instructions,
@@ -267,7 +299,12 @@ impl Runtime {
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });
                 }
-                Action::Complete(value) => return Ok(value),
+                Action::Complete(value) => {
+                    return match contract {
+                        Some(contract) => (contract.validate)(scope, value),
+                        None => Ok(value),
+                    };
+                }
             }
             tokio::task::yield_now().await;
         }

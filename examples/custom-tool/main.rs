@@ -33,6 +33,9 @@ impl Tool for Customer {
 struct Demo;
 #[async_trait]
 impl ModelProvider for Demo {
+    fn capabilities(&self) -> toma::ModelCapabilities {
+        toma::ModelCapabilities { tool_calling: true }
+    }
     async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
         match req.history.last() {
             Some(Turn::User(_)) => Ok(Reply::Call(ToolCall {

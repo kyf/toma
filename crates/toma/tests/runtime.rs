@@ -45,6 +45,9 @@ impl Tool for Lookup {
 struct Inspect;
 #[async_trait]
 impl ModelProvider for Inspect {
+    fn capabilities(&self) -> toma::ModelCapabilities {
+        toma::ModelCapabilities { tool_calling: true }
+    }
     async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
         assert_eq!(req.tools.len(), 1);
         assert_eq!(
@@ -270,4 +273,72 @@ async fn session_retains_only_bounded_successful_pairs() {
     assert_eq!(s.send("c").await.output, Ok(json!(["b", "c"])));
     s.clear();
     assert_eq!(s.send("d").await.output, Ok(json!(["d"])));
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    owner: String,
+    number: u32,
+}
+fn accepted(scope: &Scope, t: &Ticket) -> bool {
+    scope.subject == t.owner && t.number > 0
+}
+
+#[tokio::test]
+async fn output_contract_validates_schema_and_scope() {
+    let a = Agent::from_toml("[agent]\nname='tickets'\noutput='ticket'").unwrap();
+    let rt = Runtime::new(Echo).output("ticket", accepted).unwrap();
+    let valid = json!({"owner":"user","number":7});
+    assert_eq!(
+        rt.run(&a, &scope(), &valid.to_string()).await.output,
+        Ok(valid)
+    );
+    for text in [
+        "{}",
+        "not JSON",
+        r#"{"owner":"other","number":7}"#,
+        r#"{"owner":"user","number":0}"#,
+    ] {
+        let report = rt.run(&a, &scope(), text).await;
+        assert_eq!(report.output, Err(Error::InvalidOutput));
+        assert_eq!(report.status, RunStatus::Failed);
+    }
+}
+struct CountTurns;
+#[async_trait]
+impl ModelProvider for CountTurns {
+    async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
+        assert!(req.instructions.contains("number"));
+        let owner = if req.history.last() == Some(&Turn::User("bad".into())) {
+            "other"
+        } else {
+            "user"
+        };
+        Ok(Reply::Final(
+            json!({"owner":owner,"number":req.history.len()}),
+        ))
+    }
+}
+#[tokio::test]
+async fn invalid_output_cannot_pollute_a_session() {
+    let a = Agent::builder("tickets").output("ticket").build().unwrap();
+    let rt = Runtime::new(CountTurns).output("ticket", accepted).unwrap();
+    let mut s = rt.session(&a, scope(), 5).unwrap();
+    assert_eq!(s.send("bad").await.output, Err(Error::InvalidOutput));
+    assert_eq!(s.send("ok").await.output.unwrap()["number"], 1);
+    assert_eq!(s.send("again").await.output.unwrap()["number"], 3);
+}
+#[tokio::test]
+async fn missing_contract_fails_and_model_capability_is_checked() {
+    let a = Agent::builder("tickets").output("ticket").build().unwrap();
+    let rt = Runtime::new(Echo).tool(Lookup::default()).unwrap();
+    assert_eq!(
+        rt.run(&a, &scope(), "x").await.output,
+        Err(Error::Unknown("ticket".into()))
+    );
+    assert_eq!(
+        rt.run(&agent(), &scope(), "x").await.output,
+        Err(Error::UnsupportedModel)
+    );
 }
