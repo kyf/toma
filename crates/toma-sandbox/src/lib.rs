@@ -9,3 +9,8 @@ pub trait Sandbox: Send + Sync {
     /// Implementations must enforce their limits independently of future cancellation.
     async fn execute(&self, call: ToolCall) -> Result<serde_json::Value>;
 }
+
+mod process;
+pub use process::{
+    ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,
+};

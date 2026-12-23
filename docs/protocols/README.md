@@ -25,7 +25,7 @@
 | 操作系统进程 | 单独启动子进程不足以构成隔离，须明确平台限制和可证明的文件、网络控制 |
 | MicroVM 与远端执行 | 声明并校验后端能力、短期凭证、产物与清理策略。声明不符即拒绝 |
 
-本地 MCP 服务需约束整个服务进程。Skill 正文作为外部材料处理，不能改变宿主策略。敏感凭证只由宿主按需提供，禁入模型历史、日志和异常。参见 [MCP 安全建议](https://modelcontextprotocol.io/specification/latest/basic/security_best_practices)。
+本地 MCP 服务需约束整个服务进程。使用[进程监管契约](../../integrations/sandbox/process/README.md)和 [MCP 隔离绑定](../../integrations/tools/mcp/README.md)时，拒绝缺少约束的后端，清理不确定时停用该管理器。Skill 正文作为外部材料处理，不能改变宿主策略。敏感凭证只由宿主按需提供，禁入模型历史、日志和异常。参见 [MCP 安全建议](https://modelcontextprotocol.io/specification/latest/basic/security_best_practices)。
 
 ## Agent 通信
 

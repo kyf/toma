@@ -21,3 +21,15 @@
 同一连接串行使用，每条 JSON-RPC 消息以换行结束，含换行最多 1 MiB。截止时间包括排队。写完后若调用方取消或超时，会限时尝试发送对应的 notifications/cancelled，随后丢弃连接以隔离迟到回复。写入中断、响应截断、关联 ID 不符、协议错误或异常断开时不盲目重试。重新连接前请先核对有副作用的操作。传输不处理订阅、多路并发、旧版握手或自动进程重启。
 
 [内存管道测试](src/stdio.rs)通过本地模拟对端验证发现、分帧、调用、取消和管道释放。尚未验证外部进程隔离与宿主回收。参考 [stdio 绑定](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)。
+
+## 把单个 MCP 工具绑定到隔离进程
+
+宿主提供通过平台验收的 [ProcessBackend](../../sandbox/process/README.md) 和资源额度。下例假设宿主已经构造 supervisor、模型 model 和固定的 ToolSpec。ToolSpec.name 填服务端原名 count，假设服务端未声明 outputSchema。
+
+```rust
+let isolated = toma_mcp::IsolatedTool::new(supervisor, "crm", spec, None)?;
+let runtime = toma::Runtime::new(model).sandbox(isolated)?;
+let agent = toma::Agent::builder("sales").isolated_tool("crm__count").build()?;
+```
+
+只向模型展示宿主固定的描述。运行时核对隔离绑定和策略，输入通过本地校验后才启动新作业。每次在新管道上查询工具列表，名称和输入、输出 Schema 必须与宿主配置一致。即使 Schema 语义等价但 JSON 值不同也拒绝。只有匹配后才发送 tools/call。随后校验业务回复并回收作业。工具列表、日志和原始会话身份不传入模型。清理结果未知时不交付业务回复，也不自动重放。真实隔离仍由宿主后端提供，内存测试不能替代平台验证。

@@ -1,6 +1,8 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
+mod isolated;
 mod stdio;
+pub use isolated::IsolatedTool;
 mod streamable;
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -156,6 +158,7 @@ impl Client {
                         .as_ref()
                         .map(compile_schema)
                         .transpose()?,
+                    output_schema: remote.output_schema,
                     spec: ToolSpec {
                         name,
                         description: remote.description,
@@ -181,6 +184,7 @@ pub struct RemoteTool {
     remote: String,
     input: jsonschema::Validator,
     output: Option<jsonschema::Validator>,
+    output_schema: Option<Value>,
     spec: ToolSpec,
 }
 #[async_trait]
@@ -189,6 +193,12 @@ impl DynTool for RemoteTool {
         Ok(self.spec.clone())
     }
     async fn call(&self, _scope: &Scope, args: Value) -> Result<Value> {
+        self.invoke(args).await
+    }
+}
+
+impl RemoteTool {
+    async fn invoke(&self, args: Value) -> Result<Value> {
         if !args.is_object() || !self.input.is_valid(&args) {
             return Err(Error::InvalidInput);
         }
