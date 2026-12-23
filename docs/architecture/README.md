@@ -1,0 +1,86 @@
+# 内核、模块与依赖
+
+设计基线见 [ADR 0001](../adr/0001-foundation.md)。本文定义目标边界，交付情况以[路线图](../roadmap/README.md)为准。
+
+```mermaid
+flowchart TD
+    App["业务应用 / CLI / Server"] --> SDK["toma SDK"]
+    SDK --> RT["Runtime"]
+    RT --> Engine["Strategy / Workflow"]
+    RT --> Gate["鉴权、预算、审批"]
+    Gate --> Model["模型与上下文"]
+    Gate --> Tool["工具与沙盒"]
+    Gate --> Team["消息与协作"]
+    RT --> State["状态和事件"]
+    Adapter["可选适配器"] -.实现接口.-> Model
+    Adapter -.实现接口.-> Tool
+    Adapter -.实现接口.-> Team
+    Adapter -.实现接口.-> State
+```
+
+箭头描述调用方向或接口实现。核心包不得反向依赖任何具体适配器。宿主组装实例，SDK 只重导出常用契约和入口。异步 I/O 走 Tokio，注册边界使用动态分发，业务输入保持强类型。单一 Workspace 内各包独立，按需引入，开发者不必安装服务端或沙盒即可使用纯对话功能。
+
+## 21 个核心 Crate
+
+除 `toma` 外，表中短名对应 `crates/toma-<短名>`。最后一列是允许的依赖方向，不要求尚未实现的组件提前引入依赖。
+
+| 模块 | 负责 | 依赖方向 |
+| --- | --- | --- |
+| toma | Builder、强类型入口、统一导出 | runtime 和各公共接口 |
+| core | 基础契约、错误、事件、标识 | 基础序列化等通用库 |
+| runtime | 运行状态机、检查、动作调度 | engine 和能力接口 |
+| engine | 决策策略、单轮或多步推理 | core |
+| model | 请求、响应、流、能力协商 | core |
+| capability | 目录、来源、去重、可见性 | tool、skill、core |
+| tool | 参数 Schema、注册与调用契约 | core |
+| skill | 解析、发现、激活与资源管理 | core |
+| context | 权限过滤、排序、裁剪和组装 | model、memory、knowledge |
+| memory | 记忆作用域、更新、遗忘 | core、storage |
+| knowledge | 来源、引用和权限检索 | core |
+| workflow | 固定节点、条件、人工关口 | engine、core |
+| policy | 授权、拒绝、审批、改参后复审 | core |
+| sandbox | 隔离后端、资源上限与清理契约 | core |
+| communication | 地址、信封、Mailbox、Transport | core |
+| coordination | Team、委派、移交、汇总与取消 | communication、core |
+| storage | 快照、事件、收发箱和版本比较 | core |
+| scheduler | 定时、事件触发与唤醒 | core、storage |
+| observability | 脱敏追踪、指标、成本与审计 | core |
+| eval | 场景集、回归断言和评估结果 | core，测试可使用 SDK |
+| macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |
+
+`integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，Server 在同一内核上提供 HTTP/gRPC、身份认证及并发控制。管理平台后续独立演进。
+
+## 执行顺序与恢复
+
+1. 固定定义和工具版本，绑定实例、作用域、任务、截止时间和预算。解析别名，缺少依赖时终止。
+2. 从受权快照构建上下文，策略提出 Action。固定流程可以直接提出工具调用。支持的策略方向包括单轮、观察后再决策、先计划后执行、结果复核、固定工作流和协作。
+3. 检查能力、参数、预算、权限和审批。拒绝时不运行工具。若改参，重新校验。批准凭证绑定租户、身份、目标、规范化参数、工具版本和时限，只消费一次。
+4. 写入前保存待处理操作及稳定幂等键。匹配执行后端，记录结果与事件。模型工具结果必须匹配原调用 ID。按业务标准校验成果后才完成。
+5. 恢复时比较状态版本并独占执行权。只读或已确认幂等的操作可有限重试。写入超时进入待核对状态，先查外部凭证。无法确定时等待核对，不承诺跨系统恰好一次。
+
+```mermaid
+stateDiagram-v2
+    [*] --> Created
+    Created --> Running
+    Running --> Waiting: 等待工具、用户、审批或子任务
+    Waiting --> Running: 验证结果并恢复
+    Running --> Suspended: 保存快照
+    Suspended --> Running: 获取租约
+    Running --> Reconciling: 写入结果未知
+    Reconciling --> Running: 核对完成
+    Running --> Completed
+    Running --> Failed
+    Running --> Cancelled
+    Running --> TimedOut
+    Waiting --> Cancelled
+    Waiting --> TimedOut
+    Suspended --> Cancelled
+```
+
+模型与工具输出留在受控状态。实时 token 可以丢弃，关键动作和审批必须可靠记录。终态不可逆，到达终态的迟到消息只参与核对。取消执行不等于撤销外部副作用。以上为目标状态机，内存版本只实现运行、完成、失败、取消和超时。
+
+## 上下文与记忆
+
+输入先按租户、主体、资源和用途过滤，再按相关性排序。预留输出、固定指令和当前目标的预算后，分配历史、检索、工具和记忆空间。优先保留关键事实和未完成动作。摘要标明来源，工具调用与结果成对保留，大结果外置并按需读取。模型切换需重新验证工具、结构化输出、流式、多模态、上下文与数据驻留要求，不能静默降低约束。
+
+工作记忆、事件记忆、事实偏好与程序性经验各自管理。候选记忆经价值、授权和敏感性检查后写入，保留出处、版本、作用域、过期与删除机制。用户、会话、实例、项目、组织间不隐式共享。知识检索必须保留来源、版本、访问边界及可验证的引用。
