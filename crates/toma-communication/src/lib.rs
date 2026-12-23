@@ -1,15 +1,32 @@
 //! In-process transport. Only trusted host code creates tenant routers and binds addresses.
 use std::{
     collections::HashMap,
+    fmt,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::Duration,
 };
 use tokio::sync::mpsc::{self, Receiver, Sender};
+use tokio::time::Instant;
 use toma_core::{Error, Result};
 
-#[derive(Debug, PartialEq, Eq)]
+// A fresh marker for every bind. Holding it does not keep a channel open.
+// Message fields remain readable. Reply routing never trusts them in isolation.
+struct Route {
+    source: Arc<()>,
+    destination: Arc<()>,
+    request: Option<u64>,
+    replied: AtomicBool,
+    expires: Option<Instant>,
+}
+#[derive(Clone)]
+struct Endpoint {
+    tx: Sender<Message>,
+    marker: Arc<()>,
+}
+
 pub struct Message {
     pub id: u64,
     pub tenant: String,
@@ -17,10 +34,42 @@ pub struct Message {
     pub to: String,
     pub correlation_id: Option<u64>,
     pub body: String,
+    route: Route,
 }
+
+impl Message {
+    pub fn is_expired(&self) -> bool {
+        self.route
+            .expires
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+}
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Message")
+            .field("id", &self.id)
+            .field("correlation_id", &self.correlation_id)
+            .field("bytes", &self.body.len())
+            .finish_non_exhaustive()
+    }
+}
+impl PartialEq for Message {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.tenant == other.tenant
+            && self.from == other.from
+            && self.to == other.to
+            && self.correlation_id == other.correlation_id
+            && self.body == other.body
+            && Arc::ptr_eq(&self.route.source, &other.route.source)
+            && Arc::ptr_eq(&self.route.destination, &other.route.destination)
+    }
+}
+impl Eq for Message {}
+
 struct State {
     tenant: String,
-    senders: Mutex<HashMap<String, Sender<Message>>>,
+    senders: Mutex<HashMap<String, Endpoint>>,
     next: AtomicU64,
 }
 #[derive(Clone)]
@@ -29,6 +78,7 @@ pub struct Mailbox {
     name: String,
     router: LocalRouter,
     rx: Receiver<Message>,
+    marker: Arc<()>,
 }
 
 impl LocalRouter {
@@ -51,53 +101,117 @@ impl LocalRouter {
             return Err(Error::Config("duplicate address".into()));
         }
         let (tx, rx) = mpsc::channel(capacity);
-        senders.insert(name.into(), tx);
+        let marker = Arc::new(());
+        senders.insert(
+            name.into(),
+            Endpoint {
+                tx,
+                marker: marker.clone(),
+            },
+        );
         Ok(Mailbox {
             name: name.into(),
             router: self.clone(),
             rx,
+            marker,
         })
     }
 }
 impl Mailbox {
     pub fn send(&self, to: &str, body: impl Into<String>) -> Result<u64> {
-        self.deliver(to, body.into(), None)
+        self.deliver(to, body.into(), None, None)
+    }
+    /// The same absolute deadline applies to the request and its single response.
+    pub fn send_with_ttl(&self, to: &str, body: impl Into<String>, ttl: Duration) -> Result<u64> {
+        if ttl.is_zero() {
+            return Err(Error::InvalidInput);
+        }
+        let expires = Instant::now().checked_add(ttl).ok_or(Error::InvalidInput)?;
+        self.deliver(to, body.into(), None, Some(expires))
     }
     pub fn reply(&self, request: &Message, body: impl Into<String>) -> Result<u64> {
-        if request.to != self.name || request.tenant != self.router.0.tenant {
+        if request.to != self.name
+            || request.tenant != self.router.0.tenant
+            || request.route.request != Some(request.id)
+            || request.correlation_id.is_some()
+            || !Arc::ptr_eq(&self.marker, &request.route.destination)
+        {
             return Err(Error::Denied);
         }
-        self.deliver(&request.from, body.into(), Some(request.id))
+        if request.route.replied.load(Ordering::Relaxed) {
+            return Err(Error::Conflict);
+        }
+        self.deliver(
+            &request.from,
+            body.into(),
+            Some(request),
+            request.route.expires,
+        )
     }
-    fn deliver(&self, to: &str, body: String, correlation_id: Option<u64>) -> Result<u64> {
+    fn deliver(
+        &self,
+        to: &str,
+        body: String,
+        request: Option<&Message>,
+        expires: Option<Instant>,
+    ) -> Result<u64> {
         if body.len() > 65_536 {
             return Err(Error::InvalidInput);
         }
+        if expires.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(Error::Timeout);
+        }
         let state = &self.router.0;
-        let tx = state
+        let target = state
             .senders
             .lock()
             .map_err(|_| Error::Unavailable)?
             .get(to)
             .cloned()
             .ok_or(Error::Unavailable)?;
-        let id = state.next.fetch_add(1, Ordering::Relaxed);
-        tx.try_send(Message {
+        if request.is_some_and(|msg| !Arc::ptr_eq(&msg.route.source, &target.marker)) {
+            return Err(Error::Unavailable);
+        }
+        let permit = target.tx.try_reserve().map_err(|e| match e {
+            mpsc::error::TrySendError::Closed(_) => Error::Unavailable,
+            mpsc::error::TrySendError::Full(_) => Error::Full,
+        })?;
+        let id = state
+            .next
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::Full)?;
+        if expires.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Err(Error::Timeout);
+        }
+        // Claim only after reserving space. Backpressure permits a later retry.
+        if request.is_some_and(|msg| msg.route.replied.swap(true, Ordering::Relaxed)) {
+            return Err(Error::Conflict);
+        }
+        permit.send(Message {
             id,
             tenant: state.tenant.clone(),
             from: self.name.clone(),
             to: to.into(),
-            correlation_id,
+            correlation_id: request.map(|msg| msg.id),
             body,
-        })
-        .map_err(|e| match e {
-            mpsc::error::TrySendError::Closed(_) => Error::Unavailable,
-            mpsc::error::TrySendError::Full(_) => Error::Full,
-        })?;
+            route: Route {
+                source: self.marker.clone(),
+                destination: target.marker,
+                request: request.is_none().then_some(id),
+                replied: AtomicBool::new(false),
+                expires,
+            },
+        });
         Ok(id)
     }
+    /// Discard expired queue entries. Use a caller-side timeout to bound the receive wait.
     pub async fn recv(&mut self) -> Option<Message> {
-        self.rx.recv().await
+        while let Some(message) = self.rx.recv().await {
+            if !message.is_expired() {
+                return Some(message);
+            }
+        }
+        None
     }
 }
 impl Drop for Mailbox {

@@ -12,7 +12,7 @@
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、工具 ID 对应、WriteTool 申请与审批 | 多步任务内自动暂挂、批量审批 |
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
-| 协作 | 有界邮箱、请求回复、隔离路由 | 可恢复收发箱、委派、移交、订阅、Team 与 A2A |
+| 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例 | 可恢复收发箱、委派、移交、订阅、Team 与 A2A |
 | 数据与治理 | 进程内状态、回调、单次写入的内存和 SQLite 检查点 | 多步恢复、知识、长期记忆、追踪、计费、评估套件 |
 
 21 个核心包中，capability、memory、knowledge、workflow、coordination、scheduler、observability 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。

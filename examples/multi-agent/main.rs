@@ -34,15 +34,23 @@ async fn main() -> Result<()> {
     .register(parent)?
     .register(child)?;
     let mut root = pool.spawn(scope, "coordinator", "v1")?;
-    let id = coordinator.send("worker", "ticket-42")?;
-    let request = worker.recv().await.ok_or(Error::Unavailable)?;
+    let ttl = Duration::from_secs(20);
+    let deadline = tokio::time::Instant::now() + ttl;
+    let id = coordinator.send_with_ttl("worker", "ticket-42", ttl)?;
+    let request = tokio::time::timeout_at(deadline, worker.recv())
+        .await
+        .map_err(|_| Error::Timeout)?
+        .ok_or(Error::Unavailable)?;
     let value = root
         .child("worker", "v1")?
         .run_once(&request.body)
         .await
         .output?;
     worker.reply(&request, value.as_str().ok_or(Error::Protocol)?)?;
-    let reply = coordinator.recv().await.ok_or(Error::Unavailable)?;
+    let reply = tokio::time::timeout_at(deadline, coordinator.recv())
+        .await
+        .map_err(|_| Error::Timeout)?
+        .ok_or(Error::Unavailable)?;
     if reply.correlation_id != Some(id) || reply.from != "worker" {
         return Err(Error::Protocol);
     }
