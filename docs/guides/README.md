@@ -114,3 +114,20 @@ Builder 的 `max_context_bytes(16384)` 和 TOML 的 `[agent]` 字段 `max_contex
 - 队列满时异步等待，依然受取消信号和总截止时间约束。消费者主动关闭通道会取消运行。通道关闭既可能是成功，也可能是中断，必须检查 `RunReport.output`。只有成功结果才能进入 Session。不要先等待运行结束再消费通道，也不要保留无用的发送端副本。
 - 实现模型提供者时重写 `ModelProvider::stream`，逐片等待 `DeltaSink::push` 并向上传递错误。每次模型调用累计文本最多 4 MiB。确认完整终止后返回 `StreamEnd::Text` 或一份完整的 `StreamEnd::Tool`。禁止同一步混合文本和工具，禁止仅因连接结束就判定成功。不支持流式的提供者默认返回 UnsupportedModel，不会再次发出非流式请求。
 - 通过 `Runtime::observe` 获取运行元数据，最终以唯一 Ended 事件和 RunReport 为准。普通 `run` 和 `send` 继续使用完整回复接口。
+
+## 10. 发现和加载磁盘技能
+
+宿主指定一份受信任、版本固定、运行期间只读的技能目录。不要使用模型传入的根目录。启动时运行以下同步操作，异步服务中将磁盘访问放入阻塞工作线程。
+
+```rust
+let catalog = toma::SkillCatalog::discover("examples/skill-agent")?;
+for (name, description) in catalog.descriptions() {
+    println!("{name}  {description}");
+}
+let runtime = Runtime::new(Echo).skill(catalog.load("summary")?)?;
+let agent = Agent::builder("support").skill("summary").build()?;
+```
+
+发现阶段只解析一级子目录内 SKILL.md 的头部，要求目录名与技能名一致。最多扫描 4096 个入口，接受 256 个技能，头部最多 16 KiB。显式 load 时校验名称和描述是否发生变化并加载正文。不会自动信任新目录或授权工具，宿主仍须确保正文版本与来源可信。受信目录不应含指向敏感文件的硬链接、挂载或允许第三方并发写入的路径。
+
+宿主可以使用 `read_resource("summary", "references/rules.md")` 单独读取已存在的 references 或 assets 文件。按技能目录句柄访问，拒绝绝对路径、非普通文件、符号链接、越界段和 scripts。单文件上限 1 MiB。读取结果不会自动送入模型，必须由宿主选择。参见[技能示例](../../examples/skill-agent/main.rs)和[目录测试](../../crates/toma-skill/tests/catalog.rs)。

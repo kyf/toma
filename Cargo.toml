@@ -19,6 +19,9 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+jsonschema = { version = "0.67", default-features = false }
+cap-std = "4"
+tempfile = "3"
 quote = "1"
 syn = { version = "3", features = ["full"] }
 toma-macros = { path = "crates/toma-macros" }

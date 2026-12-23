@@ -1,5 +1,6 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
+mod stdio;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,6 +12,7 @@ use std::{
     },
     time::Duration,
 };
+pub use stdio::Stdio;
 use toma_core::{Error, Result, Scope, ToolSpec};
 use toma_tool::DynTool;
 
@@ -90,6 +92,34 @@ struct RemoteSpec {
     #[serde(default)]
     description: String,
     input_schema: Value,
+    #[serde(default, deserialize_with = "present_schema")]
+    output_schema: Option<Value>,
+}
+
+fn present_schema<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+// Compile once at discovery. Never resolve references through the filesystem or network.
+fn compile_schema(value: &Value) -> Result<jsonschema::Validator> {
+    if value["type"] != "object"
+        || value
+            .get("$schema")
+            .is_some_and(|v| v != "https://json-schema.org/draft/2020-12/schema")
+    {
+        return Err(Error::Protocol);
+    }
+    jsonschema::draft202012::options()
+        .offline()
+        .with_pattern_options(
+            jsonschema::PatternOptions::regex()
+                .size_limit(1_048_576)
+                .dfa_size_limit(1_048_576),
+        )
+        .build(value)
+        .map_err(|_| Error::Protocol)
 }
 
 pub struct Client {
@@ -145,7 +175,6 @@ impl Client {
                 if !valid_name(&remote.name)
                     || name.len() > 64
                     || !names.insert(name.clone())
-                    || remote.input_schema["type"] != "object"
                     || tools.len() >= 1024
                 {
                     return Err(Error::Protocol);
@@ -153,6 +182,12 @@ impl Client {
                 tools.push(RemoteTool {
                     client: Arc::clone(self),
                     remote: remote.name,
+                    input: compile_schema(&remote.input_schema)?,
+                    output: remote
+                        .output_schema
+                        .as_ref()
+                        .map(compile_schema)
+                        .transpose()?,
                     spec: ToolSpec {
                         name,
                         description: remote.description,
@@ -176,6 +211,8 @@ impl Client {
 pub struct RemoteTool {
     client: Arc<Client>,
     remote: String,
+    input: jsonschema::Validator,
+    output: Option<jsonschema::Validator>,
     spec: ToolSpec,
 }
 #[async_trait]
@@ -184,10 +221,10 @@ impl DynTool for RemoteTool {
         Ok(self.spec.clone())
     }
     async fn call(&self, _scope: &Scope, args: Value) -> Result<Value> {
-        if !args.is_object() {
+        if !args.is_object() || !self.input.is_valid(&args) {
             return Err(Error::InvalidInput);
         }
-        let result = self
+        let mut result = self
             .client
             .rpc("tools/call", json!({"name":self.remote,"arguments":args}))
             .await?;
@@ -199,6 +236,16 @@ impl DynTool for RemoteTool {
         if !result["content"].is_array() {
             return Err(Error::Protocol);
         }
+        if let Some(schema) = &self.output
+            && !schema.is_valid(&result["structuredContent"])
+        {
+            return Err(Error::Protocol);
+        }
+        // The remote transport metadata is not part of the model-facing result.
+        result
+            .as_object_mut()
+            .ok_or(Error::Protocol)?
+            .remove("_meta");
         Ok(result)
     }
 }

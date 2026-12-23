@@ -9,6 +9,8 @@ description = "MCP 工具发现和调用适配。"
 workspace = true
 
 [dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+jsonschema.workspace = true
 toma-core.workspace = true
 toma-tool.workspace = true
 async-trait.workspace = true
@@ -19,7 +21,6 @@ reqwest.workspace = true
 [dev-dependencies]
 toma.workspace = true
 toma-mock.workspace = true
-tokio.workspace = true
 
 [[example]]
 name = "mcp-agent"

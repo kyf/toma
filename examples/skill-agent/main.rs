@@ -1,4 +1,6 @@
-use toma::{Agent, ModelProvider, ModelRequest, Reply, Result, Runtime, Scope, Skill, async_trait};
+use toma::{
+    Agent, ModelProvider, ModelRequest, Reply, Result, Runtime, Scope, SkillCatalog, async_trait,
+};
 
 struct Preview;
 #[async_trait]
@@ -10,7 +12,9 @@ impl ModelProvider for Preview {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let skill = Skill::parse(include_str!("summary/SKILL.md"))?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/skill-agent");
+    let catalog = SkillCatalog::discover(root)?;
+    let skill = catalog.load("summary")?;
     let agent = Agent::builder("support").skill("summary").build()?;
     let scope = Scope::new("demo", "user", "s")?;
     let report = Runtime::new(Preview)

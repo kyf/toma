@@ -79,3 +79,97 @@ fn insecure_endpoints_are_not_accepted() {
     assert!(Http::new("http://example.org/mcp").is_err());
     assert!(Http::new("https://user:pass@example.org/mcp").is_err());
 }
+
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+struct SchemaFixture {
+    input: Value,
+    output: Value,
+    calls: Arc<AtomicUsize>,
+}
+#[async_trait]
+impl Transport for SchemaFixture {
+    async fn exchange(&self, request: Value) -> Result<Value> {
+        let result = if request["method"] == "tools/list" {
+            json!({"resultType":"complete","tools":[{
+              "name":"read","inputSchema":self.input,
+              "outputSchema":{"type":"object","properties":{"total":{"type":"integer"}},"required":["total"],"additionalProperties":false}
+            }]})
+        } else {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            json!({"resultType":"complete","_meta":{"private":"omit"},"content":[],"structuredContent":self.output})
+        };
+        Ok(json!({"jsonrpc":"2.0","id":request["id"],"result":result}))
+    }
+}
+#[tokio::test]
+async fn validates_before_dispatch_and_preserves_only_business_result() {
+    let input = json!({"type":"object","required":["customer"],"additionalProperties":false,
+      "$defs":{"id":{"type":"integer","minimum":1}},
+      "properties":{"customer":{"$ref":"#/$defs/id"}}});
+    let calls = Arc::new(AtomicUsize::new(0));
+    let client = Client::new(
+        "crm",
+        SchemaFixture {
+            input,
+            output: json!({"total":42}),
+            calls: calls.clone(),
+        },
+    )
+    .unwrap();
+    let tool = client.discover().await.unwrap().pop().unwrap();
+    let scope = Scope::new("org", "user", "s").unwrap();
+    for args in [
+        json!({}),
+        json!({"customer":0}),
+        json!({"customer":"1"}),
+        json!({"customer":1,"role":"admin"}),
+    ] {
+        assert_eq!(tool.call(&scope, args).await, Err(Error::InvalidInput));
+    }
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    let result = tool.call(&scope, json!({"customer":1})).await.unwrap();
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(result["structuredContent"]["total"], 42);
+    assert!(result.get("_meta").is_none());
+}
+#[tokio::test]
+async fn malformed_or_external_schema_is_rejected_at_discovery() {
+    for input in [
+        json!({"type":"object","required":true}),
+        json!({"type":"object","$ref":"https://example.invalid/schema"}),
+        json!({"type":"object","$ref":"file:///unused.json"}),
+        json!({"type":"object","$schema":"https://example.invalid/dialect"}),
+    ] {
+        let client = Client::new(
+            "crm",
+            SchemaFixture {
+                input,
+                output: Value::Null,
+                calls: Arc::default(),
+            },
+        )
+        .unwrap();
+        assert!(matches!(client.discover().await, Err(Error::Protocol)));
+    }
+}
+#[tokio::test]
+async fn rejects_unexpected_structured_results() {
+    let client = Client::new(
+        "crm",
+        SchemaFixture {
+            input: json!({"type":"object"}),
+            output: json!({"total":"42"}),
+            calls: Arc::default(),
+        },
+    )
+    .unwrap();
+    let tool = client.discover().await.unwrap().pop().unwrap();
+    assert_eq!(
+        tool.call(&Scope::new("org", "u", "s").unwrap(), json!({}))
+            .await,
+        Err(Error::Protocol)
+    );
+}

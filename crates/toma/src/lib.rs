@@ -10,5 +10,5 @@ pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, Cancellation, Preview, Runtime, Session,
 };
 pub use toma_sandbox::Sandbox;
-pub use toma_skill::Skill;
+pub use toma_skill::{Skill, SkillCatalog};
 pub use toma_tool::{DynTool, Tool};

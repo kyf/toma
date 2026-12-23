@@ -12,3 +12,7 @@ workspace = true
 toma-core.workspace = true
 serde.workspace = true
 serde_yaml.workspace = true
+cap-std.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
