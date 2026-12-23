@@ -74,6 +74,16 @@ struct Journal<'a> {
     control: Option<&'a instance::Control<'a>>,
 }
 impl Journal<'_> {
+    fn check_wait(&self, cancel: &Cancellation, deadline: tokio::time::Instant) -> Result<()> {
+        if cancel.is_cancelled() || self.previews.is_some_and(Sender::is_closed) {
+            return Err(Error::Cancelled);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Error::Timeout);
+        }
+        Ok(())
+    }
+
     fn record(&mut self, kind: EventKind) {
         let event = RunEvent {
             run_id: self.id,
@@ -236,6 +246,30 @@ impl Runtime {
             output,
         }
     }
+    // Host callbacks can cancel a turn or revoke a permission synchronously.
+    // Check the exact action again immediately before entering the provider or
+    // handing a result to the caller. Avoid copying payloads without a policy.
+    fn before_dispatch(
+        &self,
+        scope: &Scope,
+        journal: &Journal<'_>,
+        cancel: &Cancellation,
+        deadline: tokio::time::Instant,
+        action: impl FnOnce() -> Action,
+    ) -> Result<()> {
+        journal.check_wait(cancel, deadline)?;
+        if let Some(control) = journal.control {
+            control.check_active(scope)?;
+        }
+        if !self.policies.is_empty() {
+            let action = action();
+            if !self.policies.iter().all(|p| p.allows(scope, &action)) {
+                return Err(Error::Denied);
+            }
+        }
+        journal.check_wait(cancel, deadline)
+    }
+
     async fn execute(
         &self,
         agent: &Agent,
@@ -300,22 +334,11 @@ impl Runtime {
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
                 return Err(Error::Denied);
             }
-            if cancel.is_cancelled() || journal.previews.is_some_and(Sender::is_closed) {
-                return Err(Error::Cancelled);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(Error::Timeout);
-            }
+            journal.check_wait(cancel, deadline)?;
             match action {
                 Action::CallModel => {
                     let request = model.request(def, &instructions, &specs, &history, journal)?;
-                    // Counting and observation are synchronous host callbacks.
-                    if cancel.is_cancelled() || journal.previews.is_some_and(Sender::is_closed) {
-                        return Err(Error::Cancelled);
-                    }
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err(Error::Timeout);
-                    }
+                    self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
@@ -354,6 +377,9 @@ impl Runtime {
                     let name = call.name.clone();
                     let call_id = call.id.clone();
                     journal.record(EventKind::ToolStarted { name: name.clone() });
+                    self.before_dispatch(scope, journal, cancel, deadline, || {
+                        Action::CallTool(call.clone())
+                    })?;
                     let output = match &entry.binding {
                         Binding::Native(tool) => tool.call(scope, call.arguments).await?,
                         Binding::Isolated(tool) => tool.execute(call).await?,
@@ -362,10 +388,14 @@ impl Runtime {
                     journal.record(EventKind::ToolFinished { name });
                 }
                 Action::Complete(value) => {
-                    return match contract {
-                        Some(contract) => (contract.validate)(scope, value),
-                        None => Ok(value),
+                    let validated = match contract {
+                        Some(contract) => (contract.validate)(scope, value)?,
+                        None => value,
                     };
+                    self.before_dispatch(scope, journal, cancel, deadline, || {
+                        Action::Complete(validated.clone())
+                    })?;
+                    return Ok(validated);
                 }
             }
             tokio::task::yield_now().await;

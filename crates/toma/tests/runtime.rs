@@ -585,3 +585,6 @@ async fn cancellation_during_estimation_stops_before_dispatch() {
             .any(|e| e.kind == EventKind::ModelFinished)
     );
 }
+
+#[path = "runtime/boundaries.rs"]
+mod boundaries;

@@ -104,7 +104,8 @@ pub(super) struct Control<'a> {
 }
 
 impl Control<'_> {
-    fn check(&self, scope: &Scope) -> Result<()> {
+    /// Revalidate an already charged action without reserving a second step.
+    pub(super) fn check_active(&self, scope: &Scope) -> Result<()> {
         if self.tree.cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -118,6 +119,10 @@ impl Control<'_> {
             }
             parent = Some(&template.id);
         }
+        Ok(())
+    }
+    fn check(&self, scope: &Scope) -> Result<()> {
+        self.check_active(scope)?;
         if self.tree.remaining.load(Ordering::Relaxed) == 0 {
             return Err(Error::StepLimit);
         }
