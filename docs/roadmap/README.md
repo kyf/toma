@@ -40,7 +40,8 @@
 - [x] [持久收件](../../integrations/storage/sqlite/tests/instances/inbox.rs)绑定固定实例、事件 ID 和修订号。内存与 SQLite 均验证重复投递、失败回执与关闭撤回，SQLite 重开后验证竞争和处理中断。
 - [ ] 接入完整多步快照与持久化模板。补充 PostgreSQL 后端契约测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。服务化入口仍需重跑同一组验收。
-- [ ] 验证自动事件唤醒、处理中断核对、审计脱敏、Token 与费用预算、跨进程配额回收。
+- [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。
+- [ ] 验证自动事件唤醒、审计脱敏、Token 与费用预算、跨进程配额回收。
 
 ## M3 · 领域扩展
 

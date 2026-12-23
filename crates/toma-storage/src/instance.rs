@@ -67,6 +67,20 @@ pub enum DeliveryStatus {
     Completed,
     Failed,
     Withdrawn,
+    /// A trusted reviewer closed an interrupted turn without asserting its outcome.
+    Interrupted,
+}
+
+/// Sensitive audit metadata for an explicitly terminated, interrupted turn.
+/// The evidence is an opaque reference to the host's own investigation.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterruptionReview {
+    pub actor: String,
+    pub evidence: String,
+    pub reviewed_at_ms: u64,
+    pub claimed_revision: u64,
+    pub event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +119,11 @@ pub enum InstanceCommand {
         exchange: Option<Exchange>,
     },
     Close,
+    CloseInterrupted {
+        actor: String,
+        evidence: String,
+        reviewed_at_ms: u64,
+    },
 }
 
 fn valid_event(id: &str, input: &str) -> bool {
@@ -141,16 +160,42 @@ struct Record {
     pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     receipts: Vec<Receipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    interruption: Option<InterruptionReview>,
 }
 
 impl Record {
+    fn valid_review(&self) -> bool {
+        let Some(review) = &self.interruption else {
+            return self.format
+                == if self.pending.is_none() && self.receipts.is_empty() {
+                    1
+                } else {
+                    2
+                };
+        };
+        let event_id = self
+            .receipts
+            .last()
+            .filter(|r| r.status == DeliveryStatus::Interrupted)
+            .map(|r| r.id.as_str());
+        self.format == 3
+            && self.phase == InstancePhase::Closed
+            && review.claimed_revision.checked_add(1) == Some(self.revision)
+            && review.reviewed_at_ms > 0
+            && valid(&review.actor)
+            && valid(&review.evidence)
+            && review.event_id.as_deref() == event_id
+    }
+
     fn valid_inbox(&self) -> bool {
         let count = self.receipts.len() + usize::from(self.pending.is_some());
-        if count > MAX_EVENT_IDS || self.format != if count == 0 { 1 } else { 2 } {
+        if count > MAX_EVENT_IDS || !self.valid_review() {
             return false;
         }
-        // Enqueue adds one revision beyond a normal two-transition turn.
-        let Some(base) = self.revision.checked_sub(count as u64) else {
+        // Remove the extra enqueue transitions and any closure directly from Processing.
+        let extra = count as u64 + u64::from(self.interruption.is_some());
+        let Some(base) = self.revision.checked_sub(extra) else {
             return false;
         };
         if base == 0
@@ -174,7 +219,11 @@ impl Record {
                 DeliveryStatus::Completed => delivered += 1,
                 DeliveryStatus::Failed => failed += 1,
                 DeliveryStatus::Withdrawn
-                    if self.phase == InstancePhase::Closed && index + 1 == self.receipts.len() => {}
+                    if self.phase == InstancePhase::Closed
+                        && self.interruption.is_none()
+                        && index + 1 == self.receipts.len() => {}
+                DeliveryStatus::Interrupted
+                    if self.interruption.is_some() && index + 1 == self.receipts.len() => {}
                 _ => return false,
             }
         }
@@ -206,7 +255,7 @@ impl Record {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct InstanceState(Record);
 
 impl std::fmt::Debug for InstanceState {
@@ -243,6 +292,10 @@ impl InstanceState {
     }
     pub fn history(&self) -> &[Exchange] {
         &self.0.history
+    }
+    /// Only for an authorized host. Do not log the actor, event or evidence reference.
+    pub fn interruption_review(&self) -> Option<&InterruptionReview> {
+        self.0.interruption.as_ref()
     }
     /// Only for the authenticated host. The queued body is sensitive.
     pub fn pending_event(&self) -> Option<(&str, &str)> {
@@ -285,6 +338,7 @@ impl InstanceState {
             && a.history == b.history
             && a.pending == b.pending
             && a.receipts == b.receipts
+            && a.interruption == b.interruption
     }
 
     pub fn advance(
@@ -331,6 +385,7 @@ impl InstanceState {
                     history: Vec::new(),
                     pending: None,
                     receipts: Vec::new(),
+                    interruption: None,
                 }
             }
             (Some(old), InstanceCommand::Enqueue { id, input }) => {
@@ -424,6 +479,35 @@ impl InstanceState {
                     ..old.0.clone()
                 };
                 record.acknowledge(DeliveryStatus::Withdrawn);
+                record
+            }
+            (
+                Some(old),
+                InstanceCommand::CloseInterrupted {
+                    actor,
+                    evidence,
+                    reviewed_at_ms,
+                },
+            ) if old.phase() == InstancePhase::Processing => {
+                if !valid(&actor) || !valid(&evidence) || reviewed_at_ms == 0 {
+                    return Err(Error::InvalidInput);
+                }
+                let mut record = Record {
+                    format: 3,
+                    revision,
+                    phase: InstancePhase::Closed,
+                    remaining: 0,
+                    history: Vec::new(),
+                    interruption: Some(InterruptionReview {
+                        actor,
+                        evidence,
+                        reviewed_at_ms,
+                        claimed_revision: expected,
+                        event_id: old.0.pending.as_ref().map(|p| p.id.clone()),
+                    }),
+                    ..old.0.clone()
+                };
+                record.acknowledge(DeliveryStatus::Interrupted);
                 record
             }
             _ => return Err(Error::InvalidTransition),

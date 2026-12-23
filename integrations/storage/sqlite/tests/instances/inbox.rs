@@ -249,6 +249,27 @@ async fn dropping_delivery_inside_model_leaves_processing_without_replay() {
         worker.close_sleeping(&store, &k, 3).await.unwrap_err(),
         Error::InvalidTransition
     );
+    // The blocked task was dropped before this store reopened. This mock never
+    // reached an external service, so the fixture can attest to both facts.
+    let reviewer = Scope::new("org", "operator", "review").unwrap();
+    let closed = worker
+        .close_interrupted(
+            &store,
+            &k,
+            &stuck,
+            &reviewer,
+            "incident-1",
+            |actor, target, state, evidence| {
+                actor == &reviewer && target == &k && state == &stuck && evidence == "incident-1"
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        closed.delivery_status("e1"),
+        Some(DeliveryStatus::Interrupted)
+    );
+    assert_eq!(closed.interruption_review().unwrap().claimed_revision, 3);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
 }
 

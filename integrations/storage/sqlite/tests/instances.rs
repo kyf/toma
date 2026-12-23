@@ -335,3 +335,6 @@ async fn oversized_success_is_not_delivered_but_steps_are_accounted() {
 
 #[path = "instances/inbox.rs"]
 mod inbox;
+
+#[path = "instances/review.rs"]
+mod review;

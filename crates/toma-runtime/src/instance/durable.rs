@@ -6,7 +6,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::time::Instant;
-use toma_core::{Error, Reply, Result, RunReport, Turn};
+use toma_core::{Error, Reply, Result, RunReport, Scope, Turn};
 use toma_storage::{
     Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState, InstanceStore,
 };
@@ -233,6 +233,57 @@ impl InstancePool<'_> {
         self.authorized_state(store, key, expected).await?;
         store
             .change_instance(key, expected, InstanceCommand::Close)
+            .await
+    }
+
+    /// Terminal resolution only. The trusted host must verify reviewer permissions,
+    /// fence the old worker and reconcile any side effects before confirming. Closing
+    /// the snapshot cannot stop a running worker or undo an external operation.
+    pub async fn close_interrupted(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        reviewed: &InstanceState,
+        reviewer: &Scope,
+        evidence: &str,
+        confirm_stopped_and_reconciled: impl FnOnce(&Scope, &InstanceKey, &InstanceState, &str) -> bool,
+    ) -> Result<InstanceState> {
+        if reviewer.tenant != key.scope().tenant
+            || !reviewed.belongs_to(key)?
+            || [&reviewer.subject, &reviewer.session]
+                .iter()
+                .any(|v| v.trim().is_empty() || v.len() > 256 || v.chars().any(char::is_control))
+        {
+            return Err(Error::Denied);
+        }
+        if evidence.trim().is_empty()
+            || evidence.len() > 256
+            || evidence.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let current = self
+            .authorized_state(store, key, reviewed.revision())
+            .await?;
+        if &current != reviewed {
+            return Err(Error::Conflict);
+        }
+        if current.phase() != InstancePhase::Processing {
+            return Err(Error::InvalidTransition);
+        }
+        if !confirm_stopped_and_reconciled(reviewer, key, &current, evidence) {
+            return Err(Error::Denied);
+        }
+        store
+            .change_instance(
+                key,
+                current.revision(),
+                InstanceCommand::CloseInterrupted {
+                    actor: reviewer.subject.clone(),
+                    evidence: evidence.into(),
+                    reviewed_at_ms: now_ms()?,
+                },
+            )
             .await
     }
 }
