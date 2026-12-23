@@ -386,7 +386,7 @@ impl Runtime {
                         model.request(def, scope, &instructions, &specs, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
-                        let event = reservation.commit(&mut journal.remaining)?;
+                        let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
                         // A reservation is never a license to bypass a late cancellation.
                         self.before_dispatch(scope, journal, cancel, deadline, || {

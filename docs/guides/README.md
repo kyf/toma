@@ -329,3 +329,14 @@ cost_units = 9000
 - 进程内账户随进程退出而消失。休眠快照不保存余额。要求跨进程限额时，不能把重启后新建的账户当作原余额。
 
 运行 `cargo test --locked -p toma --test runtime meter::` 查看[预算测试](../../crates/toma/tests/runtime/meter.rs)。
+
+## 21. 让模型额度跨重启生效
+
+对需要在进程重启后继续限额的任务，选择 `Runtime::stored_model_meter`。同一模型别名只允许安装一个计量器。内存适配器便于测试，SQLite 适配器可在进程之间复用同一本地数据库。先运行[工单分类示例](../../examples/model-budget/README.md)。
+
+1. 宿主用 `BudgetKey::new(scope, account_id)` 绑定租户、主体、会话和账户。创建时只执行一次 `store.change_budget(&key, BudgetChange::Open(initial)).await?`。重复开户返回 Conflict。重启后按原键加载，禁止遇到错误就新开账户。
+2. 为模型别名配置 token_counter、输出上限和 stored_model_meter。宿主回调接收作用域、进程内 Run ID、步骤号，返回账户键与稳定的预留 ID。ID 必须由受信宿主为一次具体模型调用分配，重试保持不变。同一账户内跨模型别名也不能复用。避免单独使用重启后会重复的 Run ID、步骤号或模型给出的调用 ID。账户 ID、预留 ID 和模型别名均需非空、无控制字符且不超过 256 字节。
+3. Runtime 先检查权限和单轮额度，再等待共享账户提交。提交后重检取消、时限和授权，通过后才调用模型。申请时缺少账户或作用域不符返回 Denied。已存在的预留 ID 即使金额完全相同也返回 Conflict。余额不足返回 BudgetExceeded。记录达到 1024 条或超过 1 MiB 时返回 BudgetCapacity，保留旧记录。
+4. 若取消、超时或进程退出打断提交，事务仍可能完成。先停止对同一操作的自动重发，待存储完成后通过 `store.load_budget(&key).await?` 和 `state.find(id)` 核对。缺少 ModelReserved 事件不能证明没有扣减。预留记录也无法单独证明供应商是否实际执行了请求，结果不确定时由宿主核对外部凭据。
+
+持久账户不自动退款，未与长期实例的休眠快照合并为一个事务。它保护同一账户下稳定 ID 对应的模型调用。工具幂等、完整任务恢复和供应商账单核对应分别处理。参见[存储规则](../../integrations/storage/sqlite/README.md)。

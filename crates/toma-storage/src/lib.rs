@@ -303,6 +303,11 @@ pub trait RunStore: Send + Sync {
     -> Result<RunState>;
 }
 
+mod budget;
+pub use budget::{
+    BudgetChange, BudgetKey, BudgetState, BudgetStore, MAX_MODEL_RESERVATIONS, ModelBudget,
+    ModelReservation, TokenRates,
+};
 mod index;
 mod instance;
 pub use index::{InstanceIndex, InstanceRange, MAX_ENCODED_KEY_BYTES, MAX_SCAN_LIMIT};

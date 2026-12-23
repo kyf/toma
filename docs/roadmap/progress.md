@@ -144,9 +144,17 @@
 - bash scripts/check.sh 本地 169 项测试、十二个离线示例、CLI 及文档检查通过。未调用真实付费模型。
 - [接入指南](../guides/README.md)区分输入窗口、单轮额度与共享余额。余额目前仅在进程内共享，预留后失败不自动退款。预留量不能作为实际结算凭据。
 
+## 2026-12-24 · 重启后核对模型预留
+
+- [49246b2 的推送检查](https://github.com/kyf/toma/actions/runs/51433713278)通过。新增 [BudgetStore](../../crates/toma-storage/src/budget.rs) 及内存与 SQLite 实现。Runtime::stored_model_meter 通过宿主分配的账户键和稳定预留 ID 去重，只有首次提交成功且复核授权通过的调用才可能发送。重复开户和重复 ID 均返回 Conflict。
+- [八项存储测试](../../integrations/storage/sqlite/tests/budgets.rs)通过。独立连接同时申请同一 ID 和争用最后一份余额的测试重复 40 次，每轮两个场景均只调用一次模型。子进程在提交预留后退出，重开后同一操作被拒绝，余额只够一次新操作。还验证了更换模型别名、取消、提交回执丢失、作用域、容量和损坏数据。
+- 追加损坏样本后复现了单独丢失明细会恢复余额的问题。现在解码时按全部预留重算并比对保存的余额，异常即拒绝。该检查无法识别完整旧备份回滚。
+- cargo run --locked -p toma-storage-sqlite --example model-budget 输出 reserved=2 tokens_left=0 cost_left=0。bash scripts/check.sh 本地 177 项测试、十三个离线示例、CLI、静态检查及文档检查通过。
+- [使用边界](../../examples/model-budget/README.md)包括每账户最多 1024 条、1 MiB、无自动退款。宿主需保存具体动作与预留 ID 的对应关系。实际结算、完整多步恢复和跨系统事务仍未实现。
+
 ## 下一个可独立验收的增量
 
-1. 在内存与 SQLite 存储中为模型预留分配稳定标识。验证重开、重复请求与独立连接并发，禁止把旧预留当作再次发送请求的许可。
+1. 持久化固定版本的声明式 Agent 模板。验证 SDK 与 TOML 定义一致、同名同版本变更被拒绝、重开后恢复与撤权，确保宿主策略和工具不能从快照中获得授权。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

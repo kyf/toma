@@ -42,13 +42,19 @@ flowchart TD
 | sandbox | 隔离后端、资源上限与清理契约 | core |
 | communication | 地址、信封、Mailbox、Transport | core |
 | coordination | Team、委派、移交、汇总与取消 | communication、core |
-| storage | 快照、事件、收发箱和版本比较 | core |
+| storage | 快照、事件、收发箱、[模型额度预留](../../crates/toma-storage/src/budget.rs)和版本比较 | core |
 | scheduler | [进程内事件唤醒](../../examples/event-worker/README.md)，定时和跨进程触发待实现 | core、storage |
-| observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，追踪、成本与持久审计待实现 | core |
+| observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，追踪、实际用量核对与持久审计待实现 | core |
 | eval | 场景集、回归断言和评估结果 | core，测试可使用 SDK |
 | macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |
 
 `integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，Server 在同一内核上提供 HTTP/gRPC、身份认证及并发控制。管理平台后续独立演进。
+
+## 模型请求与额度
+
+Runtime 按别名选择估算器、输出上限与宿主费率。上下文裁剪后才确定输入估值。每次调用先核对权限、取消与时限，再核对单次运行的两项余额。配置共享账户时，取得新预留后才能发出请求。请求实际发送前还要复核权限和取消，防止存储等待或事件回调期间发生撤权。
+
+[本地账户](../../crates/toma-runtime/src/meter.rs)只在进程内共享。选择 BudgetStore 时，持久化明细与扣减共用一次提交。预留 ID 由宿主绑定具体业务操作，不能由模型指定。相同账户与 ID 只允许首次提交者发起一次调用。重启时需先查明原操作的状态。独立的预留记录不提供模型结果缓存、账单结算或整个任务的原子提交。参见[可运行示例](../../examples/model-budget/README.md)。
 
 ## 执行顺序与恢复
 

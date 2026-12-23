@@ -7,14 +7,31 @@ use std::{
 };
 use toma_core::{Error, Result};
 use toma_storage::{
-    InstanceCommand, InstanceIndex, InstanceKey, InstanceRange, InstanceState, InstanceStore,
-    RunKey, RunState, RunStore, Transition,
+    BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
+    InstanceRange, InstanceState, InstanceStore, RunKey, RunState, RunStore, Transition,
 };
 
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     runs: Arc<Mutex<HashMap<RunKey, RunState>>>,
     instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
+    budgets: Arc<Mutex<HashMap<BudgetKey, BudgetState>>>,
+}
+
+#[async_trait]
+impl BudgetStore for MemoryStore {
+    async fn load_budget(&self, key: &BudgetKey) -> Result<Option<BudgetState>> {
+        let map = self.budgets.lock().map_err(|_| Error::Storage)?;
+        Ok(map.get(key).cloned())
+    }
+    async fn change_budget(&self, key: &BudgetKey, change: BudgetChange) -> Result<()> {
+        let mut map = self.budgets.lock().map_err(|_| Error::Storage)?;
+        let next = BudgetState::advance(key, map.get(key).cloned(), change)?;
+        // Match the persistent adapter's byte ceiling before committing.
+        next.encode()?;
+        map.insert(key.clone(), next);
+        Ok(())
+    }
 }
 
 #[async_trait]

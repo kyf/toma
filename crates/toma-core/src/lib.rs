@@ -29,6 +29,8 @@ pub enum Error {
     ContextLimit,
     #[error("model token or cost allowance exhausted")]
     BudgetExceeded,
+    #[error("model reservation ledger full")]
+    BudgetCapacity,
     #[error("run timed out")]
     Timeout,
     #[error("cancelled")]

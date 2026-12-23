@@ -1,39 +1,9 @@
 //! Conservative model reservations, shared by an authenticated host scope.
-use crate::Runtime;
-use serde::Deserialize;
+use crate::{Journal, Runtime};
 use std::sync::{Arc, Mutex};
 use toma_core::{Error, EventKind, Result, Scope};
-
-/// Total tokens and host-defined integer cost units. Zero permits no spending
-/// in the corresponding dimension.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelBudget {
-    pub tokens: u64,
-    pub cost_units: u64,
-}
-
-impl ModelBudget {
-    fn after(self, amount: Self) -> Result<Self> {
-        Ok(Self {
-            tokens: self
-                .tokens
-                .checked_sub(amount.tokens)
-                .ok_or(Error::BudgetExceeded)?,
-            cost_units: self
-                .cost_units
-                .checked_sub(amount.cost_units)
-                .ok_or(Error::BudgetExceeded)?,
-        })
-    }
-}
-
-/// Each rate is the price of one token in the same fixed unit as ModelBudget.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TokenRates {
-    pub input: u64,
-    pub output: u64,
-}
+use toma_storage::{BudgetChange, BudgetKey, BudgetStore, ModelReservation};
+pub use toma_storage::{ModelBudget, TokenRates};
 
 struct Account {
     owner: Scope,
@@ -61,13 +31,25 @@ impl BudgetAccount {
             .map(|v| *v)
             .map_err(|_| Error::Storage)
     }
+
+    fn debit(&self, amount: ModelBudget) -> Result<()> {
+        let mut remaining = self.0.remaining.lock().map_err(|_| Error::Storage)?;
+        *remaining = remaining.after(amount)?;
+        Ok(())
+    }
 }
 
 type Resolve = dyn Fn(&Scope) -> Option<BudgetAccount> + Send + Sync;
+type ResolveStored = dyn Fn(&Scope, u64, u32) -> Option<(BudgetKey, String)> + Send + Sync;
+
+enum Source {
+    Local(Box<Resolve>),
+    Stored(Arc<dyn BudgetStore>, Box<ResolveStored>),
+}
 
 pub(super) struct Meter {
     rates: TokenRates,
-    resolve: Box<Resolve>,
+    source: Source,
 }
 
 impl Runtime {
@@ -76,54 +58,93 @@ impl Runtime {
     /// turn and must have a positive estimate. Resolve from a trusted account
     /// registry, never from a model or per-request allowance.
     pub fn model_meter(
-        mut self,
+        self,
         name: &str,
         rates: TokenRates,
         resolve: impl Fn(&Scope) -> Option<BudgetAccount> + Send + Sync + 'static,
     ) -> Result<Self> {
+        self.install_meter(name, rates, Source::Local(Box::new(resolve)))
+    }
+
+    /// Use an explicitly provisioned account. Resolve the authenticated scope,
+    /// process-local run ID and step into a budget key and a host-assigned,
+    /// stable ID for this specific dispatch. Never use the run ID alone.
+    /// A duplicate reservation is a conflict, never permission to send again.
+    pub fn stored_model_meter(
+        self,
+        name: &str,
+        rates: TokenRates,
+        store: impl BudgetStore + 'static,
+        resolve: impl Fn(&Scope, u64, u32) -> Option<(BudgetKey, String)> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        self.install_meter(
+            name,
+            rates,
+            Source::Stored(Arc::new(store), Box::new(resolve)),
+        )
+    }
+
+    fn install_meter(mut self, name: &str, rates: TokenRates, source: Source) -> Result<Self> {
         let model = self
             .models
             .get_mut(name)
             .ok_or_else(|| Error::Unknown(name.into()))?;
-        model.set_meter(Meter {
-            rates,
-            resolve: Box::new(resolve),
-        })?;
+        model.set_meter(Meter { rates, source })?;
         Ok(self)
     }
 }
 
+enum Debit {
+    Local(BudgetAccount),
+    Stored(Arc<dyn BudgetStore>, BudgetKey, ModelReservation),
+}
+
 pub(super) struct Reservation {
-    account: BudgetAccount,
+    debit: Debit,
     amount: ModelBudget,
     input: u64,
-    output: u64,
+    output: u32,
 }
 
 impl Meter {
     pub(super) fn prepare(
         &self,
         scope: &Scope,
+        model: &str,
+        journal: &Journal<'_>,
         input: usize,
         output: std::num::NonZeroU32,
     ) -> Result<Reservation> {
-        if input == 0 {
-            return Err(Error::InvalidInput);
-        }
-        let account = (self.resolve)(scope).ok_or(Error::Denied)?;
-        if &account.0.owner != scope {
-            return Err(Error::Denied);
-        }
         let input = u64::try_from(input).map_err(|_| Error::BudgetExceeded)?;
-        let output = u64::from(output.get());
-        let cost_units = input
-            .checked_mul(self.rates.input)
-            .and_then(|a| output.checked_mul(self.rates.output)?.checked_add(a))
-            .ok_or(Error::BudgetExceeded)?;
-        let tokens = input.checked_add(output).ok_or(Error::BudgetExceeded)?;
+        let output = output.get();
+        let amount = self.rates.quote(input, output)?;
+        let debit = match &self.source {
+            Source::Local(resolve) => {
+                let account = resolve(scope).ok_or(Error::Denied)?;
+                if &account.0.owner != scope {
+                    return Err(Error::Denied);
+                }
+                Debit::Local(account)
+            }
+            Source::Stored(store, resolve) => {
+                let (key, id) = resolve(scope, journal.id, journal.step).ok_or(Error::Denied)?;
+                if key.scope() != scope {
+                    return Err(Error::Denied);
+                }
+                let item = ModelReservation {
+                    id,
+                    model: model.into(),
+                    input,
+                    output_cap: output,
+                    rates: self.rates,
+                };
+                item.amount()?;
+                Debit::Stored(store.clone(), key, item)
+            }
+        };
         Ok(Reservation {
-            account,
-            amount: ModelBudget { tokens, cost_units },
+            debit,
+            amount,
             input,
             output,
         })
@@ -131,22 +152,22 @@ impl Meter {
 }
 
 impl Reservation {
-    /// Neither dimension nor the per-run allowance changes on refusal. No lock
-    /// survives this synchronous section. Once reserved there is no implicit refund.
-    pub(super) fn commit(self, run: &mut Option<ModelBudget>) -> Result<EventKind> {
+    /// No dispatch before a successful, unique commit. If interrupted during
+    /// storage, only a ledger lookup can establish whether the debit happened.
+    pub(super) async fn commit(self, run: &mut Option<ModelBudget>) -> Result<EventKind> {
         let next_run = run.map(|v| v.after(self.amount)).transpose()?;
-        let mut shared = self
-            .account
-            .0
-            .remaining
-            .lock()
-            .map_err(|_| Error::Storage)?;
-        let next_shared = shared.after(self.amount)?;
-        *shared = next_shared;
+        match self.debit {
+            Debit::Local(account) => account.debit(self.amount)?,
+            Debit::Stored(store, key, item) => {
+                store
+                    .change_budget(&key, BudgetChange::Reserve(item))
+                    .await?;
+            }
+        }
         *run = next_run;
         Ok(EventKind::ModelReserved {
             input: self.input,
-            output_cap: self.output,
+            output_cap: u64::from(self.output),
             cost_units: self.amount.cost_units,
         })
     }

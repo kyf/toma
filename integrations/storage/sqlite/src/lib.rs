@@ -5,8 +5,9 @@ use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::spawn_blocking};
 use toma_core::{Error, Result};
 use toma_storage::{
-    InstanceCommand, InstanceIndex, InstanceKey, InstanceRange, InstanceState, InstanceStore,
-    MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES, RunKey, RunState, RunStore, Transition,
+    BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
+    InstanceRange, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES,
+    RunKey, RunState, RunStore, Transition,
 };
 
 #[derive(Clone)]
@@ -35,6 +36,10 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_instances_v1 (
                     instance_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_budgets_v1 (
+                    budget_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;",
             )?;
             Ok(db)
@@ -60,11 +65,16 @@ impl SqliteStore {
 enum Table {
     Writes,
     Instances,
+    Budgets,
 }
 impl Table {
     fn read(self, conn: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
         // Do not allocate a corrupt, arbitrarily large blob on the Rust side.
         let sql = match self {
+            Self::Budgets => {
+                "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
+                FROM toma_budgets_v1 WHERE budget_key=?1"
+            }
             Self::Writes => {
                 "SELECT CASE WHEN length(checkpoint)<=?2 THEN checkpoint END
                 FROM toma_write_runs_v1 WHERE run_key=?1"
@@ -94,6 +104,10 @@ impl Table {
         let current = self.read(&tx, key)?;
         let (next, bytes) = advance(current.as_deref())?;
         let sql = match self {
+            Self::Budgets => {
+                "INSERT INTO toma_budgets_v1 (budget_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(budget_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
             Self::Writes => {
                 "INSERT INTO toma_write_runs_v1 (run_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
@@ -112,6 +126,31 @@ impl Table {
         }
         tx.commit().map_err(|_| Error::Storage)?;
         Ok(next)
+    }
+}
+
+#[async_trait]
+impl BudgetStore for SqliteStore {
+    async fn load_budget(&self, key: &BudgetKey) -> Result<Option<BudgetState>> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Budgets
+                .read(db, &key.encoded()?)?
+                .map(|blob| BudgetState::decode(&key, &blob))
+                .transpose()
+        })
+        .await
+    }
+    async fn change_budget(&self, key: &BudgetKey, change: BudgetChange) -> Result<()> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Budgets.change(db, &key.encoded()?, |bytes| {
+                let current = bytes.map(|b| BudgetState::decode(&key, b)).transpose()?;
+                let next = BudgetState::advance(&key, current, change)?;
+                Ok(((), next.encode()?))
+            })
+        })
+        .await
     }
 }
 

@@ -150,8 +150,13 @@ impl ModelBinding {
                 reserve_output: budget.reserve_output,
             });
             if let Some(meter) = &self.meter {
-                reservation =
-                    Some(meter.prepare(scope, input, cap.ok_or(Error::UnsupportedModel)?)?);
+                reservation = Some(meter.prepare(
+                    scope,
+                    &def.model,
+                    journal,
+                    input,
+                    cap.ok_or(Error::UnsupportedModel)?,
+                )?);
             }
             selected
         } else if def.token_budget.is_some() {

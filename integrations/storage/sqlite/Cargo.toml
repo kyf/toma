@@ -37,3 +37,7 @@ path = "../../../examples/event-batch/main.rs"
 [[example]]
 name = "event-worker"
 path = "../../../examples/event-worker/main.rs"
+
+[[example]]
+name = "model-budget"
+path = "../../../examples/model-budget/main.rs"
