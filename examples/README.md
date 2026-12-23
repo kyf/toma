@@ -1,0 +1,21 @@
+# 示例索引
+
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列七个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+
+| 场景 | 命令 |
+| --- | --- |
+| [最小嵌入式应用](hello-agent/main.rs) | `cargo run --locked -p toma --example hello-agent` |
+| [有界多轮会话](chatbot/main.rs) | `cargo run --locked -p toma --example chatbot` |
+| [强类型客户查询](custom-tool/main.rs) | `cargo run --locked -p toma --example custom-tool` |
+| [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
+| [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
+| [MCP 工具调用](mcp-agent/main.rs) | `cargo run --locked -p toma-mcp --example mcp-agent` |
+| [隔离执行](sandbox-agent/main.rs) | `cargo run --locked -p toma-wasmtime --example sandbox-agent` |
+
+真实付费请求独立放在 [OpenAI 示例](../integrations/providers/openai/README.md)，不参与检查脚本。
+
+## 计划中的领域样例
+
+- [销售助手](sales-assistant/README.md)将客户归属、跟进建议、人工审批和可核对写入串起来。
+- 教育助手将通过长期身份、测评工具与定时唤醒验证记忆边界。
+- [编程助手](coding-agent/README.md)将验证隔离工作区、团队审查和版本化交付物。

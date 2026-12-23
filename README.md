@@ -1,0 +1,64 @@
+# Toma
+
+用 Rust 将领域工具、业务规则和模型组装成可嵌入的 Agent。Toma 管理执行步骤、权限检查、会话和可观察事件，业务应用掌握用户身份、数据访问范围与最终验收标准。
+
+**当前为 0.1.0-dev，适合本地试用与接口验证。** 暂未发布到 crates.io。长期模块已纳入同一 Cargo Workspace，已实现部分与预留模块分别列在[交付状态](docs/roadmap/README.md)中。
+
+[上手指南](docs/guides/README.md) · [可运行示例](examples/README.md) · [七项架构决策](docs/adr/0001-foundation.md) · [领域词典](docs/concepts/README.md) · [模块与生命周期](docs/architecture/README.md) · [协议与安全](docs/protocols/README.md) · [开发标准](docs/development/README.md) · [研发检查点](docs/roadmap/progress.md)
+
+## 第一次运行
+
+使用带 Cargo、rustfmt、Clippy 的稳定版 Rust。首次获取依赖需要联网。默认示例不使用外部模型服务、密钥或数据库。
+
+```bash
+git clone https://github.com/kyf/toma.git
+cd toma
+cargo run --locked -p toma --example custom-tool
+```
+
+这个例子会输出 `4 steps, {"customer_id":7,"days_inactive":16}`。第一次模型决策提出工具请求，运行时检查并执行查询，再把对应结果送回模型，最后交付输出。示例模型是确定性的，查询走真实的强类型 Rust 处理函数。
+
+也可以从 TOML 启动内置的离线 Echo 模型。
+
+```bash
+cargo run --locked -p toma-cli -- run examples/hello-agent/agent.toml "你好，Toma"
+```
+
+## 嵌入 Rust 应用
+
+```rust
+use toma::{Agent, Result, Runtime, Scope};
+use toma_mock::Echo;
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<()> {
+    let agent = Agent::builder("support")
+        .instructions("Summarize the ticket.")
+        .max_steps(8)
+        .build()?;
+    let runtime = Runtime::new(Echo);
+    let scope = Scope::new("demo", "operator", "ticket-42")?;
+    let report = runtime.run(&agent, &scope, "Ticket 42").await;
+    println!("{}", report.output?);
+    Ok(())
+}
+```
+
+Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需要先在 Runtime 注册，再通过 Agent 的白名单选择。运行中的同名工具无法偷偷替换隔离方式。
+
+| 入口 | 现在可以验证 | 当前限制 |
+| --- | --- | --- |
+| Rust SDK 与 TOML | 同一 AgentDefinition、决策策略、多轮会话、事件和取消 | 内存状态，暂不支持崩溃恢复 |
+| [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
+| [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | 工具发现、分页、调用、错误处理，显式加载技能正文 | HTTP 仅完整 JSON 响应，技能不自动执行脚本 |
+| [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存 | 未提供通用脚本容器 |
+| [本地通信](integrations/communication/local/README.md) | 有界邮箱、请求回复、关联 ID | 进程内传输，尚无跨服务交付保障 |
+
+## 开发与验证
+
+```bash
+cargo test --locked -p toma
+bash scripts/check.sh
+```
+
+完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、七个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

@@ -1,0 +1,56 @@
+# 从业务需求到可运行的 Agent
+
+## 1. 选择接入方式
+
+Rust 应用直接引入仓库内的 `crates/toma`。以下路径假设应用目录和仓库位于同一父目录。
+
+```toml
+[dependencies]
+toma = { path = "../toma/crates/toma" }
+toma-mock = { path = "../toma/integrations/providers/mock" }
+tokio = { version = "1", features = ["rt", "macros"] }
+```
+
+复制[最小示例](../../examples/hello-agent/main.rs)即可运行。接入自定义工具时再加入 `serde` 的 derive 特性、`schemars` 和 `serde_json`。可以从[完整业务示例](../../examples/custom-tool/main.rs)开始。
+
+## 2. 约束业务边界
+
+1. 在宿主认证后创建 Scope，绑定租户、用户和会话。同一 Runtime 下的独立 run 默认不共享历史。需要连续对话时显式创建 [Session](../../examples/chatbot/main.rs)，通过可变借用串行推进，窗口按成功的问答对裁剪。
+2. 为业务工具定义输入和输出。输入用强类型及 `deny_unknown_fields`，业务校验在服务内部完成。凭证和主体由宿主注入，模型参数只包含业务数据。
+3. 用 `Runtime::tool` 注册可信工具，或用 `Runtime::sandbox` 注册受限执行器。Agent 的 `tool` 和 `isolated_tool` 分开授权。可追加多个 `policy`，全部同意才会执行。默认没有自定义策略时仍检查显式白名单。原生插件、策略和回调必须可信。
+4. 业务应用根据 `report.output` 和领域验收条件判定成功。Run ID 为进程内标识。通过 `observe` 即时接收步骤事件，重型日志处理应移出同步回调。
+5. 通过 `run_with` 和可克隆的 Cancellation 中断异步任务。截止时间和取消无法强制抢占阻塞的原生代码，也不会自动回滚外部写入。对实际写操作先设计审批、幂等键和结果核对。
+
+## 3. 配置和命令行
+
+```toml
+[agent]
+name = "sales"
+model = "default"
+instructions = "Return evidence from customer records."
+tools = ["customer"]
+isolated_tools = ["double"]
+skills = ["summary"]
+max_steps = 12
+timeout_ms = 30000
+```
+
+以上为宿主已注册相关对象时的 SDK 配置示例。CLI 当前只注册 Echo，直接运行请使用[最小 TOML](../../examples/hello-agent/agent.toml)。未知字段、空名、重复能力和不合理预算会报错。配置不能创建未授权工具、打开网络或安装软件。模型别名默认 default，最大步数默认 20，上限 10000。超时默认 30000 毫秒，上限一天。插件、凭证及 Skill 来源由受信宿主决定。
+
+## 4. 替换模型与策略
+
+- 实现 ModelProvider，读取指令、可见工具和历史，返回 Reply。每次模型请求只支持一个工具调用或一个完整结果。工具 ID 必须非空且本次运行未用过。Runtime 将同一 ID 绑定到执行结果。
+- 实现 Strategy 可以省略模型调用或控制必经顺序。自定义策略收到只读历史，提出 Action，不能通过 Runtime 绕过权限。可参考[固定计算流程](../../examples/sandbox-agent/main.rs)。
+- 真正调用模型前请阅读 [OpenAI 适配器](../../integrations/providers/openai/README.md)。不要将包含凭证的输入、完整对话和未脱敏响应写入日志。
+
+## 5. 常见故障
+
+| 现象 | 检查顺序 |
+| --- | --- |
+| Unknown | 模型别名、Skill 名、注册工具名及命名空间是否对应 |
+| Denied | 作用域、显式白名单、隔离要求、策略以及业务授权 |
+| InvalidInput | 属性类型、缺失字段、额外属性和业务参数 |
+| StepLimit | 一次完整的模型、工具、模型、完成路径需要四步 |
+| Protocol | 调用 ID、协议版本、结果类型、未支持的多调用或不完整回复 |
+| Sandbox | 导入、导出签名、线性内存、fuel 和参数 |
+| Timeout 或 Cancelled | 先核对外部系统是否已经执行，再决定是否重新尝试 |
