@@ -1,6 +1,6 @@
 # 可恢复写入的检查点
 
-当前每份 RunState 跟踪一次需要审批、可能产生外部副作用的动作。普通 Runtime::run 和 Session 仍只保存在内存。一个完整的多步 Agent 任务可能包含多个这样的动作。本文定义的状态机只覆盖单次写入。
+参见 [WriteRun 接入说明](../guides/README.md)与[销售助手重启测试](../../examples/sales-assistant/README.md)。当前每份 RunState 跟踪一次需要审批、可能产生外部副作用的动作。普通 Runtime::run 和 Session 仍只保存在内存。一个完整的多步 Agent 任务可能包含多个这样的动作。本文定义的状态机只覆盖单次写入。
 
 ## 身份与恢复
 

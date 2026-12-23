@@ -149,3 +149,21 @@ let agent = Agent::builder("support").skill("summary").build()?;
 发现阶段只解析一级子目录内 SKILL.md 的头部，要求目录名与技能名一致。最多扫描 4096 个入口，接受 256 个技能，头部最多 16 KiB。显式 load 时校验名称和描述是否发生变化并加载正文。不会自动信任新目录或授权工具，宿主仍须确保正文版本与来源可信。受信目录不应含指向敏感文件的硬链接、挂载或允许第三方并发写入的路径。
 
 宿主可以使用 `read_resource("summary", "references/rules.md")` 单独读取已存在的 references 或 assets 文件。按技能目录句柄访问，拒绝绝对路径、非普通文件、符号链接、越界段和 scripts。单文件上限 1 MiB。读取结果不会自动送入模型，必须由宿主选择。参见[技能示例](../../examples/skill-agent/main.rs)和[目录测试](../../crates/toma-skill/tests/catalog.rs)。
+
+## 11. 给业务写入增加审批与恢复
+
+参见[销售助手](../../examples/sales-assistant/README.md)。宿主实现 WriteTool 并显式提供 RunStore。普通模型调用、原生工具、隔离工具和待审批写入分开注册。以下 TOML 与 `Agent::builder("sales").write_tool("follow_up").build()?` 等价。
+
+```toml
+[agent]
+name = "sales"
+write_tools = ["follow_up"]
+```
+
+1. 从宿主已认证的 Scope 构造 RunKey，固定实例、任务和运行 ID。调用 `runtime.write_run(&agent, "v1", &store, &orders)?`。版本号由宿主绑定到不可变定义。write_tools 中的名称不会进入模型工具列表。不要把相同业务写入再包装成普通工具。
+2. 使用 submit 提交稳定操作 ID、强类型输入和 Unix 毫秒过期时间。输入需能作为 JSON 对象无损往返。保存 WaitingApproval 后可退出。审批页面展示该版本的具体目标、参数、时限和身份。服务端保存展示过的 RunKey 与修订号，不能用用户上传的任意状态替换。
+3. 调用 decide 时传入原检查点、已认证审批人、明确的 Approve 或 Reject，以及宿主实现的审批权限判定。跨租户、版本变化、请求变化、重复审批会被拒绝。过期时检查返回阶段，不能只检查 Result 是否为 Ok。更新参数必须走新申请。withdraw 在独占写入前可撤销原申请，宿主核验申请人身份后调用。
+4. 调用 resume 并核对 RunPhase。只有 Completed 且带业务凭证才可交付。运行时重新检查 Agent 白名单、版本、策略和 WriteTool::authorize，并在写入前先持久化 Reconciling。遇到 Conflict 先重读。超时、取消、丢失回执或进程退出后，使用相同 RunKey 再次恢复。已预留的操作只调用只读 lookup，不会再次调用 write。
+5. 后端必须基于 WriteContext 的主体重新鉴权，并按 operation_id 去重。相同操作和参数返回相同业务凭证，不同参数返回冲突。确认凭证需是非空、最长 256 字节且不带控制字符的引用。查不到凭证时返回 None 并交由业务核对，禁止自动重发。不要在日志里打印完整操作键、输入、审批人或凭证。
+
+此接口用于宿主显式执行的单次写入，不会自动拦截已有的原生或 MCP 写操作。每次 resume 受 Agent 的 timeout_ms 和传入的 Cancellation 约束。取消等待不会撤销已批准的操作。提交和审批由宿主管理请求截止时间。状态库和策略回调都属于受信边界。参见[恢复约束](../architecture/write-runs.md)。

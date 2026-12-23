@@ -187,6 +187,10 @@ impl std::fmt::Debug for RunState {
 }
 
 impl RunState {
+    /// Check the authenticated key before consuming an approval snapshot.
+    pub fn belongs_to(&self, key: &RunKey) -> Result<bool> {
+        Ok(self.0.key == key.encoded()?)
+    }
     pub fn revision(&self) -> u64 {
         self.0.changes.len() as u64
     }

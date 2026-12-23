@@ -2136,6 +2136,7 @@ dependencies = [
  "toma-policy",
  "toma-sandbox",
  "toma-skill",
+ "toma-storage",
  "toma-tool",
  "toml",
 ]
@@ -2190,10 +2191,13 @@ version = "0.1.0-dev"
 dependencies = [
  "async-trait",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
+ "toma",
  "toma-core",
+ "toma-mock",
  "toma-storage",
  "toma-storage-memory",
 ]

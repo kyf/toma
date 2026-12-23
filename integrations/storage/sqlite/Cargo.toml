@@ -18,3 +18,10 @@ rusqlite.workspace = true
 toma-storage-memory.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+toma.workspace = true
+toma-mock.workspace = true
+serde.workspace = true
+
+[[example]]
+name = "sales-assistant"
+path = "../../../examples/sales-assistant/main.rs"

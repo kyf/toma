@@ -29,6 +29,8 @@ pub struct AgentDefinition {
     #[serde(default)]
     pub isolated_tools: Vec<String>,
     #[serde(default)]
+    pub write_tools: Vec<String>,
+    #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default = "default_steps")]
     pub max_steps: u32,
@@ -54,7 +56,12 @@ impl AgentDefinition {
             budget.validate()?;
         }
         let mut names = HashSet::new();
-        for name in self.tools.iter().chain(&self.isolated_tools) {
+        for name in self
+            .tools
+            .iter()
+            .chain(&self.isolated_tools)
+            .chain(&self.write_tools)
+        {
             if name.trim().is_empty() || !names.insert(name) {
                 return Err(Error::Config("empty or duplicate tool".into()));
             }
@@ -83,6 +90,7 @@ impl Agent {
                 output: None,
                 tools: vec![],
                 isolated_tools: vec![],
+                write_tools: vec![],
                 skills: vec![],
                 max_steps: default_steps(),
                 max_context_bytes: None,
@@ -127,6 +135,11 @@ impl AgentBuilder {
     }
     pub fn isolated_tool(mut self, value: impl Into<String>) -> Self {
         self.0.definition.isolated_tools.push(value.into());
+        self
+    }
+    /// Explicitly admit a host-supplied durable write, never a direct model call.
+    pub fn write_tool(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.write_tools.push(value.into());
         self
     }
     pub fn skill(mut self, value: impl Into<String>) -> Self {

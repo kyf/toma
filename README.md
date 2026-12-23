@@ -8,7 +8,7 @@
 
 ## 第一次运行
 
-使用带 Cargo、rustfmt、Clippy 的稳定版 Rust。首次获取依赖需要联网。默认示例不使用外部模型服务、密钥或数据库。运行完整工作区检查还需要能编译内置 SQLite 的 C 工具链。
+使用带 Cargo、rustfmt、Clippy 的稳定版 Rust。首次获取依赖需要联网。首次运行的客户查询示例不使用外部模型服务、密钥或数据库。运行完整工作区检查还需要能编译内置 SQLite 的 C 工具链。
 
 ```bash
 git clone https://github.com/kyf/toma.git
@@ -49,7 +49,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | 入口 | 现在可以验证 | 当前限制 |
 | --- | --- | --- |
 | Rust SDK 与 TOML | 同一 AgentDefinition、决策策略、多轮会话、上下文预算、流式预览、结构化结果校验和取消 | 内存状态，暂不支持崩溃恢复 |
-| [单次写入的检查点](docs/architecture/write-runs.md) | 内存和 SQLite、状态修订号、脱敏事件、重开恢复 | 普通多步 run 尚未持久化 |
+| [单次写入的检查点](docs/architecture/write-runs.md) | [销售助手](examples/sales-assistant/README.md)、强类型审批、SQLite 恢复、幂等核对 | 普通多步 run 尚未持久化 |
 | [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
 | [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页、输入输出校验和按需技能目录 | HTTP 使用离线样本验证，技能不自动执行脚本 |
 | [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存 | [进程监管](integrations/sandbox/process/README.md)已用模拟后端验证，未提供通用脚本容器 |
@@ -62,4 +62,4 @@ cargo test --locked -p toma
 bash scripts/check.sh
 ```
 
-完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、八个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、九个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

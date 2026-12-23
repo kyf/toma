@@ -1,12 +1,13 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列八个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列九个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
 | [最小嵌入式应用](hello-agent/main.rs) | `cargo run --locked -p toma --example hello-agent` |
 | [有界流式预览](stream-agent/main.rs) | `cargo run --locked -p toma --example stream-agent` |
 | [有界多轮会话](chatbot/main.rs) | `cargo run --locked -p toma --example chatbot` |
+| [审批和重启后核对跟进单](sales-assistant/README.md) | `cargo run --locked -p toma-storage-sqlite --example sales-assistant` |
 | [强类型客户查询](custom-tool/main.rs) | `cargo run --locked -p toma --example custom-tool` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
@@ -17,6 +18,6 @@
 
 ## 计划中的领域样例
 
-- [销售助手](sales-assistant/README.md)将客户归属、跟进建议、人工审批和可核对写入串起来。
+- 销售助手后续增加客户筛选、跟进建议和多步计划。
 - 教育助手将通过长期身份、测评工具与定时唤醒验证记忆边界。
 - [编程助手](coding-agent/README.md)将验证隔离工作区、团队审查和版本化交付物。

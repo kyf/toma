@@ -36,3 +36,25 @@ impl<T: Tool> DynTool for T {
         serde_json::to_value(result).map_err(|_| Error::Tool)
     }
 }
+
+/// Trusted host context for a single approval-gated operation.
+pub struct WriteContext<'a> {
+    pub scope: &'a Scope,
+    pub operation_id: &'a str,
+}
+
+/// Implement separately from a normal Tool. The external service must authorize
+/// the operation, enforce idempotency and return an independently verifiable receipt.
+#[async_trait]
+pub trait WriteTool: Send + Sync {
+    type Input: Serialize + DeserializeOwned + Send + Sync;
+
+    fn name(&self) -> &str;
+    fn version(&self) -> &str;
+    /// Fast, side-effect free preflight. Check mutable business permissions again at the service.
+    fn authorize(&self, scope: &Scope, input: &Self::Input) -> bool;
+    async fn write(&self, context: WriteContext<'_>, input: Self::Input) -> Result<String>;
+    /// Read-only reconciliation. Return None if there is no definitive receipt yet.
+    async fn lookup(&self, context: WriteContext<'_>, input: Self::Input)
+    -> Result<Option<String>>;
+}
