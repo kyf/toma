@@ -13,9 +13,9 @@
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、请求回复、隔离路由 | 可恢复收发箱、委派、移交、订阅、Team 与 A2A |
-| 数据与治理 | 进程内状态、回调和回归测试 | 存储、知识、长期记忆、追踪、计费、评估套件 |
+| 数据与治理 | 进程内状态、回调、单次写入的内存和 SQLite 检查点 | 多步恢复、知识、长期记忆、追踪、计费、评估套件 |
 
-21 个核心包中，capability、memory、knowledge、workflow、coordination、storage、scheduler、observability 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
+21 个核心包中，capability、memory、knowledge、workflow、coordination、scheduler、observability 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
 ## M1 · 可嵌入的开发者版本
 
@@ -32,7 +32,8 @@
 
 ## M2 · 可靠的长期任务
 
-- [ ] 落实 Task、Instance 与 Run 标识、内存与 SQLite 存储、状态版本、快照、可恢复事件、人工审批和授权模板。补充 PostgreSQL 后端契约测试。
+- [x] [单次写入的状态与事件](../architecture/write-runs.md)具备实例、任务、运行标识和版本检查，内存与 SQLite 复用同一套契约测试。
+- [ ] 接入人工审批、长期实例、完整多步快照与授权模板。补充 PostgreSQL 后端契约测试。
 - [ ] 验证服务在写入前、写入后回执前、审批后崩溃重启，均不重复创建订单。写入状态未知必须核对，不能盲目重放。
 - [ ] 验证长期 Agent 休眠与事件唤醒、并发隔离、审计脱敏、Token 与费用预算、模板创建及配额回收。
 

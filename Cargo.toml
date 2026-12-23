@@ -5,6 +5,8 @@ members = [
     "integrations/providers/mock",
     "integrations/providers/openai",
     "integrations/tools/mcp",
+    "integrations/storage/memory",
+    "integrations/storage/sqlite",
     "integrations/sandbox/wasmtime",
     "apps/toma-cli",
 ]
@@ -19,6 +21,9 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+toma-storage = { path = "crates/toma-storage" }
+toma-storage-memory = { path = "integrations/storage/memory" }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 http = "1"
 jsonschema = { version = "0.67", default-features = false }
 cap-std = "4"

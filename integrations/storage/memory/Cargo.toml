@@ -1,0 +1,13 @@
+[package]
+name = "toma-storage-memory"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-storage.workspace = true
+toma-core.workspace = true
+async-trait.workspace = true

@@ -37,6 +37,12 @@ pub enum Error {
     Sandbox,
     #[error("model failed")]
     Model,
+    #[error("run revision conflict")]
+    Conflict,
+    #[error("invalid run transition")]
+    InvalidTransition,
+    #[error("run storage failure")]
+    Storage,
     #[error("mailbox unavailable")]
     Unavailable,
     #[error("mailbox full")]
@@ -44,7 +50,7 @@ pub enum Error {
 }
 
 /// Supplied by the authenticated host, never inferred from model output.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Scope {
     pub tenant: String,
     pub subject: String,

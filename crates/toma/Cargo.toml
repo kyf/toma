@@ -12,6 +12,7 @@ workspace = true
 toma-macros.workspace = true
 async-trait.workspace = true
 toma-core.workspace = true
+toma-storage.workspace = true
 toma-engine.workspace = true
 toma-model.workspace = true
 toma-runtime.workspace = true
