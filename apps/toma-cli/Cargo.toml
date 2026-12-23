@@ -16,3 +16,5 @@ tokio.workspace = true
 [[bin]]
 name = "toma"
 path = "src/main.rs"
+# Keep the SDK rustdoc path for the library of the same name.
+doc = false

@@ -1,6 +1,7 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
 mod stdio;
+mod streamable;
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,9 +11,9 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
 };
 pub use stdio::Stdio;
+pub use streamable::Http;
 use toma_core::{Error, Result, Scope, ToolSpec};
 use toma_tool::DynTool;
 
@@ -24,65 +25,35 @@ pub trait Transport: Send + Sync {
     async fn exchange(&self, request: Value) -> Result<Value>;
 }
 
-/// Host-configured HTTPS endpoint. Redirects disabled. Never take this URL from a model.
-pub struct Http {
-    client: reqwest::Client,
-    url: reqwest::Url,
-}
-impl Http {
-    pub fn new(endpoint: &str) -> Result<Self> {
-        let url = reqwest::Url::parse(endpoint).map_err(|_| Error::Config("MCP URL".into()))?;
-        if url.scheme() != "https"
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(Error::Denied);
-        }
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|_| Error::Tool)?;
-        Ok(Self { client, url })
+// Progress and logs can be discarded without exposing their payloads to a model.
+// This subset does not support server requests or subscription notifications.
+fn discard_notification(message: &Value) -> Result<()> {
+    if message["jsonrpc"] != "2.0"
+        || message.get("id").is_some()
+        || message.get("result").is_some()
+        || message.get("error").is_some()
+        || !message["params"].is_object()
+        || !matches!(
+            message["method"].as_str(),
+            Some("notifications/progress" | "notifications/message")
+        )
+    {
+        return Err(Error::Protocol);
     }
+    Ok(())
 }
-#[async_trait]
-impl Transport for Http {
-    async fn exchange(&self, request: Value) -> Result<Value> {
-        let method = request["method"].as_str().ok_or(Error::Protocol)?;
-        let mut builder = self
-            .client
-            .post(self.url.clone())
-            .header("Accept", "application/json, text/event-stream")
-            .header("MCP-Protocol-Version", VERSION)
-            .header("Mcp-Method", method)
-            .json(&request);
-        if method == "tools/call" {
-            builder = builder.header(
-                "Mcp-Name",
-                request["params"]["name"].as_str().ok_or(Error::Protocol)?,
-            );
-        }
-        let mut reply = builder.send().await.map_err(|_| Error::Tool)?;
-        let mime = reply
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.split(';').next());
-        if !reply.status().is_success() || mime != Some("application/json") {
-            return Err(Error::Protocol);
-        }
-        let mut buf = Vec::new();
-        while let Some(chunk) = reply.chunk().await.map_err(|_| Error::Tool)? {
-            if buf.len() + chunk.len() > LIMIT {
-                return Err(Error::Protocol);
-            }
-            buf.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&buf).map_err(|_| Error::Protocol)
+
+// A server request or notification must never double as a response.
+fn validate_response(response: &Value, id: u64) -> Result<()> {
+    if response["jsonrpc"] != "2.0"
+        || response["id"].as_u64() != Some(id)
+        || response.get("method").is_some()
+        || response.get("params").is_some()
+        || response.get("error").is_some() == response.get("result").is_some()
+    {
+        return Err(Error::Protocol);
     }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -152,11 +123,8 @@ impl Client {
             .transport
             .exchange(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
             .await?;
-        if response["jsonrpc"] != "2.0"
-            || response["id"].as_u64() != Some(id)
-            || response.get("error").is_some()
-            || response["result"]["resultType"] != "complete"
-        {
+        validate_response(&response, id)?;
+        if response.get("error").is_some() || response["result"]["resultType"] != "complete" {
             return Err(Error::Protocol);
         }
         Ok(response["result"].take())

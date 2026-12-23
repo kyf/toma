@@ -19,6 +19,7 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+http = "1"
 jsonschema = { version = "0.67", default-features = false }
 cap-std = "4"
 tempfile = "3"

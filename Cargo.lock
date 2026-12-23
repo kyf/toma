@@ -2019,6 +2019,7 @@ name = "toma-mcp"
 version = "0.1.0-dev"
 dependencies = [
  "async-trait",
+ "http",
  "jsonschema",
  "reqwest",
  "serde",

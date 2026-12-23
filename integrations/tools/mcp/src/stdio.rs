@@ -79,23 +79,31 @@ async fn write_frame(stdin: &mut (impl AsyncWrite + Unpin), line: &[u8]) -> Resu
 }
 
 async fn read_frame(stdout: &mut BufReader<impl AsyncRead + Unpin>, id: u64) -> Result<Value> {
+    let mut remaining = LIMIT;
     let mut line = Vec::new();
-    let bytes = (&mut *stdout)
-        .take(LIMIT as u64)
-        .read_until(b'\n', &mut line)
-        .await
-        .map_err(|_| Error::Unavailable)?;
-    if bytes == 0 {
-        return Err(Error::Unavailable);
+    while remaining > 0 {
+        line.clear();
+        let bytes = (&mut *stdout)
+            .take(remaining as u64)
+            .read_until(b'\n', &mut line)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        if bytes == 0 {
+            return Err(Error::Unavailable);
+        }
+        if line.last() != Some(&b'\n') {
+            return Err(Error::Protocol);
+        }
+        remaining -= bytes;
+        let response: Value = serde_json::from_slice(&line).map_err(|_| Error::Protocol)?;
+        if response.get("method").is_some() {
+            crate::discard_notification(&response)?;
+            continue;
+        }
+        crate::validate_response(&response, id)?;
+        return Ok(response);
     }
-    if line.last() != Some(&b'\n') {
-        return Err(Error::Protocol);
-    }
-    let response: Value = serde_json::from_slice(&line).map_err(|_| Error::Protocol)?;
-    if response["jsonrpc"] != "2.0" || response["id"].as_u64() != Some(id) {
-        return Err(Error::Protocol);
-    }
-    Ok(response)
+    Err(Error::Protocol)
 }
 
 async fn cancel(stdin: &mut (impl AsyncWrite + Unpin), id: u64) {
@@ -271,6 +279,42 @@ mod tests {
         let frame = read(&mut server).await;
         assert_eq!(frame["params"]["requestId"], 22);
         check_eof(&mut server).await;
+    }
+    #[tokio::test]
+    async fn ignores_logs_and_progress_but_rejects_server_requests() {
+        let (transport, mut server) = connect(3000);
+        let peer = async {
+            read(&mut server).await;
+            for method in ["notifications/progress", "notifications/message"] {
+                send(
+                    &mut server,
+                    json!({"jsonrpc":"2.0","method":method,"params":{"private":"internal"}}),
+                )
+                .await;
+            }
+            send(
+                &mut server,
+                json!({"jsonrpc":"2.0","id":1,"result":{"resultType":"complete"}}),
+            )
+            .await;
+            read(&mut server).await;
+            send(
+                &mut server,
+                json!({"jsonrpc":"2.0","id":2,"method":"sampling/createMessage","params":{}}),
+            )
+            .await;
+            check_eof(&mut server).await;
+        };
+        let request = async {
+            let msg = transport.exchange(json!({"id":1})).await.unwrap();
+            assert_eq!(msg["result"]["resultType"], "complete");
+            assert!(!msg.to_string().contains("internal"));
+            assert_eq!(
+                transport.exchange(json!({"id":2})).await,
+                Err(Error::Protocol)
+            );
+        };
+        tokio::join!(request, peer);
     }
     #[tokio::test]
     async fn oversized_reply_is_bounded() {

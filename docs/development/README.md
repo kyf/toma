@@ -13,7 +13,7 @@
 
 | 检查层 | 验收要求 |
 | --- | --- |
-| 格式、静态分析 | cargo fmt 全量检查。所有 workspace target 使用 Clippy 并拒绝警告 |
+| 格式、静态分析 | cargo fmt 全量检查。所有 workspace target 使用 Clippy 并拒绝警告。库的 rustdoc 构建拒绝警告，同名 CLI 由编译和运行样例验证 |
 | 单元 | 状态转换、参数边界、成功和失败、重复 ID、资源限制 |
 | integration | 真实运行时贯穿注册、策略、工具、模型回填及终态 |
 | compatibility | 固定协议版本，脱敏样本覆盖正常结果、错误、未知变体与关联信息 |
