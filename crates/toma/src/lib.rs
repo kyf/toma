@@ -7,8 +7,9 @@ pub use toma_macros::tool;
 pub use toma_model::{DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, StreamEnd};
 pub use toma_policy::Policy;
 pub use toma_runtime::{
-    Agent, AgentBuilder, AgentDefinition, ApprovalDecision, Cancellation, Preview, Runtime,
-    Session, TokenBudget, WriteRun,
+    Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
+    Cancellation, InstanceLimits, InstancePool, Preview, Runtime, Session, TemplateId, TokenBudget,
+    WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

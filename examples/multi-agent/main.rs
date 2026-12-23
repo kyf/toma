@@ -1,22 +1,58 @@
-use toma::{Agent, Error, Result, Runtime, Scope, communication::LocalRouter};
+use std::time::Duration;
+use toma::{
+    Agent, AgentTemplate, Error, InstanceLimits, InstancePool, Result, Runtime, Scope,
+    communication::LocalRouter,
+};
 use toma_mock::Echo;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let router = LocalRouter::new("demo")?;
+    let scope = Scope::new("demo", "operator", "job-1")?;
+    let router = LocalRouter::new(&scope.tenant)?;
     let mut coordinator = router.bind("coordinator", 8)?;
     let mut worker = router.bind("worker", 8)?;
-    let agent = Agent::builder("worker").build()?;
-    let scope = Scope::new("demo", "worker", "job-1")?;
+    let runtime = Runtime::new(Echo);
+    let parent = AgentTemplate::new(
+        Agent::builder("coordinator").build()?,
+        "v1",
+        |scope, from| scope.tenant == "demo" && scope.subject == "operator" && from.is_none(),
+    )?
+    .allow_child("worker", "v1")?;
+    let child = AgentTemplate::new(Agent::builder("worker").build()?, "v1", |_, from| {
+        from.is_some_and(|p| p.name == "coordinator" && p.version == "v1")
+    })?;
+    let pool = InstancePool::new(
+        &runtime,
+        InstanceLimits {
+            max_live_per_tenant: 2,
+            max_depth: 1,
+            tree_steps: 4,
+            max_pairs: 1,
+            lifetime: Duration::from_secs(30),
+        },
+    )?
+    .register(parent)?
+    .register(child)?;
+    let mut root = pool.spawn(scope, "coordinator", "v1")?;
     let id = coordinator.send("worker", "ticket-42")?;
     let request = worker.recv().await.ok_or(Error::Unavailable)?;
-    let value = Runtime::new(Echo)
-        .run(&agent, &scope, &request.body)
+    let value = root
+        .child("worker", "v1")?
+        .run_once(&request.body)
         .await
         .output?;
     worker.reply(&request, value.as_str().ok_or(Error::Protocol)?)?;
     let reply = coordinator.recv().await.ok_or(Error::Unavailable)?;
-    assert_eq!(reply.correlation_id, Some(id));
-    println!("{} -> {}: {}", reply.from, reply.to, reply.body);
+    if reply.correlation_id != Some(id) || reply.from != "worker" {
+        return Err(Error::Protocol);
+    }
+    let accepted = root.send(&reply.body).await.output?;
+    assert_eq!(root.remaining_steps(), 0);
+    println!(
+        "{} -> {}: {}",
+        reply.from,
+        reply.to,
+        accepted.as_str().ok_or(Error::Protocol)?
+    );
     Ok(())
 }

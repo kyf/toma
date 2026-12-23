@@ -24,7 +24,7 @@ toma-communication.workspace = true
 
 [dev-dependencies]
 toma-mock.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true

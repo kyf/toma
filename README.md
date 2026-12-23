@@ -48,7 +48,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 
 | 入口 | 现在可以验证 | 当前限制 |
 | --- | --- | --- |
-| Rust SDK 与 TOML | 同一 AgentDefinition、决策策略、多轮会话、上下文预算、流式预览、结构化结果校验和取消 | 内存状态，暂不支持崩溃恢复 |
+| Rust SDK 与 TOML | 同一 AgentDefinition、[授权模板与父子实例](examples/multi-agent/README.md)、决策策略、多轮会话、上下文预算、流式预览、结构化结果校验和取消 | 内存状态，暂不支持崩溃恢复 |
 | [单次写入的检查点](docs/architecture/write-runs.md) | [销售助手](examples/sales-assistant/README.md)、强类型审批、SQLite 恢复、幂等核对 | 普通多步 run 尚未持久化 |
 | [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
 | [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页、输入输出校验和按需技能目录 | HTTP 使用离线样本验证，技能不自动执行脚本 |

@@ -1,8 +1,10 @@
 //! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
 mod agent;
 mod budget;
+mod instance;
 use budget::ModelBinding;
 pub use budget::TokenBudget;
+pub use instance::{AgentInstance, AgentTemplate, InstanceLimits, InstancePool, TemplateId};
 mod output;
 mod stream;
 mod write;
@@ -66,6 +68,7 @@ struct Journal<'a> {
     events: Vec<RunEvent>,
     observer: &'a Observer,
     previews: Option<&'a Sender<Preview>>,
+    control: Option<&'a instance::Control<'a>>,
 }
 impl Journal<'_> {
     fn record(&mut self, kind: EventKind) {
@@ -158,8 +161,15 @@ impl Runtime {
         input: &str,
         cancel: &Cancellation,
     ) -> RunReport {
-        self.run_history(agent, scope, vec![Turn::User(input.into())], cancel, None)
-            .await
+        self.run_history(
+            agent,
+            scope,
+            vec![Turn::User(input.into())],
+            cancel,
+            None,
+            None,
+        )
+        .await
     }
     /// Consume previews concurrently. Dropping the receiver cancels this run.
     pub async fn run_stream(
@@ -176,6 +186,7 @@ impl Runtime {
             vec![Turn::User(input.into())],
             cancel,
             Some(&previews),
+            None,
         )
         .await
     }
@@ -186,6 +197,7 @@ impl Runtime {
         history: Vec<Turn>,
         cancel: &Cancellation,
         previews: Option<&Sender<Preview>>,
+        control: Option<&instance::Control<'_>>,
     ) -> RunReport {
         let mut journal = Journal {
             id: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
@@ -193,10 +205,12 @@ impl Runtime {
             events: vec![],
             observer: &*self.observer,
             previews,
+            control,
         };
         journal.record(EventKind::Started);
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
+        let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
         let output = tokio::select! {
             biased;
             _=cancel.cancelled()=>Err(Error::Cancelled),
@@ -274,6 +288,9 @@ impl Runtime {
 
         let mut seen = HashSet::new();
         for step in 1..=def.max_steps {
+            if let Some(control) = journal.control {
+                control.charge(scope)?;
+            }
             journal.step = step;
             let action = agent.strategy.decide(&history)?;
             journal.record(EventKind::Proposed(action.kind()));
@@ -389,7 +406,8 @@ impl Session<'_> {
         self.turns.clear()
     }
     pub async fn send(&mut self, input: &str) -> RunReport {
-        self.send_inner(input, &Cancellation::default(), None).await
+        self.send_inner(input, &Cancellation::default(), None, None)
+            .await
     }
     pub async fn send_stream(
         &mut self,
@@ -397,20 +415,21 @@ impl Session<'_> {
         cancel: &Cancellation,
         previews: Sender<Preview>,
     ) -> RunReport {
-        self.send_inner(input, cancel, Some(&previews)).await
+        self.send_inner(input, cancel, Some(&previews), None).await
     }
     async fn send_inner(
         &mut self,
         input: &str,
         cancel: &Cancellation,
         previews: Option<&Sender<Preview>>,
+        control: Option<&instance::Control<'_>>,
     ) -> RunReport {
         let user = Turn::User(input.into());
         let mut history = self.turns.clone();
         history.push(user.clone());
         let report = self
             .runtime
-            .run_history(self.agent, &self.scope, history, cancel, previews)
+            .run_history(self.agent, &self.scope, history, cancel, previews, control)
             .await;
         if let Ok(value) = &report.output {
             if self.turns.len() == 2 * self.max_pairs {

@@ -1,0 +1,320 @@
+//! In-memory, capability-limited instances of immutable host-registered agents.
+use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{sync::mpsc::Sender, time::Instant};
+use toma_core::{Error, Result, RunReport, Scope};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TemplateId {
+    pub name: String,
+    pub version: String,
+}
+
+impl TemplateId {
+    fn new(name: &str, version: &str) -> Result<Self> {
+        if [name, version]
+            .iter()
+            .any(|v| v.trim().is_empty() || v.len() > 256 || v.chars().any(char::is_control))
+        {
+            return Err(Error::Config("invalid template identity".into()));
+        }
+        Ok(Self {
+            name: name.into(),
+            version: version.into(),
+        })
+    }
+}
+
+type Authorizer = dyn Fn(&Scope, Option<&TemplateId>) -> bool + Send + Sync;
+
+/// A template owns its immutable definition. The host must explicitly authorize both
+/// top-level use (no parent) and delegated use (a pinned parent identity).
+pub struct AgentTemplate {
+    id: TemplateId,
+    agent: Agent,
+    allowed: Box<Authorizer>,
+    children: HashSet<TemplateId>,
+}
+
+impl AgentTemplate {
+    pub fn new(
+        agent: Agent,
+        version: &str,
+        allowed: impl Fn(&Scope, Option<&TemplateId>) -> bool + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let id = TemplateId::new(&agent.definition.name, version)?;
+        Ok(Self {
+            id,
+            agent,
+            allowed: Box::new(allowed),
+            children: HashSet::new(),
+        })
+    }
+    pub fn allow_child(mut self, name: &str, version: &str) -> Result<Self> {
+        let child = TemplateId::new(name, version)?;
+        if name == self.id.name || !self.children.insert(child) {
+            return Err(Error::Config(
+                "recursive or duplicate child template".into(),
+            ));
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct InstanceLimits {
+    pub max_live_per_tenant: usize,
+    /// Root depth is zero. A limit of zero disables delegation.
+    pub max_depth: u8,
+    pub max_pairs: usize,
+    pub tree_steps: u32,
+    pub lifetime: Duration,
+}
+
+pub struct InstancePool<'a> {
+    runtime: &'a Runtime,
+    limits: InstanceLimits,
+    templates: HashMap<TemplateId, AgentTemplate>,
+    live: Mutex<HashMap<String, usize>>,
+    next: AtomicU64,
+}
+
+struct Tree {
+    remaining: AtomicU32,
+    deadline: Instant,
+    cancel: Cancellation,
+}
+
+pub(super) struct Control<'a> {
+    tree: Arc<Tree>,
+    lineage: Vec<&'a AgentTemplate>,
+}
+
+impl Control<'_> {
+    fn check(&self, scope: &Scope) -> Result<()> {
+        if self.tree.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if Instant::now() >= self.tree.deadline {
+            return Err(Error::Timeout);
+        }
+        let mut parent = None;
+        for template in &self.lineage {
+            if !(template.allowed)(scope, parent) {
+                return Err(Error::Denied);
+            }
+            parent = Some(&template.id);
+        }
+        if self.tree.remaining.load(Ordering::Relaxed) == 0 {
+            return Err(Error::StepLimit);
+        }
+        Ok(())
+    }
+    pub(super) fn charge(&self, scope: &Scope) -> Result<()> {
+        self.check(scope)?;
+        self.tree
+            .remaining
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .map_err(|_| Error::StepLimit)?;
+        Ok(())
+    }
+    pub(super) fn deadline(&self) -> Instant {
+        self.tree.deadline
+    }
+}
+
+fn subset(child: &AgentDefinition, parent: &AgentDefinition) -> bool {
+    child.model == parent.model
+        && child.max_steps <= parent.max_steps
+        && child.timeout_ms <= parent.timeout_ms
+        && (parent.output.is_none() || parent.output == child.output)
+        && child.tools.iter().all(|n| parent.tools.contains(n))
+        && child
+            .isolated_tools
+            .iter()
+            .all(|n| parent.isolated_tools.contains(n))
+        && child
+            .write_tools
+            .iter()
+            .all(|n| parent.write_tools.contains(n))
+        && child.skills.iter().all(|n| parent.skills.contains(n))
+        && parent
+            .max_context_bytes
+            .is_none_or(|limit| child.max_context_bytes.is_some_and(|v| v <= limit))
+        && parent.token_budget.is_none_or(|budget| {
+            child.token_budget.is_some_and(|v| {
+                v.window <= budget.window && v.reserve_output >= budget.reserve_output
+            })
+        })
+}
+
+impl<'r> InstancePool<'r> {
+    pub fn new(runtime: &'r Runtime, limits: InstanceLimits) -> Result<Self> {
+        if limits.max_live_per_tenant == 0
+            || limits.max_depth > 32
+            || !(1..=1024).contains(&limits.max_pairs)
+            || limits.tree_steps == 0
+            || limits.lifetime.is_zero()
+            || Instant::now().checked_add(limits.lifetime).is_none()
+        {
+            return Err(Error::Config("invalid instance limits".into()));
+        }
+        Ok(Self {
+            runtime,
+            limits,
+            templates: HashMap::new(),
+            live: Mutex::new(HashMap::new()),
+            next: AtomicU64::new(1),
+        })
+    }
+    pub fn register(mut self, template: AgentTemplate) -> Result<Self> {
+        if self
+            .templates
+            .insert(template.id.clone(), template)
+            .is_some()
+        {
+            return Err(Error::Config("duplicate template".into()));
+        }
+        Ok(self)
+    }
+    pub fn spawn(&self, scope: Scope, name: &str, version: &str) -> Result<AgentInstance<'_>> {
+        if [&scope.tenant, &scope.subject, &scope.session]
+            .iter()
+            .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::Denied);
+        }
+        let tree = Arc::new(Tree {
+            remaining: AtomicU32::new(self.limits.tree_steps),
+            deadline: Instant::now()
+                .checked_add(self.limits.lifetime)
+                .ok_or(Error::Timeout)?,
+            cancel: Cancellation::default(),
+        });
+        self.create(
+            scope,
+            TemplateId::new(name, version)?,
+            Control {
+                tree,
+                lineage: Vec::new(),
+            },
+        )
+    }
+
+    fn create<'a>(
+        &'a self,
+        scope: Scope,
+        id: TemplateId,
+        mut control: Control<'a>,
+    ) -> Result<AgentInstance<'a>> {
+        let template = self.templates.get(&id).ok_or(Error::Denied)?;
+        if let Some(parent) = control.lineage.last()
+            && (control.lineage.len() > usize::from(self.limits.max_depth)
+                || !parent.children.contains(&id)
+                || control.lineage.iter().any(|t| t.id.name == id.name)
+                || !subset(&template.agent.definition, &parent.agent.definition))
+        {
+            return Err(Error::Denied);
+        }
+        control.lineage.push(template);
+        control.check(&scope)?;
+        let session = self
+            .runtime
+            .session(&template.agent, scope, self.limits.max_pairs)?;
+        let mut live = self.live.lock().map_err(|_| Error::Unavailable)?;
+        let count = live.entry(session.scope.tenant.clone()).or_default();
+        if *count >= self.limits.max_live_per_tenant {
+            return Err(Error::Full);
+        }
+        let id = self
+            .next
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::Full)?;
+        *count += 1;
+        Ok(AgentInstance {
+            pool: self,
+            session,
+            control,
+            id,
+        })
+    }
+}
+
+/// An in-memory handle with private history. Children borrow the parent and never
+/// receive its messages, only the host scope, shared limits and cancellation signal.
+pub struct AgentInstance<'a> {
+    pool: &'a InstancePool<'a>,
+    session: Session<'a>,
+    control: Control<'a>,
+    id: u64,
+}
+
+impl AgentInstance<'_> {
+    /// Unique only within the current pool. Do not use this value as a durable ID.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    pub fn template(&self) -> &TemplateId {
+        &self
+            .control
+            .lineage
+            .last()
+            .expect("instance has a template")
+            .id
+    }
+    pub fn remaining_steps(&self) -> u32 {
+        self.control.tree.remaining.load(Ordering::Relaxed)
+    }
+    pub fn cancellation(&self) -> Cancellation {
+        self.control.tree.cancel.clone()
+    }
+    pub fn child(&self, name: &str, version: &str) -> Result<AgentInstance<'_>> {
+        self.pool.create(
+            self.session.scope.clone(),
+            TemplateId::new(name, version)?,
+            Control {
+                tree: self.control.tree.clone(),
+                lineage: self.control.lineage.clone(),
+            },
+        )
+    }
+    pub async fn send(&mut self, input: &str) -> RunReport {
+        self.session
+            .send_inner(input, &self.control.tree.cancel, None, Some(&self.control))
+            .await
+    }
+    pub async fn send_stream(&mut self, input: &str, previews: Sender<Preview>) -> RunReport {
+        self.session
+            .send_inner(
+                input,
+                &self.control.tree.cancel,
+                Some(&previews),
+                Some(&self.control),
+            )
+            .await
+    }
+    pub async fn run_once(mut self, input: &str) -> RunReport {
+        self.send(input).await
+    }
+}
+
+impl Drop for AgentInstance<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut live) = self.pool.live.lock() {
+            let tenant = &self.session.scope.tenant;
+            if let Some(count) = live.get_mut(tenant) {
+                *count -= 1;
+                if *count == 0 {
+                    live.remove(tenant);
+                }
+            }
+        }
+    }
+}
