@@ -17,8 +17,10 @@ pub enum Error {
     InvalidInput,
     #[error("output failed validation")]
     InvalidOutput,
-    #[error("model does not support required tools")]
+    #[error("model does not support required capabilities")]
     UnsupportedModel,
+    #[error("stream text limit reached")]
+    StreamLimit,
     #[error("invalid model or protocol response")]
     Protocol,
     #[error("execution limit reached")]

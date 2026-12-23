@@ -1,7 +1,10 @@
 //! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
 mod agent;
 mod output;
+mod stream;
 pub use agent::{Agent, AgentBuilder, AgentDefinition};
+pub use stream::Preview;
+use tokio::sync::mpsc::Sender;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -57,6 +60,7 @@ struct Journal<'a> {
     step: u32,
     events: Vec<RunEvent>,
     observer: &'a Observer,
+    previews: Option<&'a Sender<Preview>>,
 }
 impl Journal<'_> {
     fn record(&mut self, kind: EventKind) {
@@ -149,8 +153,26 @@ impl Runtime {
         input: &str,
         cancel: &Cancellation,
     ) -> RunReport {
-        self.run_history(agent, scope, vec![Turn::User(input.into())], cancel)
+        self.run_history(agent, scope, vec![Turn::User(input.into())], cancel, None)
             .await
+    }
+    /// Consume previews concurrently. Dropping the receiver cancels this run.
+    pub async fn run_stream(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        input: &str,
+        cancel: &Cancellation,
+        previews: Sender<Preview>,
+    ) -> RunReport {
+        self.run_history(
+            agent,
+            scope,
+            vec![Turn::User(input.into())],
+            cancel,
+            Some(&previews),
+        )
+        .await
     }
     async fn run_history(
         &self,
@@ -158,12 +180,14 @@ impl Runtime {
         scope: &Scope,
         history: Vec<Turn>,
         cancel: &Cancellation,
+        previews: Option<&Sender<Preview>>,
     ) -> RunReport {
         let mut journal = Journal {
             id: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
             step: 0,
             events: vec![],
             observer: &*self.observer,
+            previews,
         };
         journal.record(EventKind::Started);
         let deadline =
@@ -171,6 +195,7 @@ impl Runtime {
         let output = tokio::select! {
             biased;
             _=cancel.cancelled()=>Err(Error::Cancelled),
+            _=stream::disconnected(previews)=>Err(Error::Cancelled),
             _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
             result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
         };
@@ -250,7 +275,7 @@ impl Runtime {
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
                 return Err(Error::Denied);
             }
-            if cancel.is_cancelled() {
+            if cancel.is_cancelled() || journal.previews.is_some_and(Sender::is_closed) {
                 return Err(Error::Cancelled);
             }
             if tokio::time::Instant::now() >= deadline {
@@ -273,13 +298,25 @@ impl Runtime {
                     } else {
                         history.as_slice()
                     };
-                    let reply = model
-                        .generate(ModelRequest {
-                            instructions: &instructions,
-                            history: visible,
-                            tools: &specs,
-                        })
-                        .await?;
+                    let request = ModelRequest {
+                        instructions: &instructions,
+                        history: visible,
+                        tools: &specs,
+                    };
+                    let reply = match journal.previews {
+                        Some(tx) => {
+                            stream::collect(
+                                model.as_ref(),
+                                request,
+                                tx,
+                                journal.id,
+                                journal.step,
+                                contract.is_some() || !self.policies.is_empty(),
+                            )
+                            .await?
+                        }
+                        None => model.generate(request).await?,
+                    };
                     history.push(Turn::Assistant(reply));
                     journal.record(EventKind::ModelFinished);
                 }
@@ -356,12 +393,28 @@ impl Session<'_> {
         self.turns.clear()
     }
     pub async fn send(&mut self, input: &str) -> RunReport {
+        self.send_inner(input, &Cancellation::default(), None).await
+    }
+    pub async fn send_stream(
+        &mut self,
+        input: &str,
+        cancel: &Cancellation,
+        previews: Sender<Preview>,
+    ) -> RunReport {
+        self.send_inner(input, cancel, Some(&previews)).await
+    }
+    async fn send_inner(
+        &mut self,
+        input: &str,
+        cancel: &Cancellation,
+        previews: Option<&Sender<Preview>>,
+    ) -> RunReport {
         let user = Turn::User(input.into());
         let mut history = self.turns.clone();
         history.push(user.clone());
         let report = self
             .runtime
-            .run_history(self.agent, &self.scope, history, &Cancellation::default())
+            .run_history(self.agent, &self.scope, history, cancel, previews)
             .await;
         if let Ok(value) = &report.output {
             if self.turns.len() == 2 * self.max_pairs {

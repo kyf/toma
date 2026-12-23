@@ -1,11 +1,24 @@
 //! Deterministic providers. No network, credentials or mutable global script cursor.
 use async_trait::async_trait;
 use toma_core::{Error, Reply, Result, Turn};
-use toma_model::{ModelProvider, ModelRequest};
+use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
 
 pub struct Echo;
 #[async_trait]
 impl ModelProvider for Echo {
+    async fn stream(
+        &self,
+        request: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+    ) -> Result<StreamEnd> {
+        let Some(Turn::User(input)) = request.history.last() else {
+            return Err(Error::Protocol);
+        };
+        for word in input.split_inclusive(char::is_whitespace) {
+            sink.push(word).await?;
+        }
+        Ok(StreamEnd::Text)
+    }
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
         match request.history.last() {
             Some(Turn::User(s)) => Ok(Reply::Final(s.clone().into())),

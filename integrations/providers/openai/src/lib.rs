@@ -1,9 +1,10 @@
 //! Minimal Chat Completions adapter. Uses a fixed HTTPS origin, no redirects or retries.
+mod stream;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::time::Duration;
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
-use toma_model::{ModelProvider, ModelRequest};
+use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
 
 pub struct OpenAi {
     client: reqwest::Client,
@@ -103,24 +104,56 @@ fn decode(reply: Value) -> Result<Reply> {
     }
 }
 
-#[async_trait]
-impl ModelProvider for OpenAi {
-    fn capabilities(&self) -> toma_model::ModelCapabilities {
-        toma_model::ModelCapabilities { tool_calling: true }
-    }
-    async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
-        let body = encode(&self.model, request)?;
-        let mut response = self
+impl OpenAi {
+    async fn post(&self, body: &Value) -> Result<reqwest::Response> {
+        let response = self
             .client
             .post("https://api.openai.com/v1/chat/completions")
             .bearer_auth(&self.key)
-            .json(&body)
+            .json(body)
             .send()
             .await
             .map_err(|_| Error::Model)?;
         if !response.status().is_success() {
             return Err(Error::Model);
         }
+        Ok(response)
+    }
+}
+
+#[async_trait]
+impl ModelProvider for OpenAi {
+    async fn stream(
+        &self,
+        request: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+    ) -> Result<StreamEnd> {
+        let mut body = encode(&self.model, request)?;
+        body["stream"] = json!(true);
+        let mut response = self.post(&body).await?;
+        let is_sse = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("text/event-stream"));
+        if !is_sse {
+            return Err(Error::Protocol);
+        }
+        let mut decoder = stream::Decoder::default();
+        while let Some(bytes) = response.chunk().await.map_err(|_| Error::Model)? {
+            if let Some(end) = decoder.feed(&bytes, sink).await? {
+                return Ok(end);
+            }
+        }
+        Err(Error::Protocol)
+    }
+    fn capabilities(&self) -> toma_model::ModelCapabilities {
+        toma_model::ModelCapabilities { tool_calling: true }
+    }
+    async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
+        let body = encode(&self.model, request)?;
+        let mut response = self.post(&body).await?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Error::Model)? {
             if bytes.len() + chunk.len() > 4 * 1024 * 1024 {

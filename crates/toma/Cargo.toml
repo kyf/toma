@@ -47,3 +47,7 @@ path = "../../examples/multi-agent/main.rs"
 [[example]]
 name = "chatbot"
 path = "../../examples/chatbot/main.rs"
+
+[[example]]
+name = "stream-agent"
+path = "../../examples/stream-agent/main.rs"

@@ -48,7 +48,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 
 | 入口 | 现在可以验证 | 当前限制 |
 | --- | --- | --- |
-| Rust SDK 与 TOML | 同一 AgentDefinition、决策策略、多轮会话、结构化结果校验、事件和取消 | 内存状态，暂不支持崩溃恢复 |
+| Rust SDK 与 TOML | 同一 AgentDefinition、决策策略、多轮会话、上下文预算、流式预览、结构化结果校验和取消 | 内存状态，暂不支持崩溃恢复 |
 | [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
 | [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | 工具发现、分页、调用、错误处理，显式加载技能正文 | HTTP 仅完整 JSON 响应，技能不自动执行脚本 |
 | [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存 | 未提供通用脚本容器 |
@@ -61,4 +61,4 @@ cargo test --locked -p toma
 bash scripts/check.sh
 ```
 
-完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、七个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、八个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

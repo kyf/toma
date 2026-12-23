@@ -105,3 +105,12 @@ Builder 的 `max_context_bytes(16384)` 和 TOML 的 `[agent]` 字段 `max_contex
 每次调用模型前，框架对紧凑 JSON 元组 `[instructions, tools, turns]` 计算 UTF-8 字节数，含指令、已激活的技能、结果契约、工具 Schema 和消息转义开销。先完整保留本轮用户输入及每组工具请求和结果，再从新到旧加入完整的历史问答对。遇到装不下的一对就停止。裁剪只影响本次模型视图，不删除 Session 中的问答。ContextTrimmed 元数据给出丢弃对数和最终字节数。
 
 本轮自身超过预算时返回 ContextLimit，停止下一次模型请求，不会截断工具结果。已经执行的动作仍有效。此上限控制内部请求表示的大小，不能当作供应商的 Token 数、实际 HTTP 载荷或进程内存上限。
+
+## 9. 给界面提供流式预览
+
+从仓库根目录执行 `cargo run --locked -p toma --example stream-agent`。参见[完整代码](../../examples/stream-agent/main.rs)。宿主创建专用的 Tokio 有界 mpsc 通道，使用 `Runtime::run_stream` 或 `Session::send_stream`，同时消费接收端直到通道关闭。
+
+- `Preview` 包含 Run ID、模型调用所在的步骤、从零开始的片段序号、字节数和可选文本。预览未经最终验收，不能触发业务写入。启用任何自定义 Policy 或输出契约时仅发送元数据。工具参数从不经此通道发送。预览不会写入审计事件。
+- 队列满时异步等待，依然受取消信号和总截止时间约束。消费者主动关闭通道会取消运行。通道关闭既可能是成功，也可能是中断，必须检查 `RunReport.output`。只有成功结果才能进入 Session。不要先等待运行结束再消费通道，也不要保留无用的发送端副本。
+- 实现模型提供者时重写 `ModelProvider::stream`，逐片等待 `DeltaSink::push` 并向上传递错误。每次模型调用累计文本最多 4 MiB。确认完整终止后返回 `StreamEnd::Text` 或一份完整的 `StreamEnd::Tool`。禁止同一步混合文本和工具，禁止仅因连接结束就判定成功。不支持流式的提供者默认返回 UnsupportedModel，不会再次发出非流式请求。
+- 通过 `Runtime::observe` 获取运行元数据，最终以唯一 Ended 事件和 RunReport 为准。普通 `run` 和 `send` 继续使用完整回复接口。

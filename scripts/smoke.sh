@@ -10,6 +10,7 @@ check_example() {
 }
 
 check_example toma hello-agent '"Hello, Toma"'
+check_example toma stream-agent 'accepted "Hello streaming Toma"'
 check_example toma custom-tool '"days_inactive":16'
 check_example toma chatbot '"second -> third"'
 check_example toma skill-agent 'ticket number'

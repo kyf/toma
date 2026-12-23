@@ -1,10 +1,11 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列七个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列八个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
 | [最小嵌入式应用](hello-agent/main.rs) | `cargo run --locked -p toma --example hello-agent` |
+| [有界流式预览](stream-agent/main.rs) | `cargo run --locked -p toma --example stream-agent` |
 | [有界多轮会话](chatbot/main.rs) | `cargo run --locked -p toma --example chatbot` |
 | [强类型客户查询](custom-tool/main.rs) | `cargo run --locked -p toma --example custom-tool` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
