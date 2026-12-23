@@ -57,6 +57,15 @@ impl AuditContext {
                 reserve_output: *reserve_output,
                 window: *window,
             },
+            EventKind::ModelReserved {
+                input,
+                output_cap,
+                cost_units,
+            } => AuditKind::ModelReserved {
+                input: *input,
+                output_cap: *output_cap,
+                cost_units: *cost_units,
+            },
             EventKind::ModelFinished => AuditKind::ModelFinished,
             EventKind::Ended(status) => AuditKind::Ended { status: *status },
         };
@@ -99,6 +108,11 @@ pub enum AuditKind {
         input: usize,
         reserve_output: usize,
         window: usize,
+    },
+    ModelReserved {
+        input: u64,
+        output_cap: u64,
+        cost_units: u64,
     },
     ModelFinished,
     Ended {

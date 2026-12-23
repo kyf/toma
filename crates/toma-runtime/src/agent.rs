@@ -1,4 +1,4 @@
-use crate::TokenBudget;
+use crate::{ModelBudget, TokenBudget};
 use serde::Deserialize;
 use std::{collections::HashSet, sync::Arc};
 use toma_core::{Error, Result};
@@ -38,6 +38,8 @@ pub struct AgentDefinition {
     pub max_context_bytes: Option<usize>,
     #[serde(default)]
     pub token_budget: Option<TokenBudget>,
+    #[serde(default)]
+    pub run_budget: Option<ModelBudget>,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
 }
@@ -95,6 +97,7 @@ impl Agent {
                 max_steps: default_steps(),
                 max_context_bytes: None,
                 token_budget: None,
+                run_budget: None,
                 timeout_ms: default_timeout(),
             },
             strategy: Arc::new(ToolLoop),
@@ -161,6 +164,11 @@ impl AgentBuilder {
             window,
             reserve_output,
         });
+        self
+    }
+    /// Limit cumulative model reservations in one run. Requires a host meter.
+    pub fn run_budget(mut self, tokens: u64, cost_units: u64) -> Self {
+        self.0.definition.run_budget = Some(ModelBudget { tokens, cost_units });
         self
     }
     pub fn max_steps(mut self, value: u32) -> Self {

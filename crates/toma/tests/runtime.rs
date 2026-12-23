@@ -588,3 +588,6 @@ async fn cancellation_during_estimation_stops_before_dispatch() {
 
 #[path = "runtime/boundaries.rs"]
 mod boundaries;
+
+#[path = "runtime/meter.rs"]
+mod meter;

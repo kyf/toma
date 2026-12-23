@@ -284,3 +284,48 @@ let runtime = Runtime::new(Echo).audit(
 - 两个回调同步执行，需快速返回。对外写入请交给宿主控制的有界通道，明确满队列、持久化失败和访问控制策略。此接口不提供可靠归档、防篡改、删除或跨服务追踪。只在回调接收端记录白名单字段，避免额外打印原始对象。
 
 参见 [SDK 审计测试](../../crates/toma/tests/audit.rs)与 [SQLite 消费者关联测试](../../integrations/storage/sqlite/tests/instances/batch.rs)。
+
+## 20. 给模型调用分配 Token 与费用额度
+
+先为模型别名注册可信的输入估算器，并在适配器上配置输出上限。再绑定宿主账户。以下片段假定已有模型 provider、估算函数 estimate 和经过认证的 scope，费率为演示用整数。
+
+```rust
+use toma::{BudgetAccount, ModelBudget, Runtime, TokenRates};
+
+let account = BudgetAccount::new(
+    scope.clone(),
+    ModelBudget { tokens: 10_000, cost_units: 40_000 },
+)?;
+let shared = account.clone();
+let runtime = Runtime::new(provider)
+    .token_counter("default", 8192, 1024, estimate)?
+    .model_meter("default", TokenRates { input: 2, output: 5 }, move |who| {
+        (who == &scope).then(|| shared.clone())
+    })?;
+```
+
+多用户宿主可用账户表替代闭包内的单个账户。按已认证的租户、主体和会话查找，复用同一账户的克隆。每次创建新账户会重置总额。模型可选多个别名时，每个允许访问的别名都应接入相应费率和共享账户。账户绑定缺失或三项身份任一不符返回 Denied。
+
+| 约束 | 有效范围 | 处理方式 |
+| --- | --- | --- |
+| token_budget | 一次请求 | 预留输出空间后，按完整问答裁剪历史 |
+| run_budget | 一次 Run 内的全部模型请求 | 累计限制 Token 和费用，可选。子模板不能放宽或移除父模板的限制 |
+| BudgetAccount | 在进程内复用该账户的所有请求 | 共享余额，跨会话轮次、父子实例和并发执行生效，调用 remaining() 查询 |
+
+例如 SDK 的 `Agent::builder("desk").run_budget(3000, 9000).build()?` 等价于以下配置。
+
+```toml
+[agent]
+name = "desk"
+
+[agent.run_budget]
+tokens = 3000
+cost_units = 9000
+```
+
+- 费用按裁剪后的输入估值乘输入单价，加上适配器输出上限乘输出单价。输入估为 3、输出上限为 4 时，按上面的费率总共预留 7 个 Token 和 26 个费用单位。即使上下文为输出保留了 1024 个位置，也只按上限 4 计算。宿主自行选择统一的费用单位和整数费率。
+- 声明 run_budget 却没有绑定计量器、计量器缺少估算器或适配器未声明输出上限，均返回 UnsupportedModel。计量开启时估值为零返回 InvalidInput。余额不足或算术溢出返回 BudgetExceeded，不扣减任一额度，也不发送这次请求。此前的工具副作用仍然有效。
+- 普通和流式请求共用同一条路径。通过检查后一次性预留两项额度，发出 ModelReserved 事件，再检查取消与授权。预留后发生取消、撤权、超时或提供者失败时，保留预留记录，避免在请求结果不确定时重复消费额度。预留值只用于限制调用，实际账单需另行核对。
+- 进程内账户随进程退出而消失。休眠快照不保存余额。要求跨进程限额时，不能把重启后新建的账户当作原余额。
+
+运行 `cargo test --locked -p toma --test runtime meter::` 查看[预算测试](../../crates/toma/tests/runtime/meter.rs)。

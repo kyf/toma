@@ -1,7 +1,10 @@
 //! Intersect per-model host limits with optional agent constraints.
-use crate::{AgentDefinition, Journal, Runtime};
+use crate::{
+    AgentDefinition, Journal, Runtime,
+    meter::{Meter, Reservation},
+};
 use serde::Deserialize;
-use toma_core::{Error, EventKind, Result, ToolSpec, Turn};
+use toma_core::{Error, EventKind, Result, Scope, ToolSpec, Turn};
 use toma_model::{ModelProvider, ModelRequest, StreamSupport};
 
 /// The reserve reduces the input allowance. It does not cap generated output.
@@ -69,6 +72,7 @@ impl Runtime {
 pub(super) struct ModelBinding {
     pub provider: Box<dyn ModelProvider>,
     counter: Option<Counter>,
+    meter: Option<Meter>,
 }
 
 impl ModelBinding {
@@ -76,17 +80,33 @@ impl ModelBinding {
         Self {
             provider: Box::new(provider),
             counter: None,
+            meter: None,
         }
+    }
+
+    pub(super) fn set_meter(&mut self, meter: Meter) -> Result<()> {
+        if self.meter.is_some() {
+            return Err(Error::Config("duplicate model meter".into()));
+        }
+        if self.counter.is_none() || self.provider.max_output_tokens().is_none() {
+            return Err(Error::UnsupportedModel);
+        }
+        self.meter = Some(meter);
+        Ok(())
     }
 
     pub fn request<'a>(
         &self,
         def: &AgentDefinition,
+        scope: &Scope,
         instructions: &'a str,
         tools: &'a [ToolSpec],
         history: &'a [Turn],
         journal: &mut Journal<'_>,
-    ) -> Result<ModelRequest<'a>> {
+    ) -> Result<(ModelRequest<'a>, Option<Reservation>)> {
+        if def.run_budget.is_some() && self.meter.is_none() {
+            return Err(Error::UnsupportedModel);
+        }
         if !tools.is_empty() && !self.provider.capabilities().tool_calling {
             return Err(Error::UnsupportedModel);
         }
@@ -98,9 +118,11 @@ impl ModelBinding {
             }
         }
         let byte_limit = def.max_context_bytes.unwrap_or(usize::MAX);
+        let mut reservation = None;
         let selected = if let Some(counter) = &self.counter {
             let mut budget = counter.budget.tighten(def.token_budget);
-            if let Some(limit) = self.provider.max_output_tokens() {
+            let cap = self.provider.max_output_tokens();
+            if let Some(limit) = cap {
                 budget.reserve_output = budget.reserve_output.max(limit.get() as usize);
             }
             let input_limit = budget
@@ -127,17 +149,24 @@ impl ModelBinding {
                 window: budget.window,
                 reserve_output: budget.reserve_output,
             });
+            if let Some(meter) = &self.meter {
+                reservation =
+                    Some(meter.prepare(scope, input, cap.ok_or(Error::UnsupportedModel)?)?);
+            }
             selected
         } else if def.token_budget.is_some() {
             return Err(Error::UnsupportedModel);
         } else if def.max_context_bytes.is_some() {
             toma_context::fit(instructions, tools, history, byte_limit)?
         } else {
-            return Ok(ModelRequest {
-                instructions,
-                tools,
-                history,
-            });
+            return Ok((
+                ModelRequest {
+                    instructions,
+                    tools,
+                    history,
+                },
+                None,
+            ));
         };
         if selected.dropped_pairs > 0 {
             journal.record(EventKind::ContextTrimmed {
@@ -145,10 +174,13 @@ impl ModelBinding {
                 bytes: selected.bytes,
             });
         }
-        Ok(ModelRequest {
-            instructions,
-            tools,
-            history: selected.turns,
-        })
+        Ok((
+            ModelRequest {
+                instructions,
+                tools,
+                history: selected.turns,
+            },
+            reservation,
+        ))
     }
 }

@@ -166,6 +166,11 @@ fn subset(child: &AgentDefinition, parent: &AgentDefinition) -> bool {
                 v.window <= budget.window && v.reserve_output >= budget.reserve_output
             })
         })
+        && parent.run_budget.is_none_or(|budget| {
+            child
+                .run_budget
+                .is_some_and(|v| v.tokens <= budget.tokens && v.cost_units <= budget.cost_units)
+        })
 }
 
 impl<'r> InstancePool<'r> {

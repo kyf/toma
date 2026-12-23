@@ -2,12 +2,14 @@
 mod agent;
 mod budget;
 mod instance;
+mod meter;
 use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
     InstanceCursor, InstanceLimits, InstancePool, QueuedEvent, QueuedPage, TemplateId, WakeReport,
 };
+pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
 pub use toma_scheduler::EventInbox;
 mod output;
@@ -78,6 +80,7 @@ struct Journal<'a> {
     id: u64,
     step: u32,
     events: Vec<RunEvent>,
+    remaining: Option<ModelBudget>,
     observer: &'a Observer,
     audit: Option<(AuditContext, &'a Emit)>,
     previews: Option<&'a Sender<Preview>>,
@@ -255,6 +258,7 @@ impl Runtime {
             id,
             step: 0,
             events: vec![],
+            remaining: agent.definition.run_budget,
             observer: &*self.observer,
             audit,
             previews,
@@ -378,8 +382,17 @@ impl Runtime {
             journal.check_wait(cancel, deadline)?;
             match action {
                 Action::CallModel => {
-                    let request = model.request(def, &instructions, &specs, &history, journal)?;
+                    let (request, reservation) =
+                        model.request(def, scope, &instructions, &specs, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
+                    if let Some(reservation) = reservation {
+                        let event = reservation.commit(&mut journal.remaining)?;
+                        journal.record(event);
+                        // A reservation is never a license to bypass a late cancellation.
+                        self.before_dispatch(scope, journal, cancel, deadline, || {
+                            Action::CallModel
+                        })?;
+                    }
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(

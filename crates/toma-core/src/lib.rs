@@ -27,6 +27,8 @@ pub enum Error {
     StepLimit,
     #[error("current exchange exceeds model context budget")]
     ContextLimit,
+    #[error("model token or cost allowance exhausted")]
+    BudgetExceeded,
     #[error("run timed out")]
     Timeout,
     #[error("cancelled")]
@@ -150,6 +152,11 @@ pub enum EventKind {
         input: usize,
         reserve_output: usize,
         window: usize,
+    },
+    ModelReserved {
+        input: u64,
+        output_cap: u64,
+        cost_units: u64,
     },
     ModelFinished,
     Ended(RunStatus),
