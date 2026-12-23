@@ -106,6 +106,24 @@ Builder 的 `max_context_bytes(16384)` 和 TOML 的 `[agent]` 字段 `max_contex
 
 本轮自身超过预算时返回 ContextLimit，停止下一次模型请求，不会截断工具结果。已经执行的动作仍有效。此上限控制内部请求表示的大小，不能当作供应商的 Token 数、实际 HTTP 载荷或进程内存上限。
 
+### 为每个模型预留输出空间
+
+宿主用 `Runtime::token_counter("default", 8192, 1024, estimate)` 给已注册的模型别名绑定计数函数。该别名的所有模型请求默认最多使用 7168 个输入 Token。宿主提供的 `estimate` 接收完整的 `ModelRequest`，返回 `Result<usize>`，需包含角色、指令、工具 Schema、历史和模型消息格式开销。它是一个受信任的本地同步回调，应快速、确定且不记录原文。前插完整问答不能导致估算值减少。参见[离线计数示例](../../examples/chatbot/main.rs)。
+
+Agent 可用 `token_budget(4096, 512)` 或以下 TOML 进一步限制。窗口取较小值，输出预留取较大值。结合上述宿主设置，实际可使用 3072 个输入 Token。两项均为正整数且预留必须小于窗口。计数器缺失时，声明了预算的 Agent 调用该模型会返回 UnsupportedModel。
+
+```toml
+[agent]
+name = "chat"
+max_context_bytes = 32768
+
+[agent.token_budget]
+window = 4096
+reserve_output = 512
+```
+
+两个上限同时生效。每次请求先应用字节限制，再按完整问答二分选取满足 Token 预算的最长连续后缀。模型调用前的 TokensEstimated 事件只含输入估值、有效窗口与输出预留。计数失败、本轮过大或预留耗尽窗口时停止发送。预留只缩减输入额度，实际输出上限由模型适配器另行约束。估值不用于结算，框架未内置供应商分词器。
+
 ## 9. 给界面提供流式预览
 
 从仓库根目录执行 `cargo run --locked -p toma --example stream-agent`。参见[完整代码](../../examples/stream-agent/main.rs)。宿主创建专用的 Tokio 有界 mpsc 通道，使用 `Runtime::run_stream` 或 `Session::send_stream`，同时消费接收端直到通道关闭。

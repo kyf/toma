@@ -405,3 +405,183 @@ async fn oversized_fixed_instructions_fail_before_calling_model() {
     assert_eq!(report.output, Err(Error::ContextLimit));
     assert_eq!(report.steps, 1);
 }
+
+#[test]
+fn token_budget_builder_toml_and_registration_are_strict() {
+    let from_toml =
+        Agent::from_toml("[agent]\nname='x'\n[agent.token_budget]\nwindow=24\nreserve_output=8")
+            .unwrap();
+    let rust = Agent::builder("x").token_budget(24, 8).build().unwrap();
+    assert_eq!(
+        from_toml.definition().token_budget,
+        rust.definition().token_budget
+    );
+    assert!(
+        Agent::from_toml(
+            "[agent]\nname='x'\n[agent.token_budget]\nwindow=24\nreserve_output=8\nextra=1"
+        )
+        .is_err()
+    );
+    for (window, reserve) in [(0, 0), (8, 0), (8, 8), (8, 9)] {
+        assert!(
+            Agent::builder("x")
+                .token_budget(window, reserve)
+                .build()
+                .is_err()
+        );
+        assert!(
+            Runtime::new(Echo)
+                .token_counter("default", window, reserve, |_| Ok(1))
+                .is_err()
+        );
+    }
+    assert!(
+        Runtime::new(Echo)
+            .token_counter("missing", 24, 8, |_| Ok(1))
+            .is_err()
+    );
+    assert!(
+        Runtime::new(Echo)
+            .token_counter("default", 24, 8, |_| Ok(1))
+            .unwrap()
+            .token_counter("default", 48, 8, |_| Ok(1))
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn token_limits_are_bound_to_model_alias_and_tightened_by_config() {
+    let rt = Runtime::new(Echo)
+        .model("small", Recall)
+        .unwrap()
+        .token_counter("small", 7, 2, |r| Ok(r.history.len()))
+        .unwrap();
+    let wrong = Agent::builder("x").token_budget(7, 2).build().unwrap();
+    assert_eq!(
+        rt.run(&wrong, &scope(), "a").await.output,
+        Err(Error::UnsupportedModel)
+    );
+    let a = Agent::builder("x")
+        .model("small")
+        .token_budget(99, 4)
+        .build()
+        .unwrap();
+    let mut s = rt.session(&a, scope(), 4).unwrap();
+    assert_eq!(s.send("one").await.output, Ok(json!(["one"])));
+    assert_eq!(s.send("two").await.output, Ok(json!(["one", "two"])));
+    let report = s.send("three").await;
+    assert_eq!(report.output, Ok(json!(["two", "three"])));
+    assert!(report.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::TokensEstimated {
+            input: 3,
+            window: 7,
+            reserve_output: 4
+        }
+    )));
+    assert!(report.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::ContextTrimmed {
+            dropped_pairs: 1,
+            ..
+        }
+    )));
+    let a = Agent::builder("x")
+        .model("small")
+        .token_budget(2, 1)
+        .build()
+        .unwrap();
+    assert_eq!(
+        rt.run(&a, &scope(), "x").await.output,
+        Err(Error::ContextLimit)
+    );
+}
+
+#[tokio::test]
+async fn host_token_window_includes_schema_and_tool_result_on_each_step() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let rt = Runtime::new(Inspect)
+        .tool(Lookup::default())
+        .unwrap()
+        .token_counter("default", 9, 2, move |r| {
+            assert_eq!(r.instructions, "rules");
+            assert_eq!(
+                r.tools[0].input_schema["properties"]["id"]["type"],
+                "integer"
+            );
+            count.fetch_add(1, Ordering::Relaxed);
+            match r.history {
+                [Turn::User(_)] => Ok(7),
+                [
+                    Turn::User(_),
+                    Turn::Assistant(Reply::Call(c)),
+                    Turn::ToolResult { call_id, .. },
+                ] if c.id == *call_id => Ok(8),
+                _ => panic!("unexpected history"),
+            }
+        })
+        .unwrap();
+    let agent = Agent::builder("x")
+        .instructions("rules")
+        .tool("lookup")
+        .build()
+        .unwrap();
+    let report = rt.run(&agent, &scope(), "PRIVATE").await;
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert_eq!(report.output, Err(Error::ContextLimit));
+    assert_eq!(
+        report
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::ModelFinished)
+            .count(),
+        1
+    );
+    assert!(
+        !serde_json::to_string(&report.events)
+            .unwrap()
+            .contains("PRIVATE")
+    );
+}
+
+#[tokio::test]
+async fn streaming_never_sends_an_over_budget_request_or_keeps_its_history() {
+    let rt = Runtime::new(Echo)
+        .token_counter("default", 12, 5, |r| match r.history.last() {
+            Some(Turn::User(s)) if s == "large" => Ok(8),
+            _ => {
+                assert_eq!(r.history.len(), 1);
+                Ok(7)
+            }
+        })
+        .unwrap();
+    let a = Agent::builder("x").build().unwrap();
+    let mut s = rt.session(&a, scope(), 2).unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let report = s.send_stream("large", &Cancellation::default(), tx).await;
+    assert_eq!(report.output, Err(Error::ContextLimit));
+    assert!(rx.recv().await.is_none());
+    assert_eq!(s.send("ok").await.output, Ok(json!("ok")));
+}
+
+#[tokio::test]
+async fn cancellation_during_estimation_stops_before_dispatch() {
+    let cancel = Cancellation::default();
+    let trigger = cancel.clone();
+    let rt = Runtime::new(Echo)
+        .token_counter("default", 8, 2, move |_| {
+            trigger.cancel();
+            Ok(1)
+        })
+        .unwrap();
+    let agent = Agent::builder("x").build().unwrap();
+    let report = rt.run_with(&agent, &scope(), "x", &cancel).await;
+    assert_eq!(report.output, Err(Error::Cancelled));
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|e| e.kind == EventKind::ModelFinished)
+    );
+}

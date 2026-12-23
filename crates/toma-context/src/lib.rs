@@ -1,3 +1,3 @@
 //! Whole-exchange history windows for a model request.
 mod window;
-pub use window::{Window, fit};
+pub use window::{Window, fit, fit_tokens};

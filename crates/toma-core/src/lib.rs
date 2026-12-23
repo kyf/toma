@@ -130,9 +130,21 @@ pub enum RunStatus {
 pub enum EventKind {
     Started,
     Proposed(ActionKind),
-    ToolStarted { name: String },
-    ToolFinished { name: String },
-    ContextTrimmed { dropped_pairs: usize, bytes: usize },
+    ToolStarted {
+        name: String,
+    },
+    ToolFinished {
+        name: String,
+    },
+    ContextTrimmed {
+        dropped_pairs: usize,
+        bytes: usize,
+    },
+    TokensEstimated {
+        input: usize,
+        reserve_output: usize,
+        window: usize,
+    },
     ModelFinished,
     Ended(RunStatus),
 }

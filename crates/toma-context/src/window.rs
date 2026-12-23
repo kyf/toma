@@ -78,6 +78,55 @@ pub fn fit<'a>(
     })
 }
 
+/// Apply the byte cap first, then find the longest suffix within the input token cap.
+/// The trusted host counts the entire request for each candidate. Counts must be
+/// deterministic and nondecreasing when prepending complete historical pairs.
+pub fn fit_tokens<'a>(
+    instructions: &str,
+    tools: &[ToolSpec],
+    history: &'a [Turn],
+    byte_limit: usize,
+    input_limit: usize,
+    mut estimate: impl FnMut(&[Turn]) -> Result<usize>,
+) -> Result<(Window<'a>, usize)> {
+    let mut window = fit(instructions, tools, history, byte_limit)?;
+    let count = estimate(window.turns)?;
+    if count <= input_limit {
+        return Ok((window, count));
+    }
+
+    let current = window
+        .turns
+        .iter()
+        .rposition(|t| matches!(t, Turn::User(_)))
+        .ok_or(Error::Protocol)?;
+    if current == 0 {
+        return Err(Error::ContextLimit);
+    }
+    // Number of additional pairs to drop. The lower bound fails and the
+    // upper bound fits. Never split the current exchange or its tool calls.
+    let mut low = 0;
+    let mut high = current / 2;
+    let mut best = estimate(&window.turns[current..])?;
+    if best > input_limit {
+        return Err(Error::ContextLimit);
+    }
+    while high - low > 1 {
+        let mid = low + (high - low) / 2;
+        let count = estimate(&window.turns[2 * mid..])?;
+        if count <= input_limit {
+            high = mid;
+            best = count;
+        } else {
+            low = mid;
+        }
+    }
+    window.dropped_pairs += high;
+    window.turns = &window.turns[high * 2..];
+    window.bytes = size((instructions, tools, window.turns))?;
+    Ok((window, best))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +195,67 @@ mod tests {
             output: json!(null),
         };
         assert!(matches!(fit("", &[], &turns, bytes), Err(Error::Protocol)));
+    }
+}
+
+#[cfg(test)]
+mod token_tests {
+    use super::*;
+
+    #[test]
+    fn selects_longest_suffix_with_both_limits_in_logarithmic_probes() {
+        let mut history = Vec::new();
+        for index in 0..1024 {
+            history.push(Turn::User(index.to_string()));
+            history.push(Turn::Assistant(Reply::Final(index.into())));
+        }
+        history.push(Turn::User("last".into()));
+        let bytes = |drop: usize| size(("规则", &[] as &[ToolSpec], &history[drop * 2..])).unwrap();
+        for (byte_drop, token_drop) in [
+            (0, 0),
+            (0, 1),
+            (1, 1),
+            (13, 23),
+            (511, 10),
+            (23, 1023),
+            (0, 1024),
+        ] {
+            let mut probes = 0;
+            let (window, count) = fit_tokens(
+                "规则",
+                &[],
+                &history,
+                bytes(byte_drop),
+                history.len() - token_drop * 2,
+                |turns| {
+                    probes += 1;
+                    Ok(turns.len())
+                },
+            )
+            .unwrap();
+            let dropped = byte_drop.max(token_drop);
+            assert!(probes <= 12);
+            assert_eq!(window.dropped_pairs, dropped);
+            assert_eq!(window.bytes, bytes(dropped));
+            assert_eq!(window.turns, &history[2 * dropped..]);
+            assert_eq!(count, window.turns.len());
+        }
+    }
+
+    #[test]
+    fn byte_limit_precedes_estimate_and_counter_failures_propagate() {
+        let turns = [Turn::User("x".into())];
+        assert!(matches!(
+            fit_tokens("", &[], &turns, 1, 100, |_| panic!()),
+            Err(Error::ContextLimit)
+        ));
+        assert!(matches!(
+            fit_tokens("", &[], &turns, 100, 10, |_| Err(Error::Model)),
+            Err(Error::Model)
+        ));
+        assert!(matches!(
+            fit_tokens("", &[], &turns, 100, 10, |_| Ok(usize::MAX)),
+            Err(Error::ContextLimit)
+        ));
     }
 }

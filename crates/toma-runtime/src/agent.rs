@@ -1,3 +1,4 @@
+use crate::TokenBudget;
 use serde::Deserialize;
 use std::{collections::HashSet, sync::Arc};
 use toma_core::{Error, Result};
@@ -33,6 +34,8 @@ pub struct AgentDefinition {
     pub max_steps: u32,
     #[serde(default)]
     pub max_context_bytes: Option<usize>,
+    #[serde(default)]
+    pub token_budget: Option<TokenBudget>,
     #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
 }
@@ -46,6 +49,9 @@ impl AgentDefinition {
             || !(1..=86_400_000).contains(&self.timeout_ms)
         {
             return Err(Error::Config("invalid identity or limits".into()));
+        }
+        if let Some(budget) = self.token_budget {
+            budget.validate()?;
         }
         let mut names = HashSet::new();
         for name in self.tools.iter().chain(&self.isolated_tools) {
@@ -80,6 +86,7 @@ impl Agent {
                 skills: vec![],
                 max_steps: default_steps(),
                 max_context_bytes: None,
+                token_budget: None,
                 timeout_ms: default_timeout(),
             },
             strategy: Arc::new(ToolLoop),
@@ -133,6 +140,14 @@ impl AgentBuilder {
     /// Bound each model request using Toma's compact JSON measurement.
     pub fn max_context_bytes(mut self, bytes: usize) -> Self {
         self.0.definition.max_context_bytes = Some(bytes);
+        self
+    }
+    /// Require a model-specific counter and optionally tighten its host limits.
+    pub fn token_budget(mut self, window: usize, reserve_output: usize) -> Self {
+        self.0.definition.token_budget = Some(TokenBudget {
+            window,
+            reserve_output,
+        });
         self
     }
     pub fn max_steps(mut self, value: u32) -> Self {

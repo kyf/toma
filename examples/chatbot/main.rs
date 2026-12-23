@@ -17,8 +17,9 @@ impl ModelProvider for Recall {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let agent = Agent::builder("chat").build()?;
-    let rt = Runtime::new(Recall);
-    let mut session = rt.session(&agent, Scope::new("demo", "user", "chat")?, 1)?;
+    // This offline model uses one unit per turn. Real models need their own tokenizer.
+    let rt = Runtime::new(Recall).token_counter("default", 4, 1, |r| Ok(r.history.len()))?;
+    let mut session = rt.session(&agent, Scope::new("demo", "user", "chat")?, 3)?;
     for input in ["first", "second", "third"] {
         println!("{}", session.send(input).await.output?)
     }

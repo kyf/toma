@@ -1,5 +1,8 @@
 //! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
 mod agent;
+mod budget;
+use budget::ModelBinding;
+pub use budget::TokenBudget;
 mod output;
 mod stream;
 pub use agent::{Agent, AgentBuilder, AgentDefinition};
@@ -16,7 +19,7 @@ use std::{
 };
 use tokio::sync::watch;
 use toma_core::*;
-use toma_model::{ModelProvider, ModelRequest};
+use toma_model::ModelProvider;
 use toma_policy::Policy;
 use toma_sandbox::Sandbox;
 use toma_skill::Skill;
@@ -75,7 +78,7 @@ impl Journal<'_> {
     }
 }
 pub struct Runtime {
-    models: HashMap<String, Box<dyn ModelProvider>>,
+    models: HashMap<String, ModelBinding>,
     tools: HashMap<String, Entry>,
     skills: HashMap<String, Skill>,
     outputs: HashMap<String, output::Contract>,
@@ -84,7 +87,7 @@ pub struct Runtime {
 }
 impl Runtime {
     pub fn new(model: impl ModelProvider + 'static) -> Self {
-        let model: Box<dyn ModelProvider> = Box::new(model);
+        let model = ModelBinding::new(model);
         Self {
             models: HashMap::from([("default".into(), model)]),
             tools: HashMap::new(),
@@ -98,7 +101,7 @@ impl Runtime {
         if name.trim().is_empty() || self.models.contains_key(name) {
             return Err(Error::Config("empty or duplicate model".into()));
         }
-        self.models.insert(name.into(), Box::new(model));
+        self.models.insert(name.into(), ModelBinding::new(model));
         Ok(self)
     }
     /// Accept JSON values or serialized JSON text. Always validate the typed value before delivery.
@@ -283,30 +286,21 @@ impl Runtime {
             }
             match action {
                 Action::CallModel => {
-                    if !specs.is_empty() && !model.capabilities().tool_calling {
+                    if !specs.is_empty() && !model.provider.capabilities().tool_calling {
                         return Err(Error::UnsupportedModel);
                     }
-                    let visible = if let Some(limit) = def.max_context_bytes {
-                        let window = toma_context::fit(&instructions, &specs, &history, limit)?;
-                        if window.dropped_pairs > 0 {
-                            journal.record(EventKind::ContextTrimmed {
-                                dropped_pairs: window.dropped_pairs,
-                                bytes: window.bytes,
-                            });
-                        }
-                        window.turns
-                    } else {
-                        history.as_slice()
-                    };
-                    let request = ModelRequest {
-                        instructions: &instructions,
-                        history: visible,
-                        tools: &specs,
-                    };
+                    let request = model.request(def, &instructions, &specs, &history, journal)?;
+                    // Counting and observation are synchronous host callbacks.
+                    if cancel.is_cancelled() || journal.previews.is_some_and(Sender::is_closed) {
+                        return Err(Error::Cancelled);
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(Error::Timeout);
+                    }
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
-                                model.as_ref(),
+                                model.provider.as_ref(),
                                 request,
                                 tx,
                                 journal.id,
@@ -315,7 +309,7 @@ impl Runtime {
                             )
                             .await?
                         }
-                        None => model.generate(request).await?,
+                        None => model.provider.generate(request).await?,
                     };
                     history.push(Turn::Assistant(reply));
                     journal.record(EventKind::ModelFinished);

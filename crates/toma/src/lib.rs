@@ -7,7 +7,7 @@ pub use toma_macros::tool;
 pub use toma_model::{DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, StreamEnd};
 pub use toma_policy::Policy;
 pub use toma_runtime::{
-    Agent, AgentBuilder, AgentDefinition, Cancellation, Preview, Runtime, Session,
+    Agent, AgentBuilder, AgentDefinition, Cancellation, Preview, Runtime, Session, TokenBudget,
 };
 pub use toma_sandbox::Sandbox;
 pub use toma_skill::{Skill, SkillCatalog};
