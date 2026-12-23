@@ -1,7 +1,9 @@
 # MemoryStore
 
-`toma_storage_memory::MemoryStore::default()` 提供单进程的 RunStore 和 InstanceStore。克隆实例共用同一份映射和版本检查，新建实例没有旧数据。进程结束即失去检查点，不适合作为真实业务写入的恢复依据。没有自动过期或容量淘汰，宿主需要限制任务数量。
+`toma_storage_memory::MemoryStore::default()` 提供单进程的 RunStore、InstanceStore、BudgetStore 和 TemplateStore。克隆实例共用同一份映射和版本检查，新建实例没有旧数据。进程结束即失去检查点，不适合作为真实业务写入的恢复依据。没有自动过期或容量淘汰，宿主需要限制任务数量。
 
 [存储契约](../../../docs/architecture/write-runs.md)和[相同的后端测试](../sqlite/tests/contract.rs)适用于内存与 SQLite。
 
 InstanceIndex 使用 BTreeMap 对编码后的实例键做范围查询，顺序与 SQLite 一致。分页只复制本页的键和至多一个后续键，释放锁后再逐条读取快照。跨页查询期间可能收到新事件。参见[实例发现契约](../sqlite/tests/instances/discovery.rs)。
+
+[模型账户](../sqlite/tests/budgets.rs)按作用域与账户 ID 分开，余额和预留明细在同一锁内提交，受与 SQLite 相同的条数和字节上限约束。[模板](../sqlite/tests/templates.rs)在一份宿主目录内按名称、版本固定。相同内容可重复登记，其他更改返回 Conflict。两类记录都只在当前内存存储的克隆之间共享。

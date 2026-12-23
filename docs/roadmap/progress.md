@@ -152,9 +152,16 @@
 - cargo run --locked -p toma-storage-sqlite --example model-budget 输出 reserved=2 tokens_left=0 cost_left=0。bash scripts/check.sh 本地 177 项测试、十三个离线示例、CLI、静态检查及文档检查通过。
 - [使用边界](../../examples/model-budget/README.md)包括每账户最多 1024 条、1 MiB、无自动退款。宿主需保存具体动作与预留 ID 的对应关系。实际结算、完整多步恢复和跨系统事务仍未实现。
 
+## 2026-12-24 · 固定版本的声明式模板
+
+- [e71f4af 的推送检查](https://github.com/kyf/toma/actions/runs/51434892066)通过。AgentTemplate::pin 将默认 ToolLoop 的完整定义和固定版本子模板清单写入内存或 SQLite。相同内容可重复登记，改动必须使用新版本。restore 按确切版本读取并要求宿主核对声明、重新授权。
+- cargo test --locked -p toma-storage-sqlite --test templates 的[七项测试](../../integrations/storage/sqlite/tests/templates.rs)通过。覆盖 SDK 与 TOML 等价、子模板顺序、定义冲突、非法记录、有效但未获准的内容、缺少工具、重开时撤权与恢复。独立连接竞争登记不同定义的测试重复 40 次，均只有一个成功。
+- [长期实例示例](../../examples/sleeping-instance/main.rs)先用 TOML 登记，重开 SQLite 后以 SDK 定义核对，继续消费待处理事件。cargo run --locked -p toma-storage-sqlite --example sleeping-instance 输出两轮对话，剩余步骤依次为 4 和 2。bash scripts/check.sh 本地 184 项测试通过，无失败或忽略，十三个离线示例、CLI、Clippy 与文档检查通过。
+- 保护范围限同一宿主目录内显式登记的声明式模板，单条上限 1 MiB。现有实例不会自动生成模板。自定义 Rust 策略禁止落盘，模型、工具、账户和权限必须由当前宿主绑定。
+
 ## 下一个可独立验收的增量
 
-1. 持久化固定版本的声明式 Agent 模板。验证 SDK 与 TOML 定义一致、同名同版本变更被拒绝、重开后恢复与撤权，确保宿主策略和工具不能从快照中获得授权。
+1. 为默认 ToolLoop 实现首个多步恢复检查点，先覆盖模型已返回工具请求、工具尚未执行的边界。验证进程重开、并发领取、撤权、预算不扩大及已确认的模型调用不重复发送。未确认的外部副作用仍只核对。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

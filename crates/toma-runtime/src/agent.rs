@@ -1,5 +1,5 @@
 use crate::{ModelBudget, TokenBudget};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, sync::Arc};
 use toma_core::{Error, Result};
 use toma_engine::{Strategy, ToolLoop};
@@ -14,7 +14,7 @@ fn default_timeout() -> u64 {
     30_000
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentDefinition {
     pub name: String,
@@ -80,7 +80,7 @@ impl AgentDefinition {
 
 pub struct Agent {
     pub(crate) definition: AgentDefinition,
-    pub(crate) strategy: Arc<dyn Strategy>,
+    pub(crate) strategy: Option<Arc<dyn Strategy>>,
 }
 impl Agent {
     pub fn builder(name: impl Into<String>) -> AgentBuilder {
@@ -100,7 +100,7 @@ impl Agent {
                 run_budget: None,
                 timeout_ms: default_timeout(),
             },
-            strategy: Arc::new(ToolLoop),
+            strategy: None,
         })
     }
     pub fn from_toml(input: &str) -> Result<Self> {
@@ -111,11 +111,17 @@ impl Agent {
         }
         let doc: Document =
             toml::from_str(input).map_err(|_| Error::Config("invalid agent TOML".into()))?;
+        Self::from_definition(doc.agent)
+    }
+    pub(crate) fn from_definition(definition: AgentDefinition) -> Result<Self> {
         AgentBuilder(Self {
-            definition: doc.agent,
-            strategy: Arc::new(ToolLoop),
+            definition,
+            strategy: None,
         })
         .build()
+    }
+    pub(crate) fn strategy(&self) -> &dyn Strategy {
+        self.strategy.as_deref().unwrap_or(&ToolLoop)
     }
     pub fn definition(&self) -> &AgentDefinition {
         &self.definition
@@ -180,7 +186,7 @@ impl AgentBuilder {
         self
     }
     pub fn strategy(mut self, value: impl Strategy + 'static) -> Self {
-        self.0.strategy = Arc::new(value);
+        self.0.strategy = Some(Arc::new(value));
         self
     }
     pub fn build(self) -> Result<Agent> {

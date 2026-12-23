@@ -303,6 +303,8 @@ pub trait RunStore: Send + Sync {
     -> Result<RunState>;
 }
 
+mod template;
+pub use template::{TemplateBytes, TemplateId, TemplateStore};
 mod budget;
 pub use budget::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, MAX_MODEL_RESERVATIONS, ModelBudget,

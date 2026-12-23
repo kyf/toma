@@ -50,6 +50,12 @@ flowchart TD
 
 `integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，Server 在同一内核上提供 HTTP/gRPC、身份认证及并发控制。管理平台后续独立演进。
 
+## 模板定义与当前权限
+
+[TemplateStore](../../crates/toma-storage/src/template.rs)使用名称和版本在一份宿主目录中定位不可变声明。内存与 SQLite 只负责有界字节的原子登记和按键读取。[Runtime](../../crates/toma-runtime/src/instance/template.rs)负责格式、完整字段、身份及子模板清单检查。持久化模板和长期实例快照各自独立，前者包含业务指令和能力别名，后者按作用域记录实例身份、历史和模板引用。
+
+恢复模板时，宿主先验收定义和可委派的子模板，再绑定当前的实例授权函数。实例创建和动作执行仍检查当前主体与祖先授权。工具、模型实现、密钥和函数闭包不从存储加载。宿主必须固定这些外部绑定的版本，并在更新后重新验收。[长期实例示例](../../examples/sleeping-instance/README.md)演示如何在重建运行时后继续处理收件。
+
 ## 模型请求与额度
 
 Runtime 按别名选择估算器、输出上限与宿主费率。上下文裁剪后才确定输入估值。每次调用先核对权限、取消与时限，再核对单次运行的两项余额。配置共享账户时，取得新预留后才能发出请求。请求实际发送前还要复核权限和取消，防止存储等待或事件回调期间发生撤权。

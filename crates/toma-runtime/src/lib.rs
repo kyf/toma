@@ -374,7 +374,7 @@ impl Runtime {
                 control.charge(scope)?;
             }
             journal.step = step;
-            let action = agent.strategy.decide(&history)?;
+            let action = agent.strategy().decide(&history)?;
             journal.record(EventKind::Proposed(action.kind()));
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
                 return Err(Error::Denied);

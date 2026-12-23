@@ -24,6 +24,6 @@ pub use toma_storage as storage;
 pub use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, DeliveryStatus, InstanceIndex, InstanceKey,
     InstancePhase, InstanceState, InstanceStore, InterruptionReview, ModelReservation, RunChange,
-    RunKey, RunPhase, RunState, RunStore, WriteIntent,
+    RunKey, RunPhase, RunState, RunStore, TemplateStore, WriteIntent,
 };
 pub use toma_tool::{DynTool, Tool, WriteContext, WriteTool};

@@ -9,6 +9,7 @@ use toma_storage::{
     InstanceRange, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES,
     RunKey, RunState, RunStore, Transition,
 };
+use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
 #[derive(Clone)]
 pub struct SqliteStore(Arc<Mutex<Connection>>);
@@ -40,6 +41,10 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_budgets_v1 (
                     budget_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_templates_v1 (
+                    template_key TEXT PRIMARY KEY NOT NULL,
+                    manifest BLOB NOT NULL
                 ) WITHOUT ROWID;",
             )?;
             Ok(db)
@@ -58,6 +63,54 @@ impl SqliteStore {
         spawn_blocking(move || op(&mut conn))
             .await
             .map_err(|_| Error::Storage)?
+    }
+}
+
+fn read_template(db: &Connection, key: &str) -> Result<Option<TemplateBytes>> {
+    let found = db
+        .query_row(
+            "SELECT CASE WHEN length(CAST(manifest AS BLOB))<=?2 THEN manifest END
+         FROM toma_templates_v1 WHERE template_key=?1",
+            params![key, MAX_CHECKPOINT_BYTES as i64],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+        .optional()
+        .map_err(|_| Error::Storage)?;
+    found
+        .map(|bytes| TemplateBytes::new(bytes).map_err(|_| Error::Storage))
+        .transpose()
+}
+
+#[async_trait]
+impl TemplateStore for SqliteStore {
+    async fn pin_template(&self, id: &TemplateId, template: TemplateBytes) -> Result<()> {
+        let key = id.encoded()?;
+        self.access(move |db| {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| Error::Storage)?;
+            match read_template(&tx, &key)? {
+                Some(existing) if existing != template => return Err(Error::Conflict),
+                Some(_) => (),
+                None => {
+                    let count = tx
+                        .execute(
+                            "INSERT INTO toma_templates_v1 (template_key,manifest) VALUES (?1,?2)",
+                            params![key, template.bytes()],
+                        )
+                        .map_err(|_| Error::Storage)?;
+                    if count != 1 {
+                        return Err(Error::Storage);
+                    }
+                }
+            }
+            tx.commit().map_err(|_| Error::Storage)
+        })
+        .await
+    }
+    async fn load_template(&self, id: &TemplateId) -> Result<Option<TemplateBytes>> {
+        let key = id.encoded()?;
+        self.access(move |db| read_template(db, &key)).await
     }
 }
 

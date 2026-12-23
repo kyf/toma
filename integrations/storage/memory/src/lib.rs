@@ -10,12 +10,35 @@ use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
     InstanceRange, InstanceState, InstanceStore, RunKey, RunState, RunStore, Transition,
 };
+use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
 #[derive(Clone, Default)]
 pub struct MemoryStore {
     runs: Arc<Mutex<HashMap<RunKey, RunState>>>,
     instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
     budgets: Arc<Mutex<HashMap<BudgetKey, BudgetState>>>,
+    templates: Arc<Mutex<HashMap<TemplateId, TemplateBytes>>>,
+}
+
+#[async_trait]
+impl TemplateStore for MemoryStore {
+    async fn pin_template(&self, id: &TemplateId, template: TemplateBytes) -> Result<()> {
+        id.validate()?;
+        let mut map = self.templates.lock().map_err(|_| Error::Storage)?;
+        match map.get(id) {
+            Some(existing) if existing != &template => Err(Error::Conflict),
+            Some(_) => Ok(()),
+            None => {
+                map.insert(id.clone(), template);
+                Ok(())
+            }
+        }
+    }
+    async fn load_template(&self, id: &TemplateId) -> Result<Option<TemplateBytes>> {
+        id.validate()?;
+        let map = self.templates.lock().map_err(|_| Error::Storage)?;
+        Ok(map.get(id).cloned())
+    }
 }
 
 #[async_trait]

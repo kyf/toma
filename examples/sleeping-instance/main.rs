@@ -1,16 +1,16 @@
 use std::time::Duration;
 use toma::{
     Agent, AgentTemplate, Cancellation, DeliveryStatus, InstanceKey, InstanceLimits, InstancePool,
-    Runtime, Scope, WakeReport,
+    Runtime, Scope, TemplateId, WakeReport,
 };
 use toma_mock::Echo;
 use toma_storage_sqlite::SqliteStore;
 
-fn pool(runtime: &Runtime) -> toma::Result<InstancePool<'_>> {
-    let agent = Agent::from_toml("[agent]\nname='support'")?;
-    let template = AgentTemplate::new(agent, "v1", |scope, parent| {
-        scope.tenant == "demo" && scope.subject == "user" && parent.is_none()
-    })?;
+fn allowed(scope: &Scope, parent: Option<&TemplateId>) -> bool {
+    scope.tenant == "demo" && scope.subject == "user" && parent.is_none()
+}
+
+fn pool(runtime: &Runtime, template: AgentTemplate) -> toma::Result<InstancePool<'_>> {
     InstancePool::new(
         runtime,
         InstanceLimits {
@@ -45,7 +45,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let key = InstanceKey::new(scope.clone(), "assistant-1")?;
         let store = SqliteStore::open(&path).await?;
         let runtime = Runtime::new(Echo);
-        let pool = pool(&runtime)?;
+        let agent = Agent::from_toml("[agent]\nname='support'")?;
+        let template = AgentTemplate::new(agent, "v1", allowed)?;
+        template.pin(&store).await?;
+        let pool = pool(&runtime, template)?;
         let state = pool.create_sleeping(&store, &key, "support", "v1").await?;
         let first = pool
             .wake(&store, &key, state.revision(), "first", &cancel)
@@ -55,10 +58,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?;
     }
 
-    // Fresh runtime and connection. Only the authenticated scope is known.
+    // No saved instance or event IDs. The host still owns the expected
+    // declaration, exact template version and current access rules.
     let store = SqliteStore::open(&path).await?;
     let runtime = Runtime::new(Echo);
-    let pool = pool(&runtime)?;
+    let expected = Agent::builder("support").build()?;
+    let template = AgentTemplate::restore(
+        &store,
+        &TemplateId::new("support", "v1")?,
+        |definition, children| definition == expected.definition() && children.is_empty(),
+        allowed,
+    )
+    .await?;
+    let pool = pool(&runtime, template)?;
     let mut cursor = None;
     loop {
         let page = pool

@@ -2,6 +2,7 @@
 mod batch;
 mod discovery;
 mod durable;
+mod template;
 mod worker;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
 pub use batch::{BatchDelivery, BatchItem, BatchReport};
@@ -19,26 +20,7 @@ use tokio::{sync::mpsc::Sender, time::Instant};
 use toma_core::{Error, Result, RunReport, Scope};
 pub use worker::EventWorker;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct TemplateId {
-    pub name: String,
-    pub version: String,
-}
-
-impl TemplateId {
-    fn new(name: &str, version: &str) -> Result<Self> {
-        if [name, version]
-            .iter()
-            .any(|v| v.trim().is_empty() || v.len() > 256 || v.chars().any(char::is_control))
-        {
-            return Err(Error::Config("invalid template identity".into()));
-        }
-        Ok(Self {
-            name: name.into(),
-            version: version.into(),
-        })
-    }
-}
+pub use toma_storage::TemplateId;
 
 type Authorizer = dyn Fn(&Scope, Option<&TemplateId>) -> bool + Send + Sync;
 

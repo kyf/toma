@@ -180,7 +180,7 @@ write_tools = ["follow_up"]
 
 ## 13. 长期实例在两轮之间休眠
 
-[完整示例](../../examples/sleeping-instance/main.rs)每轮重新打开 SQLite 并注册相同版本模板。运行 `cargo run --locked -p toma-storage-sqlite --example sleeping-instance` 即可验证历史和步数没有重置。内存与 SQLite 共用 [InstanceStore 验收](../../integrations/storage/sqlite/tests/instances.rs)。
+[完整示例](../../examples/sleeping-instance/main.rs)首轮保存声明式模板，重开 SQLite 后按固定版本恢复，重新核对并注册。运行 `cargo run --locked -p toma-storage-sqlite --example sleeping-instance` 即可验证历史和步数没有重置。内存与 SQLite 共用 [InstanceStore 验收](../../integrations/storage/sqlite/tests/instances.rs)。
 
 1. 从认证后的 Scope 和宿主分配的稳定 ID 创建 InstanceKey。租户、用户、会话、实例 ID 全部参与定位。调用 `pool.create_sleeping(&store, &key, "support", "v1").await?`。首次修订号为 1，重复创建返回 Conflict。存储固定模板名与版本，模板代码和授权回调仍由宿主在启动时注册。
 2. 每个新输入绑定当时的休眠修订号。调用 `pool.wake(&store, &key, revision, input, &cancel).await?`。框架检查授权、模板版本、到期时间和剩余预算，通过版本比较取得唯一处理资格，转为 Processing，之后才执行模型或工具。竞争失败时不要替换成最新修订号再次投递同一事件。
@@ -340,3 +340,33 @@ cost_units = 9000
 4. 若取消、超时或进程退出打断提交，事务仍可能完成。先停止对同一操作的自动重发，待存储完成后通过 `store.load_budget(&key).await?` 和 `state.find(id)` 核对。缺少 ModelReserved 事件不能证明没有扣减。预留记录也无法单独证明供应商是否实际执行了请求，结果不确定时由宿主核对外部凭据。
 
 持久账户不自动退款，未与长期实例的休眠快照合并为一个事务。它保护同一账户下稳定 ID 对应的模型调用。工具幂等、完整任务恢复和供应商账单核对应分别处理。参见[存储规则](../../integrations/storage/sqlite/README.md)。
+
+## 22. 固定声明式模板并在重启后重新授权
+
+`AgentTemplate::pin` 把默认 ToolLoop 的完整 AgentDefinition、固定版本和允许的直接子模板清单存到 TemplateStore。相同名称、版本和内容可重复登记。同一版本更改指令、模型、权限、预算或允许的子模板会返回 Conflict，旧记录保持不变。子模板清单按名称和版本排序，工具与技能的声明顺序保留。
+
+```rust
+let agent = Agent::from_toml("[agent]\nname='support'")?;
+let template = AgentTemplate::new(agent, "v1", allowed)?;
+template.pin(&store).await?;
+```
+
+进程重启后从受信宿主配置取得预期定义与版本。以下片段与[运行示例](../../examples/sleeping-instance/main.rs)使用同一个 allowed 授权函数。先按完整定义和子模板清单验收，再把恢复的模板注册到绑定了当前运行时的实例池。
+
+```rust
+let expected = Agent::builder("support").build()?;
+let template = AgentTemplate::restore(
+    &store,
+    &TemplateId::new("support", "v1")?,
+    |definition, children| definition == expected.definition() && children.is_empty(),
+    allowed,
+).await?;
+let pool = pool.register(template)?;
+```
+
+- 名称和版本各限 256 字节。模板按宿主目录共享，作用域授权仍由宿主控制。不同信任域需要独立目录或数据库。不要让模型选择存储文件、模板版本或授权规则。
+- 恢复只读取精确版本。缺失或宿主拒绝返回 Denied，格式错误、身份不符或子模板重复返回 Storage。宿主需单独登记允许的子模板，创建时继续验证父子关系及权限收缩。
+- 模板包含指令原文，禁止放入密钥与客户数据。使用 `strategy(...)` 显式绑定的 Rust 策略无法从声明恢复，pin 返回 Config。模型、工具、沙盒、策略、授权回调和账户需要宿主单独配置。存储中的能力名不会自动安装或授权实现。
+- 普通 `InstancePool::register` 仍可用于仅在内存组装的模板。需要版本保护的应用应从首次注册起显式 pin，在每次重启后通过 restore 装载已批准版本。
+
+运行 `cargo test --locked -p toma-storage-sqlite --test templates` 复现[模板契约、并发登记和撤权测试](../../integrations/storage/sqlite/tests/templates.rs)。

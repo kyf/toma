@@ -3,12 +3,12 @@ use crate::{
     AgentDefinition, Journal, Runtime,
     meter::{Meter, Reservation},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use toma_core::{Error, EventKind, Result, Scope, ToolSpec, Turn};
 use toma_model::{ModelProvider, ModelRequest, StreamSupport};
 
 /// The reserve reduces the input allowance. It does not cap generated output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenBudget {
     pub window: usize,
