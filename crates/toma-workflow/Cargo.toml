@@ -1,0 +1,9 @@
+[package]
+name = "toma-workflow"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "定义具有固定步骤、条件和必经审批点的流程。"
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+[agent]
+name = "hello"
+instructions = "Repeat the supplied input."
+model = "default"
+max_steps = 4
+timeout_ms = 3000

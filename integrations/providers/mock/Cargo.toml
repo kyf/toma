@@ -1,0 +1,14 @@
+[package]
+name = "toma-mock"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "离线模型适配器，用确定的响应验证工具循环。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true
+toma-model.workspace = true
+async-trait.workspace = true

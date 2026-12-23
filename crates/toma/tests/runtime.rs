@@ -1,0 +1,273 @@
+use serde_json::{Value, json};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+};
+use toma::*;
+use toma_mock::{Echo, Scripted};
+
+fn scope() -> Scope {
+    Scope::new("org", "user", "s1").unwrap()
+}
+fn call() -> ToolCall {
+    ToolCall {
+        id: "c1".into(),
+        name: "lookup".into(),
+        arguments: json!({"id":7}),
+    }
+}
+fn agent() -> Agent {
+    Agent::builder("sales").tool("lookup").build().unwrap()
+}
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Query {
+    id: u32,
+}
+#[derive(Default)]
+struct Lookup(Arc<AtomicUsize>);
+#[async_trait]
+impl Tool for Lookup {
+    type Input = Query;
+    type Output = Value;
+    fn name(&self) -> &str {
+        "lookup"
+    }
+    fn description(&self) -> &str {
+        "lookup by id"
+    }
+    async fn execute(&self, scope: &Scope, q: Query) -> Result<Value> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(json!({"id":q.id,"owner":scope.subject}))
+    }
+}
+
+struct Inspect;
+#[async_trait]
+impl ModelProvider for Inspect {
+    async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
+        assert_eq!(req.tools.len(), 1);
+        assert_eq!(
+            req.tools[0].input_schema["properties"]["id"]["type"],
+            "integer"
+        );
+        match req.history {
+            [Turn::User(_)] => Ok(Reply::Call(call())),
+            [
+                Turn::User(_),
+                Turn::Assistant(Reply::Call(c)),
+                Turn::ToolResult { call_id, output },
+            ] if &c.id == call_id => Ok(Reply::Final(output.clone())),
+            _ => Err(Error::Protocol),
+        }
+    }
+}
+
+#[tokio::test]
+async fn tool_result_is_correlated_and_events_do_not_expose_payloads() {
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let sink = observed.clone();
+    let rt = Runtime::new(Inspect)
+        .tool(Lookup::default())
+        .unwrap()
+        .observe(move |e| sink.lock().unwrap().push(e.clone()));
+    let report = rt.run(&agent(), &scope(), "PRIVATE").await;
+    assert_eq!(report.output, Ok(json!({"id":7,"owner":"user"})));
+    assert_eq!(report.steps, 4);
+    assert_eq!(*observed.lock().unwrap(), report.events);
+    for (i, e) in report.events.iter().enumerate() {
+        assert_eq!(e.run_id, report.id);
+        assert_eq!(e.sequence, i as u64);
+    }
+    assert!(
+        !serde_json::to_string(&report.events)
+            .unwrap()
+            .contains("PRIVATE")
+    );
+    assert_eq!(
+        report.events.last().unwrap().kind,
+        EventKind::Ended(RunStatus::Completed)
+    );
+}
+
+#[tokio::test]
+async fn no_cross_run_history_or_identity_leakage() {
+    let rt = Runtime::new(Inspect).tool(Lookup::default()).unwrap();
+    let agent = agent();
+    let (a, b) = (scope(), Scope::new("other", "other", "s1").unwrap());
+    let (left, right) = tokio::join!(rt.run(&agent, &a, "x"), rt.run(&agent, &b, "y"));
+    assert_ne!(left.id, right.id);
+    assert_eq!(left.output.unwrap()["owner"], "user");
+    assert_eq!(right.output.unwrap()["owner"], "other");
+}
+#[tokio::test]
+async fn config_and_builder_are_equivalent() {
+    let rt = Runtime::new(Inspect).tool(Lookup::default()).unwrap();
+    let parsed = Agent::from_toml("[agent]\nname='sales'\ntools=['lookup']").unwrap();
+    assert_eq!(
+        rt.run(&parsed, &scope(), "x").await.output,
+        rt.run(&agent(), &scope(), "x").await.output
+    );
+    assert!(Agent::from_toml("[agent]\nname='sales'\nunknown=true").is_err());
+    assert!(Agent::builder("x").max_steps(0).build().is_err());
+    assert!(
+        Agent::builder("x")
+            .tool("lookup")
+            .isolated_tool("lookup")
+            .build()
+            .is_err()
+    );
+}
+struct Force;
+impl Strategy for Force {
+    fn decide(&self, _: &[Turn]) -> Result<Action> {
+        Ok(Action::CallTool(call()))
+    }
+}
+#[tokio::test]
+async fn policy_cannot_be_skipped_by_custom_strategy() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let rt = Runtime::new(Echo)
+        .tool(Lookup(count.clone()))
+        .unwrap()
+        .policy(|_: &Scope, a: &Action| !matches!(a, Action::CallTool(_)));
+    let a = Agent::builder("forced")
+        .tool("lookup")
+        .strategy(Force)
+        .build()
+        .unwrap();
+    assert_eq!(rt.run(&a, &scope(), "x").await.output, Err(Error::Denied));
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+}
+#[tokio::test]
+async fn cannot_call_unlisted_or_fall_back_to_native() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let rt = Runtime::new(Scripted(vec![Reply::Call(call())]))
+        .tool(Lookup(count.clone()))
+        .unwrap();
+    let missing = Agent::builder("x").build().unwrap();
+    let isolated = Agent::builder("x").isolated_tool("lookup").build().unwrap();
+    for a in [missing, isolated] {
+        assert_eq!(rt.run(&a, &scope(), "x").await.output, Err(Error::Denied));
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+}
+#[tokio::test]
+async fn invalid_input_is_rejected_before_side_effect() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let mut bad = call();
+    bad.arguments = json!({"id":2,"subject":"admin"});
+    let rt = Runtime::new(Scripted(vec![Reply::Call(bad)]))
+        .tool(Lookup(count.clone()))
+        .unwrap();
+    assert_eq!(
+        rt.run(&agent(), &scope(), "x").await.output,
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+}
+#[tokio::test]
+async fn repeated_call_id_is_not_executed_twice() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let rt = Runtime::new(Scripted(vec![Reply::Call(call()), Reply::Call(call())]))
+        .tool(Lookup(count.clone()))
+        .unwrap();
+    assert_eq!(
+        rt.run(&agent(), &scope(), "x").await.output,
+        Err(Error::Protocol)
+    );
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
+#[tokio::test]
+async fn bounded_steps_include_completion() {
+    let a = Agent::builder("one").max_steps(1).build().unwrap();
+    let r = Runtime::new(Echo).run(&a, &scope(), "x").await;
+    assert_eq!(r.output, Err(Error::StepLimit));
+    assert_eq!(r.steps, 1);
+}
+struct Pending;
+#[async_trait]
+impl ModelProvider for Pending {
+    async fn generate(&self, _: ModelRequest<'_>) -> Result<Reply> {
+        std::future::pending().await
+    }
+}
+#[tokio::test]
+async fn cancellation_interrupts_pending_model() {
+    let rt = Runtime::new(Pending);
+    let cancel = Cancellation::default();
+    let a = Agent::builder("x").timeout_ms(1000).build().unwrap();
+    let s = scope();
+    let (r, ()) = tokio::join!(rt.run_with(&a, &s, "x", &cancel), async {
+        tokio::task::yield_now().await;
+        cancel.cancel()
+    });
+    assert_eq!(r.status, RunStatus::Cancelled);
+    assert_eq!(r.output, Err(Error::Cancelled));
+}
+#[tokio::test]
+async fn deadline_interrupts_pending_model() {
+    let a = Agent::builder("x").timeout_ms(5).build().unwrap();
+    let report = Runtime::new(Pending).run(&a, &scope(), "x").await;
+    assert_eq!(report.output, Err(Error::Timeout));
+    assert_eq!(report.status, RunStatus::TimedOut);
+}
+#[tokio::test]
+async fn skill_permissions_never_grant_tools() {
+    let skill = Skill::parse(
+        "---\nname: lookup\ndescription: example\nallowed-tools: lookup\n---\nuse lookup",
+    )
+    .unwrap();
+    let a = Agent::builder("x").skill("lookup").build().unwrap();
+    let rt = Runtime::new(Scripted(vec![Reply::Call(call())]))
+        .skill(skill)
+        .unwrap()
+        .tool(Lookup::default())
+        .unwrap();
+    assert_eq!(rt.run(&a, &scope(), "x").await.output, Err(Error::Denied));
+    assert!(Skill::parse("---\nname: ../bad\ndescription: x\n---\nbody").is_err());
+}
+#[tokio::test]
+async fn unknown_capabilities_and_duplicate_names_fail_closed() {
+    let rt = Runtime::new(Echo);
+    assert_eq!(
+        rt.run(&agent(), &scope(), "x").await.output,
+        Err(Error::Unknown("lookup".into()))
+    );
+    assert!(
+        rt.tool(Lookup::default())
+            .unwrap()
+            .tool(Lookup::default())
+            .is_err()
+    );
+}
+
+struct Recall;
+#[async_trait]
+impl ModelProvider for Recall {
+    async fn generate(&self, r: ModelRequest<'_>) -> Result<Reply> {
+        if let Some(Turn::User(text)) = r.history.last()
+            && text == "fail"
+        {
+            return Err(Error::Model);
+        }
+        Ok(Reply::Final(json!(
+            r.history
+                .iter()
+                .filter_map(|t| if let Turn::User(s) = t { Some(s) } else { None })
+                .collect::<Vec<_>>()
+        )))
+    }
+}
+#[tokio::test]
+async fn session_retains_only_bounded_successful_pairs() {
+    let rt = Runtime::new(Recall);
+    let a = Agent::builder("chat").build().unwrap();
+    let mut s = rt.session(&a, scope(), 1).unwrap();
+    assert_eq!(s.send("a").await.output, Ok(json!(["a"])));
+    assert_eq!(s.send("fail").await.output, Err(Error::Model));
+    assert_eq!(s.send("b").await.output, Ok(json!(["a", "b"])));
+    assert_eq!(s.send("c").await.output, Ok(json!(["b", "c"])));
+    s.clear();
+    assert_eq!(s.send("d").await.output, Ok(json!(["d"])));
+}

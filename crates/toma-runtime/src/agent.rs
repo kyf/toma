@@ -1,0 +1,137 @@
+use serde::Deserialize;
+use std::{collections::HashSet, sync::Arc};
+use toma_core::{Error, Result};
+use toma_engine::{Strategy, ToolLoop};
+
+fn default_model() -> String {
+    "default".into()
+}
+fn default_steps() -> u32 {
+    20
+}
+fn default_timeout() -> u64 {
+    30_000
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDefinition {
+    pub name: String,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub isolated_tools: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default = "default_steps")]
+    pub max_steps: u32,
+    #[serde(default = "default_timeout")]
+    pub timeout_ms: u64,
+}
+impl AgentDefinition {
+    fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty()
+            || self.model.trim().is_empty()
+            || !(1..=10_000).contains(&self.max_steps)
+            || !(1..=86_400_000).contains(&self.timeout_ms)
+        {
+            return Err(Error::Config("invalid identity or limits".into()));
+        }
+        let mut names = HashSet::new();
+        for name in self.tools.iter().chain(&self.isolated_tools) {
+            if name.trim().is_empty() || !names.insert(name) {
+                return Err(Error::Config("empty or duplicate tool".into()));
+            }
+        }
+        names.clear();
+        for name in &self.skills {
+            if name.trim().is_empty() || !names.insert(name) {
+                return Err(Error::Config("empty or duplicate skill".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct Agent {
+    pub(crate) definition: AgentDefinition,
+    pub(crate) strategy: Arc<dyn Strategy>,
+}
+impl Agent {
+    pub fn builder(name: impl Into<String>) -> AgentBuilder {
+        AgentBuilder(Self {
+            definition: AgentDefinition {
+                name: name.into(),
+                model: default_model(),
+                instructions: String::new(),
+                tools: vec![],
+                isolated_tools: vec![],
+                skills: vec![],
+                max_steps: default_steps(),
+                timeout_ms: default_timeout(),
+            },
+            strategy: Arc::new(ToolLoop),
+        })
+    }
+    pub fn from_toml(input: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Document {
+            agent: AgentDefinition,
+        }
+        let doc: Document =
+            toml::from_str(input).map_err(|_| Error::Config("invalid agent TOML".into()))?;
+        AgentBuilder(Self {
+            definition: doc.agent,
+            strategy: Arc::new(ToolLoop),
+        })
+        .build()
+    }
+    pub fn definition(&self) -> &AgentDefinition {
+        &self.definition
+    }
+}
+#[must_use]
+pub struct AgentBuilder(Agent);
+impl AgentBuilder {
+    pub fn instructions(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.instructions = value.into();
+        self
+    }
+    pub fn model(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.model = value.into();
+        self
+    }
+    pub fn tool(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.tools.push(value.into());
+        self
+    }
+    pub fn isolated_tool(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.isolated_tools.push(value.into());
+        self
+    }
+    pub fn skill(mut self, value: impl Into<String>) -> Self {
+        self.0.definition.skills.push(value.into());
+        self
+    }
+    pub fn max_steps(mut self, value: u32) -> Self {
+        self.0.definition.max_steps = value;
+        self
+    }
+    pub fn timeout_ms(mut self, value: u64) -> Self {
+        self.0.definition.timeout_ms = value;
+        self
+    }
+    pub fn strategy(mut self, value: impl Strategy + 'static) -> Self {
+        self.0.strategy = Arc::new(value);
+        self
+    }
+    pub fn build(self) -> Result<Agent> {
+        self.0.definition.validate()?;
+        Ok(self.0)
+    }
+}

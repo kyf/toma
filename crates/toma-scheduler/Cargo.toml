@@ -1,0 +1,9 @@
+[package]
+name = "toma-scheduler"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "接收定时或业务触发，恢复等待中的实例。"
+
+[lints]
+workspace = true

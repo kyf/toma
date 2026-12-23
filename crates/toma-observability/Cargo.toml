@@ -1,0 +1,9 @@
+[package]
+name = "toma-observability"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "脱敏追踪、指标、成本和审计输出。"
+
+[lints]
+workspace = true

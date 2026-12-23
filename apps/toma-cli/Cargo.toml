@@ -1,0 +1,18 @@
+[package]
+name = "toma-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "从 TOML 启动离线示例。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma.workspace = true
+toma-mock.workspace = true
+tokio.workspace = true
+
+[[bin]]
+name = "toma"
+path = "src/main.rs"

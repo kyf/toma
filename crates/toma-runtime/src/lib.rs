@@ -1,0 +1,327 @@
+//! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
+mod agent;
+pub use agent::{Agent, AgentBuilder, AgentDefinition};
+
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::watch;
+use toma_core::*;
+use toma_model::{ModelProvider, ModelRequest};
+use toma_policy::Policy;
+use toma_sandbox::Sandbox;
+use toma_skill::Skill;
+use toma_tool::DynTool;
+
+static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone)]
+pub struct Cancellation(watch::Sender<bool>);
+impl Default for Cancellation {
+    fn default() -> Self {
+        Self(watch::channel(false).0)
+    }
+}
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.send_replace(true);
+    }
+    async fn cancelled(&self) {
+        let mut rx = self.0.subscribe();
+        let _ = rx.wait_for(|cancelled| *cancelled).await;
+    }
+    pub fn is_cancelled(&self) -> bool {
+        *self.0.borrow()
+    }
+}
+
+enum Binding {
+    Native(Box<dyn DynTool>),
+    Isolated(Box<dyn Sandbox>),
+}
+struct Entry {
+    spec: ToolSpec,
+    binding: Binding,
+}
+
+type Observer = dyn Fn(&RunEvent) + Send + Sync;
+
+struct Journal<'a> {
+    id: u64,
+    step: u32,
+    events: Vec<RunEvent>,
+    observer: &'a Observer,
+}
+impl Journal<'_> {
+    fn record(&mut self, kind: EventKind) {
+        let event = RunEvent {
+            run_id: self.id,
+            sequence: self.events.len() as u64,
+            step: self.step,
+            kind,
+        };
+        (self.observer)(&event);
+        self.events.push(event);
+    }
+}
+pub struct Runtime {
+    models: HashMap<String, Box<dyn ModelProvider>>,
+    tools: HashMap<String, Entry>,
+    skills: HashMap<String, Skill>,
+    policies: Vec<Box<dyn Policy>>,
+    observer: Arc<Observer>,
+}
+impl Runtime {
+    pub fn new(model: impl ModelProvider + 'static) -> Self {
+        let model: Box<dyn ModelProvider> = Box::new(model);
+        Self {
+            models: HashMap::from([("default".into(), model)]),
+            tools: HashMap::new(),
+            skills: HashMap::new(),
+            policies: vec![],
+            observer: Arc::new(|_| {}),
+        }
+    }
+    pub fn model(mut self, name: &str, model: impl ModelProvider + 'static) -> Result<Self> {
+        if name.trim().is_empty() || self.models.contains_key(name) {
+            return Err(Error::Config("empty or duplicate model".into()));
+        }
+        self.models.insert(name.into(), Box::new(model));
+        Ok(self)
+    }
+    pub fn policy(mut self, policy: impl Policy + 'static) -> Self {
+        self.policies.push(Box::new(policy));
+        self
+    }
+    pub fn observe(mut self, observer: impl Fn(&RunEvent) + Send + Sync + 'static) -> Self {
+        self.observer = Arc::new(observer);
+        self
+    }
+    fn register(mut self, spec: ToolSpec, binding: Binding) -> Result<Self> {
+        if spec.name.trim().is_empty() || self.tools.contains_key(&spec.name) {
+            return Err(Error::Config("empty or duplicate tool".into()));
+        }
+        self.tools
+            .insert(spec.name.clone(), Entry { spec, binding });
+        Ok(self)
+    }
+    pub fn tool(self, tool: impl DynTool + 'static) -> Result<Self> {
+        self.register(tool.spec()?, Binding::Native(Box::new(tool)))
+    }
+    pub fn sandbox(self, tool: impl Sandbox + 'static) -> Result<Self> {
+        self.register(tool.spec(), Binding::Isolated(Box::new(tool)))
+    }
+    pub fn skill(mut self, skill: Skill) -> Result<Self> {
+        if self.skills.insert(skill.name().into(), skill).is_some() {
+            return Err(Error::Config("duplicate skill".into()));
+        }
+        Ok(self)
+    }
+    pub async fn run(&self, agent: &Agent, scope: &Scope, input: &str) -> RunReport {
+        self.run_with(agent, scope, input, &Cancellation::default())
+            .await
+    }
+    pub async fn run_with(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        input: &str,
+        cancel: &Cancellation,
+    ) -> RunReport {
+        self.run_history(agent, scope, vec![Turn::User(input.into())], cancel)
+            .await
+    }
+    async fn run_history(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        history: Vec<Turn>,
+        cancel: &Cancellation,
+    ) -> RunReport {
+        let mut journal = Journal {
+            id: NEXT_RUN.fetch_add(1, Ordering::Relaxed),
+            step: 0,
+            events: vec![],
+            observer: &*self.observer,
+        };
+        journal.record(EventKind::Started);
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
+        let output = tokio::select! {
+            biased;
+            _=cancel.cancelled()=>Err(Error::Cancelled),
+            _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
+            result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
+        };
+        let status = match &output {
+            Ok(_) => RunStatus::Completed,
+            Err(Error::Cancelled) => RunStatus::Cancelled,
+            Err(Error::Timeout) => RunStatus::TimedOut,
+            Err(_) => RunStatus::Failed,
+        };
+        journal.record(EventKind::Ended(status));
+        RunReport {
+            id: journal.id,
+            status,
+            steps: journal.step,
+            events: journal.events,
+            output,
+        }
+    }
+    async fn execute(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        mut history: Vec<Turn>,
+        journal: &mut Journal<'_>,
+        cancel: &Cancellation,
+        deadline: tokio::time::Instant,
+    ) -> Result<serde_json::Value> {
+        if [&scope.tenant, &scope.subject, &scope.session]
+            .iter()
+            .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::Denied);
+        }
+        let def = &agent.definition;
+        let model = self
+            .models
+            .get(&def.model)
+            .ok_or_else(|| Error::Unknown(def.model.clone()))?;
+        let mut instructions = def.instructions.clone();
+        for name in &def.skills {
+            let skill = self
+                .skills
+                .get(name)
+                .ok_or_else(|| Error::Unknown(name.clone()))?;
+            instructions.push_str(&format!("\n\n[skill {name}]\n{}", skill.activate()));
+        }
+        let mut specs = vec![];
+        for name in def.tools.iter().chain(&def.isolated_tools) {
+            let entry = self
+                .tools
+                .get(name)
+                .ok_or_else(|| Error::Unknown(name.clone()))?;
+            if def.isolated_tools.contains(name) != matches!(entry.binding, Binding::Isolated(_)) {
+                return Err(Error::Denied);
+            }
+            specs.push(entry.spec.clone());
+        }
+
+        let mut seen = HashSet::new();
+        for step in 1..=def.max_steps {
+            journal.step = step;
+            let action = agent.strategy.decide(&history)?;
+            journal.record(EventKind::Proposed(action.kind()));
+            if !self.policies.iter().all(|p| p.allows(scope, &action)) {
+                return Err(Error::Denied);
+            }
+            if cancel.is_cancelled() {
+                return Err(Error::Cancelled);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(Error::Timeout);
+            }
+            match action {
+                Action::CallModel => {
+                    let reply = model
+                        .generate(ModelRequest {
+                            instructions: &instructions,
+                            history: &history,
+                            tools: &specs,
+                        })
+                        .await?;
+                    history.push(Turn::Assistant(reply));
+                    journal.record(EventKind::ModelFinished);
+                }
+                Action::CallTool(call) => {
+                    if !specs.iter().any(|s| s.name == call.name) {
+                        return Err(Error::Denied);
+                    }
+                    if call.id.trim().is_empty() || !seen.insert(call.id.clone()) {
+                        return Err(Error::Protocol);
+                    }
+                    match history.last() {
+                        Some(Turn::Assistant(Reply::Call(expected))) if expected != &call => {
+                            return Err(Error::Protocol);
+                        }
+                        Some(Turn::Assistant(Reply::Call(_))) => {}
+                        _ => history.push(Turn::Assistant(Reply::Call(call.clone()))),
+                    }
+                    let entry = self
+                        .tools
+                        .get(&call.name)
+                        .ok_or_else(|| Error::Unknown(call.name.clone()))?;
+                    let name = call.name.clone();
+                    let call_id = call.id.clone();
+                    journal.record(EventKind::ToolStarted { name: name.clone() });
+                    let output = match &entry.binding {
+                        Binding::Native(tool) => tool.call(scope, call.arguments).await?,
+                        Binding::Isolated(tool) => tool.execute(call).await?,
+                    };
+                    history.push(Turn::ToolResult { call_id, output });
+                    journal.record(EventKind::ToolFinished { name });
+                }
+                Action::Complete(value) => return Ok(value),
+            }
+            tokio::task::yield_now().await;
+        }
+        Err(Error::StepLimit)
+    }
+}
+
+/// A bounded, host-owned conversation. Only successful user/answer pairs cross run boundaries.
+pub struct Session<'a> {
+    runtime: &'a Runtime,
+    agent: &'a Agent,
+    scope: Scope,
+    turns: Vec<Turn>,
+    max_pairs: usize,
+}
+impl Runtime {
+    pub fn session<'a>(
+        &'a self,
+        agent: &'a Agent,
+        scope: Scope,
+        max_pairs: usize,
+    ) -> Result<Session<'a>> {
+        if !(1..=1024).contains(&max_pairs) {
+            return Err(Error::Config("invalid history window".into()));
+        }
+        Ok(Session {
+            runtime: self,
+            agent,
+            scope,
+            turns: vec![],
+            max_pairs,
+        })
+    }
+}
+impl Session<'_> {
+    pub fn clear(&mut self) {
+        self.turns.clear()
+    }
+    pub async fn send(&mut self, input: &str) -> RunReport {
+        let user = Turn::User(input.into());
+        let mut history = self.turns.clone();
+        history.push(user.clone());
+        let report = self
+            .runtime
+            .run_history(self.agent, &self.scope, history, &Cancellation::default())
+            .await;
+        if let Ok(value) = &report.output {
+            if self.turns.len() == 2 * self.max_pairs {
+                self.turns.drain(..2);
+            }
+            self.turns.push(user);
+            self.turns
+                .push(Turn::Assistant(Reply::Final(value.clone())));
+        }
+        report
+    }
+}

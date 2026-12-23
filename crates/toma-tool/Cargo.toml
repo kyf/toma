@@ -1,0 +1,16 @@
+[package]
+name = "toma-tool"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "强类型工具、参数描述和动态注册表。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true
+async-trait.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,9 @@
+[package]
+name = "toma-knowledge"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "检索经授权的知识片段，携带版本和引用。"
+
+[lints]
+workspace = true

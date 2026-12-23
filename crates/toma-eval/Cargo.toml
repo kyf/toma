@@ -1,0 +1,9 @@
+[package]
+name = "toma-eval"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "管理场景集和业务回归指标。"
+
+[lints]
+workspace = true

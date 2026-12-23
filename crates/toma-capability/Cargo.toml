@@ -1,0 +1,9 @@
+[package]
+name = "toma-capability"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "合并能力目录，去重并根据主体过滤可见能力。"
+
+[lints]
+workspace = true

@@ -1,0 +1,144 @@
+//! Runtime contracts. Provider-specific wire types belong in integrations.
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum Error {
+    #[error("invalid configuration: {0}")]
+    Config(String),
+    #[error("operation denied")]
+    Denied,
+    #[error("unknown capability: {0}")]
+    Unknown(String),
+    #[error("invalid tool input")]
+    InvalidInput,
+    #[error("invalid model or protocol response")]
+    Protocol,
+    #[error("execution limit reached")]
+    StepLimit,
+    #[error("run timed out")]
+    Timeout,
+    #[error("cancelled")]
+    Cancelled,
+    #[error("tool failed")]
+    Tool,
+    #[error("sandbox rejected or stopped the operation")]
+    Sandbox,
+    #[error("model failed")]
+    Model,
+    #[error("mailbox unavailable")]
+    Unavailable,
+    #[error("mailbox full")]
+    Full,
+}
+
+/// Supplied by the authenticated host, never inferred from model output.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    pub tenant: String,
+    pub subject: String,
+    pub session: String,
+}
+impl Scope {
+    pub fn new(tenant: &str, subject: &str, session: &str) -> Result<Self> {
+        if [tenant, subject, session]
+            .iter()
+            .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::Config("empty scope".into()));
+        }
+        Ok(Self {
+            tenant: tenant.into(),
+            subject: subject.into(),
+            session: session.into(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Reply {
+    Call(ToolCall),
+    Final(Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Turn {
+    User(String),
+    Assistant(Reply),
+    ToolResult { call_id: String, output: Value },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Action {
+    CallModel,
+    CallTool(ToolCall),
+    Complete(Value),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActionKind {
+    Model,
+    Tool,
+    Complete,
+}
+impl Action {
+    pub fn kind(&self) -> ActionKind {
+        match self {
+            Self::CallModel => ActionKind::Model,
+            Self::CallTool(_) => ActionKind::Tool,
+            Self::Complete(_) => ActionKind::Complete,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+}
+
+/// Events contain metadata only. Model text, tool inputs and outputs stay in the run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventKind {
+    Started,
+    Proposed(ActionKind),
+    ToolStarted { name: String },
+    ToolFinished { name: String },
+    ModelFinished,
+    Ended(RunStatus),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunEvent {
+    pub run_id: u64,
+    pub sequence: u64,
+    pub step: u32,
+    pub kind: EventKind,
+}
+#[derive(Clone, Debug)]
+pub struct RunReport {
+    pub id: u64,
+    pub status: RunStatus,
+    pub steps: u32,
+    pub events: Vec<RunEvent>,
+    pub output: Result<Value>,
+}

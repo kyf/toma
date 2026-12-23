@@ -1,0 +1,9 @@
+[package]
+name = "toma-memory"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "按主体和作用域管理可纠正、可删除的长期记忆。"
+
+[lints]
+workspace = true

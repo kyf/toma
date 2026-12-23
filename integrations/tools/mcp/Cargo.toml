@@ -1,0 +1,26 @@
+[package]
+name = "toma-mcp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "MCP 工具发现和调用适配。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true
+toma-tool.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+toma.workspace = true
+toma-mock.workspace = true
+tokio.workspace = true
+
+[[example]]
+name = "mcp-agent"
+path = "../../../examples/mcp-agent/main.rs"

@@ -1,0 +1,12 @@
+[package]
+name = "toma-macros"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "生成强类型工具描述和注册代码。"
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true

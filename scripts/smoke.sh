@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+check_example() {
+    local package="$1" name="$2" expected="$3" output
+    output="$(cargo run --locked --quiet -p "$package" --example "$name")"
+    printf '%s\n%s\n' "$name" "$output"
+    [[ "$output" == *"$expected"* ]] || { echo "Unexpected output for $name" >&2; exit 1; }
+}
+
+check_example toma hello-agent '"Hello, Toma"'
+check_example toma custom-tool '"days_inactive":16'
+check_example toma chatbot '"second -> third"'
+check_example toma skill-agent 'ticket number'
+check_example toma multi-agent 'worker -> coordinator: ticket-42'
+check_example toma-mcp mcp-agent '"pong"'
+check_example toma-wasmtime sandbox-agent '42'
+result="$(cargo run --locked --quiet -p toma-cli -- run examples/hello-agent/agent.toml hello)"
+[[ "$result" == '"hello"' ]]
+echo "CLI OK"

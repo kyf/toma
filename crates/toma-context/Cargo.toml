@@ -1,0 +1,9 @@
+[package]
+name = "toma-context"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "按权限、相关性和模型预算组装单次上下文。"
+
+[lints]
+workspace = true

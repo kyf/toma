@@ -1,0 +1,9 @@
+[package]
+name = "toma-storage"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "持久化快照、收件箱、事件与待执行动作。"
+
+[lints]
+workspace = true

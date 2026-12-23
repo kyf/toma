@@ -1,0 +1,13 @@
+[package]
+name = "toma-model"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "模型请求、响应与供应商适配接口。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true
+async-trait.workspace = true

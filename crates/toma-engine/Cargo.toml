@@ -1,0 +1,12 @@
+[package]
+name = "toma-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "根据运行快照提出动作，运行时负责执行。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true

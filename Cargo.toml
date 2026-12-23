@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/*",
+    "integrations/providers/mock",
+    "integrations/providers/openai",
+    "integrations/tools/mcp",
+    "integrations/sandbox/wasmtime",
+    "apps/toma-cli",
+]
+default-members = ["crates/toma", "apps/toma-cli"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0-dev"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+schemars = "1"
+toml = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+toma = { path = "crates/toma" }
+toma-core = { path = "crates/toma-core" }
+toma-engine = { path = "crates/toma-engine" }
+toma-model = { path = "crates/toma-model" }
+toma-tool = { path = "crates/toma-tool" }
+toma-policy = { path = "crates/toma-policy" }
+toma-sandbox = { path = "crates/toma-sandbox" }
+toma-runtime = { path = "crates/toma-runtime" }
+toma-skill = { path = "crates/toma-skill" }
+toma-communication = { path = "crates/toma-communication" }
+toma-mock = { path = "integrations/providers/mock" }
+
+[profile.dev]
+debug = 0

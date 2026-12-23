@@ -1,0 +1,13 @@
+[package]
+name = "toma-communication"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "隔离租户的本地邮箱与请求关联。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma-core.workspace = true
+tokio.workspace = true
