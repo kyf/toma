@@ -2,6 +2,7 @@
 mod batch;
 mod discovery;
 mod durable;
+mod worker;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
 pub use batch::{BatchDelivery, BatchItem, BatchReport};
 pub use discovery::{InstanceCursor, QueuedEvent, QueuedPage};
@@ -16,6 +17,7 @@ use std::{
 };
 use tokio::{sync::mpsc::Sender, time::Instant};
 use toma_core::{Error, Result, RunReport, Scope};
+pub use worker::EventWorker;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TemplateId {

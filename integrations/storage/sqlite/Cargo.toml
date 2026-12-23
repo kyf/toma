@@ -33,3 +33,7 @@ path = "../../../examples/sleeping-instance/main.rs"
 [[example]]
 name = "event-batch"
 path = "../../../examples/event-batch/main.rs"
+
+[[example]]
+name = "event-worker"
+path = "../../../examples/event-worker/main.rs"

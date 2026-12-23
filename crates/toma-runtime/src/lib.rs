@@ -5,9 +5,10 @@ mod instance;
 use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
-    AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, InstanceCursor,
-    InstanceLimits, InstancePool, QueuedEvent, QueuedPage, TemplateId, WakeReport,
+    AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
+    InstanceCursor, InstanceLimits, InstancePool, QueuedEvent, QueuedPage, TemplateId, WakeReport,
 };
+pub use toma_scheduler::EventInbox;
 mod output;
 mod stream;
 mod write;

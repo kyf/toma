@@ -43,7 +43,7 @@ flowchart TD
 | communication | 地址、信封、Mailbox、Transport | core |
 | coordination | Team、委派、移交、汇总与取消 | communication、core |
 | storage | 快照、事件、收发箱和版本比较 | core |
-| scheduler | 定时、事件触发与唤醒 | core、storage |
+| scheduler | [进程内事件唤醒](../../examples/event-worker/README.md)，定时和跨进程触发待实现 | core、storage |
 | observability | 脱敏追踪、指标、成本与审计 | core |
 | eval | 场景集、回归断言和评估结果 | core，测试可使用 SDK |
 | macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |

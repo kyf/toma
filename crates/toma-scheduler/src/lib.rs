@@ -1,2 +1,3 @@
-//! 接收定时或业务触发，恢复等待中的实例。
-//! 预留模块。接口和验收边界见仓库中的 docs/roadmap。
+//! Host-driven notification for durable event inboxes. No background polling.
+mod inbox;
+pub use inbox::{EventInbox, WakeListener, event_channel};

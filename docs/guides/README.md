@@ -241,3 +241,14 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 - 未取消时继续使用 next，空页也可能有后续。发出取消信号后等待 dispatch_batch 结束。发现阶段取消会返回 Cancelled，投递阶段取消会停止领取新任务，等待已开始的处理结束，并返回 cancelled 为 true、next 为空的报告。后续使用新的令牌从头扫描尚未领取的事件。直接丢弃 Future 可能留下 Processing。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test instances batch` 可复现[并发、取消、失败与抢占测试](../../integrations/storage/sqlite/tests/instances/batch.rs)。
+
+## 18. 收件提交后唤醒消费者
+
+[订单示例](../../examples/event-worker/main.rs)展示本地消费者如何先恢复已入队事件，再等待新订单更新。宿主用认证后的 Scope 调用 `let (inbox, mut worker) = pool.event_worker(&store, scope, 8, 2)?;`。每次检查最多 8 个实例，最多同时处理 2 条事件。创建时不会启动线程、定时器或独立任务。
+
+1. 生产者使用 `pool.enqueue_event(&inbox, &key, revision, id, input).await?`。inbox 是受信宿主使用的 InstanceStore 包装，拒绝租户、主体或会话不同的键。只有入队提交成功才发送唤醒信号。多个生产者可以克隆同一个 inbox。通道只保存一个无正文的待扫描信号，多条事件仍各自保存在原实例中。
+2. 消费者由宿主持续等待 `worker.next_batch(&cancel).await?`。首次从头扫描，之后自动走完每一页。处理期间的新通知会在当前遍历结束后再从头扫描，避免遗漏游标之前的更新。Some 可能是空页，需继续等待。所有生产者释放且已触发的扫描完成后返回 None。逐项结果的含义见上一节。
+3. 在等待中取消会返回 Cancelled。批内取消会等待已领取事件收尾并返回带 cancelled 标志的报告。继续使用同一消费者时换新令牌。遇到持久化错误先核对原状态，不要在错误循环里连续重试。
+4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。跨进程通知、后台重试和全局配额尚未实现。
+
+运行 `cargo test --locked -p toma-storage-sqlite --test instances worker` 查看[唤醒与中断测试](../../integrations/storage/sqlite/tests/instances/worker.rs)。

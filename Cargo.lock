@@ -2136,6 +2136,7 @@ dependencies = [
  "toma-model",
  "toma-policy",
  "toma-sandbox",
+ "toma-scheduler",
  "toma-skill",
  "toma-storage",
  "toma-tool",
@@ -2155,6 +2156,12 @@ dependencies = [
 [[package]]
 name = "toma-scheduler"
 version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "tokio",
+ "toma-core",
+ "toma-storage",
+]
 
 [[package]]
 name = "toma-skill"

@@ -10,9 +10,9 @@ pub use toma_model::{
 pub use toma_policy::Policy;
 pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
-    BatchDelivery, BatchItem, BatchReport, Cancellation, InstanceCursor, InstanceLimits,
-    InstancePool, Preview, QueuedEvent, QueuedPage, Runtime, Session, TemplateId, TokenBudget,
-    WakeReport, WriteRun,
+    BatchDelivery, BatchItem, BatchReport, Cancellation, EventInbox, EventWorker, InstanceCursor,
+    InstanceLimits, InstancePool, Preview, QueuedEvent, QueuedPage, Runtime, Session, TemplateId,
+    TokenBudget, WakeReport, WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

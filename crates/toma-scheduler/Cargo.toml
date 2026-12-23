@@ -7,3 +7,9 @@ description = "接收定时或业务触发，恢复等待中的实例。"
 
 [lints]
 workspace = true
+
+[dependencies]
+async-trait.workspace = true
+tokio.workspace = true
+toma-core.workspace = true
+toma-storage.workspace = true

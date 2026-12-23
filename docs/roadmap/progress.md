@@ -123,9 +123,16 @@
 - Runtime 在实际分派及最终交付前复查授权、策略、取消信号、预览连接和截止时间。结构化结果按校验后的值复核。新检查不再次消耗已扣步骤，最后一步仍可正常完成。[宿主回调约定](../protocols/README.md)要求策略可重复调用且无业务副作用。已开始的外部操作仍需单独核对。
 - cargo test --locked -p toma --test runtime boundaries 八项全部通过。原生工具和沙盒桩的拒绝路径调用数均为零。bash scripts/check.sh 本地共 144 项测试、十一个离线示例、CLI 和文档检查通过。
 
+## 2026-12-24 · 提交收件后唤醒本地消费者
+
+- [d6c387a 的推送检查](https://github.com/kyf/toma/actions/runs/51431045147)通过。toma-scheduler 提供作用域固定的 EventInbox 与单槽通知通道。InstancePool::event_worker 将消费者绑定到同一存储和作用域，由宿主驱动 next_batch。首次主动扫描，处理完当前页后保留游标，期间新收到的通知触发下一次从头扫描。
+- [七项测试](../../integrations/storage/sqlite/tests/instances/worker.rs)覆盖信号合并、等待中入队、游标前插入、跨作用域拒绝、撤权、离线后重开、名额耗尽、批内取消与结束。cargo test --locked -p toma-storage-sqlite 共 44 项通过。[订单示例](../../examples/event-worker/README.md)收到一次更新，处理一次后保存 Completed 和修订号 4。
+- bash scripts/check.sh 本地通过，含 151 项测试、十二个离线示例、CLI 和文档检查。生产者释放后，消费者处理完已触发的扫描即可退出。
+- 信号只在同一进程内生效。其他连接写入、未确认的提交、临时缺少权限或名额需要重新核对后由宿主 request_scan。没有后台轮询，不保证跨进程即时唤醒。
+
 ## 下一个可独立验收的增量
 
-1. 提供进程内的收件唤醒入口。验证成功入队后通知、重启扫描、分页中新增事件、撤权、消费者退出与显式恢复。不启动独立后台任务。
+1. 在运行时提供字段白名单审计输出。使用宿主分配的关联标识，验证并发隔离、取消、错误和工具标识不泄露，保留可信原始观察入口。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

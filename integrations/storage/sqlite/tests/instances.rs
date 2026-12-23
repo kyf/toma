@@ -344,3 +344,6 @@ mod discovery;
 
 #[path = "instances/batch.rs"]
 mod batch;
+
+#[path = "instances/worker.rs"]
+mod worker;

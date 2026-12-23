@@ -12,7 +12,8 @@ pub struct InstanceKey {
     id: String,
 }
 impl InstanceKey {
-    pub(crate) fn validate_scope(scope: &Scope) -> Result<()> {
+    /// Validate the authenticated components shared by instance keys and wakeups.
+    pub fn validate_scope(scope: &Scope) -> Result<()> {
         if ![scope.tenant.as_str(), &scope.subject, &scope.session]
             .into_iter()
             .all(valid)
