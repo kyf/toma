@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-宿主显式使用 InstancePool 的 create_loop 和 advance_loop，按动作保存单次输入的默认 ToolLoop。模型、工具、沙盒、策略和输出校验走 Runtime 的同一执行函数。普通 run、多轮 Session、休眠实例 wake 与流式预览不自动创建这些记录。自定义 Rust 策略尚无可恢复协议，业务写入继续走[独立审批](write-runs.md)。
+宿主显式使用 InstancePool 的 create_loop 和 advance_loop，按动作保存单次输入的默认 ToolLoop。模型、工具、沙盒、策略和输出校验走 Runtime 的同一执行函数。普通 run、多轮 Session、休眠实例 wake 与流式预览不自动创建这些记录。自定义 Rust 策略尚无可恢复协议，实际业务写入继续走[独立审批](write-runs.md)。循环内可先验证审批流程。
 
 ## 身份、权限与提交
 
@@ -12,6 +12,8 @@ RunKey 包含租户、主体、会话、实例、任务和运行标识。宿主�
 stateDiagram-v2
     [*] --> Ready : 创建输入
     Ready --> InFlight : 原子领取一个动作
+    Ready --> WaitingWrite : 宿主提交写入申请
+    WaitingWrite --> WaitingWrite : 决定或撤回
     InFlight --> Ready : 提交模型回复或工具结果
     InFlight --> Completed : 提交验收后的最终结果
     InFlight --> Interrupted : 核对后终结
@@ -29,6 +31,17 @@ stateDiagram-v2
 创建时取模板与池中较紧的步数上限，以及从创建时间计算的较早截止时间。后续换池只能收紧，领取时保存新的上限。等待宿主推进也占用时间。使用可信墙钟，执行中的等待再受单调时钟保护。达到上限时仍保留快照，不自动新建运行。
 
 使用模型计量时需要 stored_model_meter。计量器绑定稳定账户，预留 ID 由宿主从具体业务动作分配，不能只依赖进程内 Run ID。每个已确认的模型回复对应一次输入估值，读取时按原始费率与输出上限重新计算累计余额，防止重启重置。计量账户与动作提交使用各自的事务，出现 InFlight 时需同时检查[账户预留记录](../../examples/model-budget/README.md)。
+
+## 在写工具提案处挂起
+
+模型不能从模板声明中取得调用写工具的权限。正常工具目录不公布写工具，普通 advance_loop 始终拒绝写入别名。若模型返回匹配已声明写工具的提案，受信宿主可以检查它，并显式使用 `loop_approval` 绑定当前的强类型 WriteTool。不能从模型消息取得审批人或业务操作标识。
+
+- 一份申请绑定原 RunKey、整个父快照、模板版本、工具版本、原调用名称和参数。模型调用 ID 留在历史里，写入操作 ID 由宿主提供。对两种调用 ID 分别检查策略。强类型往返必须保留所有参数，例如反序列化忽略多余字段时也会拒绝。
+- [审批适配器](../../crates/toma-runtime/src/instance/resumable/approval.rs)复用 WriteRun 的申请与审批流程。内部 RunState 连同父状态在同一个 LoopStore 事务保存。独立 RunStore 无法通过相同 RunKey 取出这份申请。操作失败或回执丢失时重读父记录，禁止向独立通道补交同一申请。
+- WaitingWrite 占据下一个工具位置，steps 只计已提交动作。每次提交、决定、撤回各增加一个父修订号。子修订号从 1 起算。等待期间父修订号等于 1 加两倍已提交步数再加子修订号。判断阶段要读取 phase，不能依赖奇偶性。每次决定重新绑定当前权限并比较完整父快照，竞争失败返回 Conflict。
+- 读出 `pending_write()` 后，内层 RunState 的 `phase()` 说明写入状态，可能为 WaitingApproval、Approved、Rejected、Cancelled 或 Expired。业务截止时间不能晚于父截止时间。超时不会主动唤醒，父任务到期后拒绝新操作。等待期间禁止通用推进、输出恢复、工具分派和凭证查询。已批准也不会发出请求。拒绝及撤回不会自动改用新参数重试。
+
+参见[宿主接入步骤](../guides/README.md)与[独立连接竞争测试](../../integrations/storage/sqlite/tests/loops/approval.rs)。审批记录含原始业务数据，受信宿主用嵌套 changes_since 查看审批序列。运行观察器不替代审批日志。
 
 ## 只读恢复最终交付
 

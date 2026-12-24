@@ -711,3 +711,6 @@ mod review;
 
 #[path = "loops/output.rs"]
 mod output;
+
+#[path = "loops/approval.rs"]
+mod approval;

@@ -110,7 +110,7 @@ pub struct RunChange {
 }
 
 /// Persisted transitions contain private application data. Expose only RunChange to observers.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub enum Transition {
     Submit(WriteIntent),
@@ -165,7 +165,7 @@ impl Transition {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     format: u8,
@@ -279,6 +279,11 @@ impl RunState {
             return Err(Error::Storage);
         }
         let record: Record = serde_json::from_slice(bytes).map_err(|_| Error::Storage)?;
+        Self::validate_record(key, &record)?;
+        Ok(Self(record))
+    }
+
+    fn validate_record(key: &RunKey, record: &Record) -> Result<()> {
         if record.format != 1
             || record.key != key.encoded()?
             || !(1..=4).contains(&record.changes.len())
@@ -290,7 +295,7 @@ impl RunState {
             change.check(previous).map_err(|_| Error::Storage)?;
             previous = Some(change.phase());
         }
-        Ok(Self(record))
+        Ok(())
     }
 }
 

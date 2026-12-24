@@ -8,6 +8,9 @@ use tokio::time::Instant;
 use toma_core::{Action, ActionKind, Error, EventKind, Reply, Result, RunEvent, Turn};
 use toma_storage::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore, RunKey};
 
+mod approval;
+pub use approval::LoopApproval;
+
 /// Only committed metadata and a validated final result. Intermediate prompts,
 /// assistant replies and tool arguments stay in the trusted checkpoint.
 pub struct LoopReport {

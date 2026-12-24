@@ -179,9 +179,15 @@
 - [进程测试](../../integrations/storage/sqlite/tests/loops.rs)在最终提交后、API 返回前退出，父进程重开后模型与工具调用均为零。四个退出边界和[双连接读取](../../integrations/storage/sqlite/tests/loops/output.rs)重复 30 轮通过。实测最后一条事件撤销原始回答权限时曾错误返回解码文本，已修复首次交付与恢复读取的双重检查，保留回归用例。
 - `cargo test --locked -p toma-storage-sqlite --test loops` 的 26 项通过。`bash scripts/check.sh` 本地 210 项测试、十四个离线示例、CLI、文档与静态检查通过。[示例](../../examples/resumable-loop/README.md)在四步额度用完后重开并读取修订号 9。读取可以重复成功，业务系统仍需按请求标识去重。
 
+## 2026-12-24 · 循环内写入申请与审批
+
+- [12e832c 的推送检查](https://github.com/kyf/toma/actions/runs/51485427086)通过。新增 [LoopApproval](../../crates/toma-runtime/src/instance/resumable/approval.rs)。宿主显式绑定强类型工具和稳定操作 ID，原模型调用 ID 保留在历史。校验参数无损往返、两个 ID 对应的策略、模板、工具版本、时限与授权。审批由 WriteRun 处理，写入子状态与父检查点使用同一事务。格式 3 需要升级读写方。
+- [审批测试](../../integrations/storage/sqlite/tests/loops/approval.rs)覆盖未声明工具、撤权、取消、拒绝、批准、撤回、同修订号快照替换和损坏数据。独立连接争用提交再给出相反审批决定，重复 50 轮，每轮各只有一次成功，重开验证结果。业务写入与凭证查询次数均为零。
+- `cargo test --locked -p toma-storage-sqlite --test loops` 的 32 项通过。`bash scripts/check.sh` 本地 216 项测试、十四个离线示例、CLI、文档和静态检查通过。当前 WaitingWrite 限于审批流程，批准也不分派写入。不得用独立写入通道补交同一操作。
+
 ## 下一个可独立验收的增量
 
-1. 关联默认 ToolLoop 的写工具提案与独立 WriteRun。由受信宿主指定业务操作 ID 和审批参数，先验证写入前的作用域、模板、版本、时限、参数和授权绑定。拒绝、未审批、撤权与中断不得导致业务写入。
+1. 为 WaitingWrite 增加受权的写入预留和核对入口。批准后原子独占，复核模板、业务权限、操作 ID、取消与时限。中断重启仅查询凭证，覆盖双连接竞争和提交前后退出。随后定义由宿主筛选的结果如何回到循环。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

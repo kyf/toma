@@ -394,7 +394,7 @@ if state.phase() == LoopPhase::Ready {
 
 - Completed 无须继续推进。若交付回执丢失，按第 25 节重新读取。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
 - 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
-- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。写入类工具仍通过第 11 节的独立流程授权。
+- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。实际写入通过第 11 节的独立流程授权。循环内审批见第 26 节。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。
 
 ## 24. 核对并终结中断的动作
@@ -425,3 +425,27 @@ if state.phase() == LoopPhase::Completed {
 - 读取允许重复成功。下游交付需要自行去重。Interrupted 没有业务回答，InFlight 按第 24 节处理。Ready 即使有模型的最终候选值也须先完整执行验收步骤。
 
 运行[示例](../../examples/resumable-loop/README.md)复现重开连接。运行 `cargo test --locked -p toma-storage-sqlite --test loops` 验证[进程退出](../../integrations/storage/sqlite/tests/loops.rs)和[恢复边界](../../integrations/storage/sqlite/tests/loops/output.rs)。
+
+## 26. 由宿主挂起并审批循环中的写入提案
+
+仅适用于已声明 write_tool 的固定模板。SDK 未自动向模型提供写工具描述。以下片段假设受信宿主已从 Ready 状态核对待处理工具请求，选定强类型工具、稳定操作 ID 和截止时间。提交后释放实例名额，人工审核期间无需持有连接或活跃实例。
+
+```rust
+let proposal = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+pool.loop_approval(&store, &key, &proposal, &tool, &cancel).await?
+    .submit(operation_id, expires_at_ms).await?;
+```
+
+审核页面由受信宿主从最新检查点提取必要字段。保留审核人实际查阅的完整快照，审核提交时传回该快照，切勿用新版本替换。回调须检查同租户审核人的业务权限和确切的审批意图。审核结果不能来自模型。
+
+```rust
+let reviewed = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+let write = reviewed.pending_write().ok_or(Error::InvalidTransition)?;
+// 审核人核对 write.intent()，由宿主提供 decision 和 may_decide。
+let decision_record = pool.loop_approval(&store, &key, &reviewed, &tool, &cancel).await?
+    .decide(&reviewer, decision, may_decide).await?;
+```
+
+- `decision_record` 是写入子状态。重新读取父记录获取新修订号。等待或批准阶段可以用新的绑定调用 `withdraw().await` 撤回。
+- `WaitingWrite` 时 next_action 为空，务必检查 phase。已审批、拒绝和撤回均不向模型返回业务结果。独立写入服务不读取此处的申请。当前循环内不会调用 WriteTool 的 write 或 lookup。
+- 运行 `cargo test --locked -p toma-storage-sqlite --test loops approval::`。参见[测试实现](../../integrations/storage/sqlite/tests/loops/approval.rs)和[格式兼容说明](../../integrations/storage/sqlite/README.md)。

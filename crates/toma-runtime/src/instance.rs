@@ -3,7 +3,7 @@ mod batch;
 mod discovery;
 mod durable;
 mod resumable;
-pub use resumable::LoopReport;
+pub use resumable::{LoopApproval, LoopReport};
 mod template;
 mod worker;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};

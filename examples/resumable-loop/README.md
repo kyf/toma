@@ -17,6 +17,6 @@ steps=4 revision=9 result="resolved"
 | 7 | 保存待校验的回答 | 验收输出 |
 | 9 | 保存最终结果 | 按需重新校验和读取 |
 
-偶数修订号表示某个动作已被领取。遇到这种状态先核对外部执行凭据。程序不会根据超时或进程重启自动重发。宿主查明执行状态并隔离旧执行者后，可按[核对流程](../../docs/guides/README.md)终结该次运行。示例中的临时目录只在程序生命周期内存在，[进程退出测试](../../integrations/storage/sqlite/tests/loops.rs)另用父进程保留目录，在子进程退出后核对四个边界，包括最终提交后、API 返回前退出。
+本例不包含写入审批。请用 phase 判断执行状态，遇到 InFlight 先核对外部执行凭据。程序不会根据超时或进程重启自动重发。宿主查明执行状态并隔离旧执行者后，可按[核对流程](../../docs/guides/README.md)终结该次运行。示例中的临时目录只在程序生命周期内存在，[进程退出测试](../../integrations/storage/sqlite/tests/loops.rs)另用父进程保留目录，在子进程退出后核对四个边界，包括最终提交后、API 返回前退出。
 
 参见[检查点协议](../../docs/architecture/tool-loop.md)和[接入指南](../../docs/guides/README.md)。

@@ -1,6 +1,7 @@
 //! Host-owned ToolLoop checkpoints. Only Ready may be claimed. InFlight is
 //! never replayed, including after a process exit or lost commit acknowledgement.
 use super::{MAX_CHECKPOINT_BYTES, ModelBudget, RunKey, TemplateId, TemplateStore, TokenRates};
+use super::{RunPhase, RunState, Transition};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,6 +12,8 @@ use toma_core::{ActionKind, Error, Reply, Result, Turn};
 pub enum LoopPhase {
     Ready,
     InFlight,
+    /// The nested approval owns this tool slot. Never dispatch as a normal tool.
+    WaitingWrite,
     Completed,
     /// An authorized reviewer terminated an ambiguous claim without replay.
     Interrupted,
@@ -59,6 +62,12 @@ pub enum LoopChange {
         metered_input: Option<u64>,
     },
     Complete(Value),
+    /// Commit the approval and suspend the parent in one transaction.
+    WriteApproval {
+        transition: Transition,
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
     CloseInterrupted {
         actor: String,
         evidence: String,
@@ -89,6 +98,8 @@ struct Record {
     output: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review: Option<LoopReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    write: Option<super::Record>,
 }
 
 impl LoopState {
@@ -123,6 +134,10 @@ impl LoopState {
     pub fn interruption_review(&self) -> Option<&LoopReview> {
         self.0.review.as_ref()
     }
+    /// Trusted snapshot only. This approval is private to the parent loop.
+    pub fn pending_write(&self) -> Option<RunState> {
+        self.0.write.clone().map(RunState)
+    }
     pub fn remaining_budget(&self) -> Option<ModelBudget> {
         self.0.remaining
     }
@@ -135,7 +150,10 @@ impl LoopState {
     }
     /// For InFlight this identifies the ambiguous action for review only.
     pub fn next_action(&self) -> Option<ActionKind> {
-        if matches!(self.0.phase, LoopPhase::Completed | LoopPhase::Interrupted) {
+        if matches!(
+            self.0.phase,
+            LoopPhase::Completed | LoopPhase::Interrupted | LoopPhase::WaitingWrite
+        ) {
             return None;
         }
         match self.0.history.last()? {
@@ -172,8 +190,8 @@ impl LoopState {
         if self.0.phase == LoopPhase::Interrupted {
             return self.validate_review();
         }
-        if self.0.format != 1
-            || self.0.review.is_some()
+        let approval = self.validate_write(key)?;
+        if self.0.review.is_some()
             || self.0.plan.bindings.is_empty()
             || self.0.plan.budget.is_some() && self.0.plan.prices.is_none()
             || matches!(self.0.plan.prices, Some((_, 0)))
@@ -184,8 +202,8 @@ impl LoopState {
         }
         let in_flight = self.0.phase == LoopPhase::InFlight;
         let completed = self.0.phase == LoopPhase::Completed;
-        if self.steps() + u32::from(in_flight) > self.0.max_steps
-            || self.0.revision != 1 + 2 * u64::from(self.steps()) + u64::from(in_flight)
+        if self.steps() + u32::from(in_flight || approval > 0) > self.0.max_steps
+            || self.0.revision != 1 + 2 * u64::from(self.steps()) + u64::from(in_flight) + approval
             || completed
                 && !matches!(
                     self.0.history.last(),
@@ -226,9 +244,43 @@ impl LoopState {
         Ok(())
     }
 
+    fn validate_write(&self, key: &RunKey) -> Result<u64> {
+        let Some(write) = &self.0.write else {
+            if self.0.format != 1 || self.phase() == LoopPhase::WaitingWrite {
+                return Err(Error::InvalidTransition);
+            }
+            return Ok(0);
+        };
+        if self.0.format != 3 || self.phase() != LoopPhase::WaitingWrite {
+            return Err(Error::InvalidTransition);
+        }
+        RunState::validate_record(key, write)?;
+        let Some(Turn::Assistant(Reply::Call(call))) = self.history().last() else {
+            return Err(Error::InvalidTransition);
+        };
+        let Transition::Submit(intent) = &write.changes[0] else {
+            return Err(Error::InvalidTransition);
+        };
+        if intent.agent != self.plan().template.name
+            || intent.definition_version != self.plan().template.version
+            || intent.call.name != call.name
+            || intent.call.arguments != call.arguments
+            || intent.expires_at_ms <= self.started_at_ms()
+            || intent.expires_at_ms > self.expires_at_ms()
+            || write
+                .changes
+                .iter()
+                .any(|change| matches!(change.phase(), RunPhase::Reconciling | RunPhase::Completed))
+        {
+            return Err(Error::InvalidTransition);
+        }
+        Ok(write.changes.len() as u64)
+    }
+
     fn validate_review(&self) -> Result<()> {
         let r = self.0.review.as_ref().ok_or(Error::InvalidTransition)?;
         if self.0.format != 2
+            || self.0.write.is_some()
             || !super::valid(&r.actor)
             || !super::valid(&r.evidence)
             || r.reviewed_at_ms < self.0.started_at_ms
@@ -284,6 +336,7 @@ impl LoopState {
                 metered_inputs: vec![],
                 output: Value::Null,
                 review: None,
+                write: None,
             }),
             (
                 Some(old),
@@ -326,6 +379,40 @@ impl LoopState {
                 next.0.phase = LoopPhase::Ready;
                 next.0.revision += 1;
                 next
+            }
+            (
+                Some(old),
+                LoopChange::WriteApproval {
+                    transition,
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) if matches!(old.phase(), LoopPhase::Ready | LoopPhase::WaitingWrite) => {
+                if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
+                    return Err(Error::InvalidTransition);
+                }
+                let previous = old.pending_write();
+                let nested = RunState::advance(
+                    key,
+                    previous.as_ref(),
+                    previous.as_ref().map_or(0, RunState::revision),
+                    transition,
+                )?;
+                let pending = Self(Record {
+                    format: 3,
+                    phase: LoopPhase::WaitingWrite,
+                    revision: old.revision() + 1,
+                    max_steps,
+                    expires_at_ms,
+                    write: Some(nested.0),
+                    ..old.0.clone()
+                });
+                // The parent includes the original arguments and the approval.
+                // Reserve space in this outer record for later review metadata.
+                if previous.is_none() && pending.encode()?.len() > MAX_CHECKPOINT_BYTES - 4096 {
+                    return Err(Error::InvalidInput);
+                }
+                pending
             }
             (Some(old), LoopChange::Complete(output)) if old.0.phase == LoopPhase::InFlight => {
                 Self(Record {
@@ -374,6 +461,7 @@ impl LoopState {
                     remaining: None,
                     output: Value::Null,
                     review: Some(review),
+                    write: None,
                 })
             }
             _ => return Err(Error::InvalidTransition),

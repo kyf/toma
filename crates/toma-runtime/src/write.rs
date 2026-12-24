@@ -77,7 +77,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
         Ok(())
     }
 
-    fn authorize(&self, key: &RunKey, intent: &WriteIntent) -> Result<T::Input> {
+    pub(crate) fn authorize(&self, key: &RunKey, intent: &WriteIntent) -> Result<T::Input> {
         self.check_binding(intent)?;
         let input: T::Input = serde_json::from_value(intent.call.arguments.clone())
             .map_err(|_| Error::InvalidInput)?;
