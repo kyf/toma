@@ -165,6 +165,10 @@ pub enum EventKind {
     ModelFinished,
     /// A read-only validation of an already committed ToolLoop output.
     OutputRecoveryRequested,
+    /// Attempt to reserve a previously approved write, not proof of dispatch.
+    WriteRequested,
+    /// Read-only receipt reconciliation. Never authorizes a retry.
+    WriteLookupRequested,
     Ended(RunStatus),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -82,7 +82,11 @@ async fn proposal(db: &dyn LoopStore, p: &InstancePool<'_>) -> Result<LoopState>
     Ok(proposed)
 }
 
-async fn waiting(db: &dyn LoopStore, p: &InstancePool<'_>, tool: &PlaceOrder) -> Result<LoopState> {
+async fn waiting(
+    db: &dyn LoopStore,
+    p: &InstancePool<'_>,
+    tool: &impl WriteTool<Input = Order>,
+) -> Result<LoopState> {
     let proposed = proposal(db, p).await?;
     let wait = p
         .loop_approval(db, &key(), &proposed, tool, &Cancellation::default())
@@ -425,3 +429,6 @@ async fn a_matching_tool_name_does_not_grant_write_access_or_replace_a_reviewed_
     tool.assert_idle();
     Ok(())
 }
+
+#[path = "approval/dispatch.rs"]
+mod dispatch;

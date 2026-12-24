@@ -45,6 +45,7 @@ pub struct LoopPlan {
 }
 
 /// Private payloads, never log or accept these transitions from an end user.
+#[derive(Clone)]
 pub enum LoopChange {
     Create {
         plan: LoopPlan,
@@ -67,6 +68,16 @@ pub enum LoopChange {
         transition: Transition,
         max_steps: u32,
         expires_at_ms: u64,
+    },
+    /// Atomically fence one approved write. Only the caller which receives
+    /// the successful commit may dispatch.
+    ReserveWrite {
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
+    /// Persist a confirmed receipt, without exposing it to the model.
+    ConfirmWrite {
+        receipt: String,
     },
     CloseInterrupted {
         actor: String,
@@ -251,7 +262,7 @@ impl LoopState {
             }
             return Ok(0);
         };
-        if self.0.format != 3 || self.phase() != LoopPhase::WaitingWrite {
+        if self.phase() != LoopPhase::WaitingWrite {
             return Err(Error::InvalidTransition);
         }
         RunState::validate_record(key, write)?;
@@ -261,16 +272,17 @@ impl LoopState {
         let Transition::Submit(intent) = &write.changes[0] else {
             return Err(Error::InvalidTransition);
         };
-        if intent.agent != self.plan().template.name
+        let executing = matches!(
+            write.changes.last().map(Transition::phase),
+            Some(RunPhase::Reconciling | RunPhase::Completed)
+        );
+        if self.0.format != if executing { 4 } else { 3 }
+            || intent.agent != self.plan().template.name
             || intent.definition_version != self.plan().template.version
             || intent.call.name != call.name
             || intent.call.arguments != call.arguments
             || intent.expires_at_ms <= self.started_at_ms()
             || intent.expires_at_ms > self.expires_at_ms()
-            || write
-                .changes
-                .iter()
-                .any(|change| matches!(change.phase(), RunPhase::Reconciling | RunPhase::Completed))
         {
             return Err(Error::InvalidTransition);
         }
@@ -300,6 +312,17 @@ impl LoopState {
             return Err(Error::InvalidTransition);
         }
         Ok(())
+    }
+
+    fn advance_write(&self, key: &RunKey, change: Transition) -> Result<Self> {
+        let previous = self.pending_write().ok_or(Error::InvalidTransition)?;
+        let next = RunState::advance(key, Some(&previous), previous.revision(), change)?;
+        Ok(Self(Record {
+            format: 4,
+            revision: self.revision() + 1,
+            write: Some(next.0),
+            ..self.0.clone()
+        }))
     }
 
     /// Compare the full state that was authorized, not just its revision.
@@ -391,6 +414,12 @@ impl LoopState {
                 if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
                     return Err(Error::InvalidTransition);
                 }
+                if matches!(
+                    transition,
+                    Transition::ReserveWrite | Transition::Complete { .. }
+                ) {
+                    return Err(Error::InvalidTransition);
+                }
                 let previous = old.pending_write();
                 let nested = RunState::advance(
                     key,
@@ -413,6 +442,24 @@ impl LoopState {
                     return Err(Error::InvalidInput);
                 }
                 pending
+            }
+            (
+                Some(old),
+                LoopChange::ReserveWrite {
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) => {
+                if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
+                    return Err(Error::InvalidTransition);
+                }
+                let mut next = old.advance_write(key, Transition::ReserveWrite)?;
+                next.0.max_steps = max_steps;
+                next.0.expires_at_ms = expires_at_ms;
+                next
+            }
+            (Some(old), LoopChange::ConfirmWrite { receipt }) => {
+                old.advance_write(key, Transition::Complete { receipt })?
             }
             (Some(old), LoopChange::Complete(output)) if old.0.phase == LoopPhase::InFlight => {
                 Self(Record {

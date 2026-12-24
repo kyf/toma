@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-宿主显式使用 InstancePool 的 create_loop 和 advance_loop，按动作保存单次输入的默认 ToolLoop。模型、工具、沙盒、策略和输出校验走 Runtime 的同一执行函数。普通 run、多轮 Session、休眠实例 wake 与流式预览不自动创建这些记录。自定义 Rust 策略尚无可恢复协议，实际业务写入继续走[独立审批](write-runs.md)。循环内可先验证审批流程。
+宿主显式使用 InstancePool 的 create_loop 和 advance_loop，按动作保存单次输入的默认 ToolLoop。模型、工具、沙盒、策略和输出校验走 Runtime 的同一执行函数。普通 run、多轮 Session、休眠实例 wake 与流式预览不自动创建这些记录。自定义 Rust 策略尚无可恢复协议，循环内的业务写入复用[单次写入协议](write-runs.md)，受信宿主须显式绑定和调用。
 
 ## 身份、权限与提交
 
@@ -13,7 +13,7 @@ stateDiagram-v2
     [*] --> Ready : 创建输入
     Ready --> InFlight : 原子领取一个动作
     Ready --> WaitingWrite : 宿主提交写入申请
-    WaitingWrite --> WaitingWrite : 决定或撤回
+    WaitingWrite --> WaitingWrite : 审批、写入或核对
     InFlight --> Ready : 提交模型回复或工具结果
     InFlight --> Completed : 提交验收后的最终结果
     InFlight --> Interrupted : 核对后终结
@@ -39,9 +39,25 @@ stateDiagram-v2
 - 一份申请绑定原 RunKey、整个父快照、模板版本、工具版本、原调用名称和参数。模型调用 ID 留在历史里，写入操作 ID 由宿主提供。对两种调用 ID 分别检查策略。强类型往返必须保留所有参数，例如反序列化忽略多余字段时也会拒绝。
 - [审批适配器](../../crates/toma-runtime/src/instance/resumable/approval.rs)复用 WriteRun 的申请与审批流程。内部 RunState 连同父状态在同一个 LoopStore 事务保存。独立 RunStore 无法通过相同 RunKey 取出这份申请。操作失败或回执丢失时重读父记录，禁止向独立通道补交同一申请。
 - WaitingWrite 占据下一个工具位置，steps 只计已提交动作。每次提交、决定、撤回各增加一个父修订号。子修订号从 1 起算。等待期间父修订号等于 1 加两倍已提交步数再加子修订号。判断阶段要读取 phase，不能依赖奇偶性。每次决定重新绑定当前权限并比较完整父快照，竞争失败返回 Conflict。
-- 读出 `pending_write()` 后，内层 RunState 的 `phase()` 说明写入状态，可能为 WaitingApproval、Approved、Rejected、Cancelled 或 Expired。业务截止时间不能晚于父截止时间。超时不会主动唤醒，父任务到期后拒绝新操作。等待期间禁止通用推进、输出恢复、工具分派和凭证查询。已批准也不会发出请求。拒绝及撤回不会自动改用新参数重试。
+- 业务截止时间不能晚于父截止时间。超时不会主动唤醒。拒绝及撤回不会自动改用新参数重试。父状态为 WaitingWrite 时，普通 advance_loop 和 read_loop_output 一律拒绝。
 
-参见[宿主接入步骤](../guides/README.md)与[独立连接竞争测试](../../integrations/storage/sqlite/tests/loops/approval.rs)。审批记录含原始业务数据，受信宿主用嵌套 changes_since 查看审批序列。运行观察器不替代审批日志。
+### 执行或核对写入
+
+`loop_approval` 重新绑定完整快照后，宿主依据 `pending_write()` 的子阶段决定是否调用 `resume`。审批决定本身不触发外部调用。下表中的修订号以首个模型请求即提出写入为例。
+
+| 子阶段 | 父修订号 | 允许的行为 |
+| --- | --- | --- |
+| WaitingApproval | 4 | 审核或撤回，无业务写入 |
+| Approved | 5 | 未过期时原子争用写入资格，或在领取前撤回 |
+| Reconciling | 6 | 仅收到正确预留回执的获胜者可以发出首次写入。其他调用只能查凭证 |
+| Completed | 7 | 凭证仅留在写入子记录，不能重复执行 |
+| Rejected、Cancelled、Expired | 随决定变化 | 禁止分派或伪造凭证 |
+
+提交资格前和返回后均检查当前模板授权、策略、工具版本、业务权限、时限和取消。提交使用完整快照比较，获胜者还会核对返回的整份记录与预期后继是否相同。提交凭证必须匹配该次预留。外部业务系统须自行鉴权，按 operation_id 去重并提供可信查询。存储事务不跨越外部 I/O。
+
+进程中断、工具错误、回执无法确认时先重读父记录。Reconciling 即使没有凭证也不允许重发。业务截止时间过后只允许在父运行仍有效且鉴权通过时核对已领取的操作。父运行过期后保留证据，改由宿主线下查证，不自动延期。已提交的凭证不会直接发送给模型。
+
+若开启审计，缺少当前映射会在预留和查询前拒绝。WriteRequested 和 WriteLookupRequested 仅表示请求进入检查，Ended(Paused) 表示循环仍挂起。事件不包含参数、凭证和操作 ID。宿主从子记录的 changes_since 读取实际阶段变化，详见[接入步骤](../guides/README.md)、[审批竞争测试](../../integrations/storage/sqlite/tests/loops/approval.rs)与[进程退出测试](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)。
 
 ## 只读恢复最终交付
 

@@ -192,11 +192,23 @@ impl<T: WriteTool> WriteRun<'_, T> {
     /// Reopen the same checkpoint and call resume to perform read-only reconciliation.
     pub async fn resume(&self, key: &RunKey, cancel: &Cancellation) -> Result<RunState> {
         let deadline = Instant::now() + Duration::from_millis(self.agent.definition.timeout_ms);
+        self.resume_checked(key, cancel, deadline, || Ok(())).await
+    }
+
+    // The parent supplies a potentially tighter deadline and a live check
+    // for the original proposal, including after the database reservation.
+    pub(crate) async fn resume_checked(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        deadline: Instant,
+        check: impl Fn() -> Result<()>,
+    ) -> Result<RunState> {
         tokio::select! {
             biased;
             _=cancel.cancelled()=>Err(Error::Cancelled),
             _=sleep_until(deadline)=>Err(Error::Timeout),
-            result=self.execute(key,cancel,deadline)=>result,
+            result=self.execute(key,cancel,deadline,check)=>result,
         }
     }
 
@@ -205,6 +217,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
         key: &RunKey,
         cancel: &Cancellation,
         deadline: Instant,
+        check: impl Fn() -> Result<()>,
     ) -> Result<RunState> {
         let state = self.load(key).await?;
         let input = self.authorize(key, state.intent())?;
@@ -248,6 +261,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
                 }
                 // Recheck after the storage await. Any uncertainty leaves the fence in place.
                 let input = self.authorize(key, reserved.intent())?;
+                check()?;
                 if expired(reserved.intent())? {
                     return Err(Error::Denied);
                 }
@@ -255,6 +269,8 @@ impl<T: WriteTool> WriteRun<'_, T> {
                 (reserved.revision(), self.tool.write(context, input).await?)
             }
             RunPhase::Reconciling => {
+                check()?;
+                ready()?;
                 let Some(receipt) = self.tool.lookup(context, input).await? else {
                     return Ok(state);
                 };

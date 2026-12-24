@@ -394,7 +394,7 @@ if state.phase() == LoopPhase::Ready {
 
 - Completed 无须继续推进。若交付回执丢失，按第 25 节重新读取。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
 - 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
-- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。实际写入通过第 11 节的独立流程授权。循环内审批见第 26 节。
+- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。独立写入见第 11 节。循环内审批与执行见第 26、27 节。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。
 
 ## 24. 核对并终结中断的动作
@@ -447,5 +447,25 @@ let decision_record = pool.loop_approval(&store, &key, &reviewed, &tool, &cancel
 ```
 
 - `decision_record` 是写入子状态。重新读取父记录获取新修订号。等待或批准阶段可以用新的绑定调用 `withdraw().await` 撤回。
-- `WaitingWrite` 时 next_action 为空，务必检查 phase。已审批、拒绝和撤回均不向模型返回业务结果。独立写入服务不读取此处的申请。当前循环内不会调用 WriteTool 的 write 或 lookup。
+- `WaitingWrite` 时 next_action 为空，务必检查 phase。已审批、拒绝和撤回均不向模型返回业务结果。独立写入服务不读取此处的申请。宿主继续执行时必须显式选择第 27 节的入口。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops approval::`。参见[测试实现](../../integrations/storage/sqlite/tests/loops/approval.rs)和[格式兼容说明](../../integrations/storage/sqlite/README.md)。
+
+## 27. 执行已批准的写入或查证中断操作
+
+重新读取同一父记录。宿主根据业务键和保存的操作 ID 找到原工具与当前权限。不能以新的任务、操作 ID 或另一套独立 RunStore 代替这份记录。
+
+```rust
+let state = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+let write = state.pending_write().ok_or(Error::InvalidTransition)?;
+if matches!(write.phase(), RunPhase::Approved | RunPhase::Reconciling) {
+    let result = pool.loop_approval(&store, &key, &state, &tool, &cancel).await?
+        .resume().await?;
+    // 用 result.phase() 区分已提交凭证、到期和尚未查到凭证。
+}
+```
+
+- 只有已批准、未过期且预留提交成功的首次调用才可能进入 write。已领取的动作只允许 lookup。未查到凭证时返回 Reconciling，不会退回 Approved。
+- 冲突、回执丢失和取消后都要重新读取。最后一个事件的回调也可撤权，因此接口报错不代表业务操作没有发生。父运行有效期内可继续查证。到期后保留原记录并由宿主核对外部系统。
+- 子记录 Completed 只说明宿主保存了业务凭证。此时父循环仍为 WaitingWrite，历史中不含凭证。事件枚举新增 WriteRequested、WriteLookupRequested，需要更新穷尽匹配。
+
+在仓库根目录运行 `cargo test --locked -p toma-storage-sqlite --test loops approval::dispatch`。测试用临时目录中的独立文件模拟外部系统，三个子进程分别在资格提交、业务写入和凭证提交后退出。[测试代码](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)会验证重启时实际写入和查询次数。
