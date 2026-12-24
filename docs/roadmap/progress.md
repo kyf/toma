@@ -159,9 +159,17 @@
 - [长期实例示例](../../examples/sleeping-instance/main.rs)先用 TOML 登记，重开 SQLite 后以 SDK 定义核对，继续消费待处理事件。cargo run --locked -p toma-storage-sqlite --example sleeping-instance 输出两轮对话，剩余步骤依次为 4 和 2。bash scripts/check.sh 本地 184 项测试通过，无失败或忽略，十三个离线示例、CLI、Clippy 与文档检查通过。
 - 保护范围限同一宿主目录内显式登记的声明式模板，单条上限 1 MiB。现有实例不会自动生成模板。自定义 Rust 策略禁止落盘，模型、工具、账户和权限必须由当前宿主绑定。
 
+## 2026-12-24 · 默认 ToolLoop 的逐动作检查点
+
+- [33f08ea 的推送检查](https://github.com/kyf/toma/actions/runs/51435926360)通过。[create_loop 与 advance_loop](../../crates/toma-runtime/src/instance/resumable.rs)复用运行时的动作分派，用已固定的声明式模板逐步提交模型回复、工具结果与最终输出。内存和 SQLite 使用同一[存储协议](../architecture/tool-loop.md)。领取与提交比较完整快照，恢复时重检权限、隔离、时限、累计步数与模型额度。
+- cargo test --locked -p toma-storage-sqlite --test loops 共 15 项通过。[双连接争用](../../integrations/storage/sqlite/tests/loops.rs)重复 50 次，每次只有一次工具调用。子进程在模型回复已保存、工具结果已保存、工具已执行但未提交三个位置退出，各重复 10 次。前两种从下一步恢复，第三种留在 InFlight，重开后模型与工具调用均为零。
+- 新增的输出上限变化测试首次失败，预留时采用旧报价仍能进入模型。修复后在扣减前和实际调用前复核，额度已扣减时不退款。[其他测试](../../integrations/storage/sqlite/tests/loops/boundaries.rs)覆盖拒绝隔离降级、审批别名、重复调用 ID、输出校验、撤权与取消。
+- [离线示例](../../examples/resumable-loop/README.md)在修订号 3 释放连接和运行时，重开后第 4 步提交结果，修订号为 9。bash scripts/check.sh 本地 199 项测试通过，无失败或忽略。十四个离线示例、CLI、Clippy 和文档检查通过。
+- 当前仅支持显式启用的默认 ToolLoop。每个动作独立领取，已领取但未确认的动作禁止自动重放。快照含业务原文，单条上限 1 MiB。自定义策略、流式恢复和循环内自动审批暂未接入。
+
 ## 下一个可独立验收的增量
 
-1. 为默认 ToolLoop 实现首个多步恢复检查点，先覆盖模型已返回工具请求、工具尚未执行的边界。验证进程重开、并发领取、撤权、预算不扩大及已确认的模型调用不重复发送。未确认的外部副作用仍只核对。
+1. 为 InFlight 提供绑定原作用域、模板、已领取动作与确切修订号的受权核对终结。验证跨租户拒绝、并发核对、迟到提交和进程重开，禁止推断副作用成功或重放。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

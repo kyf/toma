@@ -10,6 +10,7 @@ use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
     InstanceRange, InstanceState, InstanceStore, RunKey, RunState, RunStore, Transition,
 };
+use toma_storage::{LoopChange, LoopState, LoopStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
 #[derive(Clone, Default)]
@@ -18,6 +19,27 @@ pub struct MemoryStore {
     instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
     budgets: Arc<Mutex<HashMap<BudgetKey, BudgetState>>>,
     templates: Arc<Mutex<HashMap<TemplateId, TemplateBytes>>>,
+    loops: Arc<Mutex<HashMap<RunKey, LoopState>>>,
+}
+
+#[async_trait]
+impl LoopStore for MemoryStore {
+    async fn load_loop(&self, key: &RunKey) -> Result<Option<LoopState>> {
+        let map = self.loops.lock().map_err(|_| Error::Storage)?;
+        Ok(map.get(key).cloned())
+    }
+    async fn change_loop(
+        &self,
+        key: &RunKey,
+        expected: Option<&LoopState>,
+        change: LoopChange,
+    ) -> Result<LoopState> {
+        let mut map = self.loops.lock().map_err(|_| Error::Storage)?;
+        let next = LoopState::advance(key, map.get(key), expected, change)?;
+        next.encode()?;
+        map.insert(key.clone(), next.clone());
+        Ok(next)
+    }
 }
 
 #[async_trait]

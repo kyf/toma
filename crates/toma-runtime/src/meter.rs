@@ -107,6 +107,15 @@ pub(super) struct Reservation {
 }
 
 impl Meter {
+    pub(super) fn stored_rates(&self) -> Result<TokenRates> {
+        match &self.source {
+            Source::Stored(..) => Ok(self.rates),
+            Source::Local(_) => Err(Error::Config(
+                "resumable loops require a stored meter".into(),
+            )),
+        }
+    }
+
     pub(super) fn prepare(
         &self,
         scope: &Scope,
@@ -152,6 +161,10 @@ impl Meter {
 }
 
 impl Reservation {
+    pub(super) fn output_cap(&self) -> u32 {
+        self.output
+    }
+
     /// No dispatch before a successful, unique commit. If interrupted during
     /// storage, only a ledger lookup can establish whether the debit happened.
     pub(super) async fn commit(self, run: &mut Option<ModelBudget>) -> Result<EventKind> {

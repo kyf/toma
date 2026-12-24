@@ -1,0 +1,315 @@
+//! Host-owned ToolLoop checkpoints. Only Ready may be claimed. InFlight is
+//! never replayed, including after a process exit or lost commit acknowledgement.
+use super::{MAX_CHECKPOINT_BYTES, ModelBudget, RunKey, TemplateId, TemplateStore, TokenRates};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashSet;
+use toma_core::{ActionKind, Error, Reply, Result, Turn};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LoopPhase {
+    Ready,
+    InFlight,
+    Completed,
+}
+
+/// Immutable execution inputs. The runtime checks the pinned template and
+/// resolved host bindings on each new claim. Keep the binding data private.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopPlan {
+    pub template: TemplateId,
+    pub bindings: String,
+    pub budget: Option<ModelBudget>,
+    pub prices: Option<(TokenRates, u32)>,
+}
+
+/// Private payloads, never log or accept these transitions from an end user.
+pub enum LoopChange {
+    Create {
+        plan: LoopPlan,
+        input: String,
+        started_at_ms: u64,
+        expires_at_ms: u64,
+        max_steps: u32,
+    },
+    Claim {
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
+    Append {
+        turn: Turn,
+        metered_input: Option<u64>,
+    },
+    Complete(Value),
+}
+
+/// Includes untrusted model content and sensitive tool results. Only output()
+/// is a validated final answer. A revision is scoped to one exact RunKey.
+#[derive(Clone, PartialEq)]
+pub struct LoopState(Record);
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    format: u8,
+    key: String,
+    plan: LoopPlan,
+    started_at_ms: u64,
+    expires_at_ms: u64,
+    max_steps: u32,
+    revision: u64,
+    phase: LoopPhase,
+    history: Vec<Turn>,
+    metered_inputs: Vec<u64>,
+    remaining: Option<ModelBudget>,
+    output: Value,
+}
+
+impl LoopState {
+    pub fn revision(&self) -> u64 {
+        self.0.revision
+    }
+    pub fn phase(&self) -> LoopPhase {
+        self.0.phase
+    }
+    pub fn plan(&self) -> &LoopPlan {
+        &self.0.plan
+    }
+    pub fn belongs_to(&self, key: &RunKey) -> Result<bool> {
+        Ok(self.0.key == key.encoded()?)
+    }
+    pub fn started_at_ms(&self) -> u64 {
+        self.0.started_at_ms
+    }
+    pub fn expires_at_ms(&self) -> u64 {
+        self.0.expires_at_ms
+    }
+    pub fn max_steps(&self) -> u32 {
+        self.0.max_steps
+    }
+    /// Committed actions only. An InFlight action occupies the next slot.
+    pub fn steps(&self) -> u32 {
+        (self.0.history.len() - 1) as u32 + u32::from(self.0.phase == LoopPhase::Completed)
+    }
+    pub fn remaining_budget(&self) -> Option<ModelBudget> {
+        self.0.remaining
+    }
+    pub fn history(&self) -> &[Turn] {
+        &self.0.history
+    }
+    pub fn output(&self) -> Option<&Value> {
+        (self.0.phase == LoopPhase::Completed).then_some(&self.0.output)
+    }
+    /// For InFlight this identifies the ambiguous action for review only.
+    pub fn next_action(&self) -> Option<ActionKind> {
+        if self.0.phase == LoopPhase::Completed {
+            return None;
+        }
+        match self.0.history.last()? {
+            Turn::User(_) | Turn::ToolResult { .. } => Some(ActionKind::Model),
+            Turn::Assistant(Reply::Call(_)) => Some(ActionKind::Tool),
+            Turn::Assistant(Reply::Final(_)) => Some(ActionKind::Complete),
+        }
+    }
+
+    fn debit(
+        &self,
+        balance: Option<ModelBudget>,
+        input: Option<u64>,
+    ) -> Result<Option<ModelBudget>> {
+        match (self.0.plan.prices, input) {
+            (None, None) => Ok(balance),
+            (Some((rates, cap)), Some(count)) => {
+                let amount = rates.quote(count, cap)?;
+                balance.map(|b| b.after(amount)).transpose()
+            }
+            _ => Err(Error::InvalidTransition),
+        }
+    }
+
+    fn validate(&self, key: &RunKey) -> Result<()> {
+        self.0.plan.template.validate()?;
+        if self.0.format != 1
+            || !self.belongs_to(key)?
+            || self.0.plan.bindings.is_empty()
+            || self.0.started_at_ms == 0
+            || self.0.expires_at_ms <= self.0.started_at_ms
+            || !(1..=10_000).contains(&self.0.max_steps)
+            || self.0.plan.budget.is_some() && self.0.plan.prices.is_none()
+            || matches!(self.0.plan.prices, Some((_, 0)))
+            || !matches!(self.0.history.first(), Some(Turn::User(_)))
+            || self.0.history.len() > self.0.max_steps as usize + 1
+        {
+            return Err(Error::InvalidInput);
+        }
+        let in_flight = self.0.phase == LoopPhase::InFlight;
+        let completed = self.0.phase == LoopPhase::Completed;
+        if self.steps() + u32::from(in_flight) > self.0.max_steps
+            || self.0.revision != 1 + 2 * u64::from(self.steps()) + u64::from(in_flight)
+            || completed
+                && !matches!(
+                    self.0.history.last(),
+                    Some(Turn::Assistant(Reply::Final(_)))
+                )
+            || !completed && !self.0.output.is_null()
+        {
+            return Err(Error::InvalidTransition);
+        }
+        let mut seen = HashSet::new();
+        let mut inputs = self.0.metered_inputs.iter().copied();
+        let mut remaining = self.0.plan.budget;
+        for pair in self.0.history.windows(2) {
+            match pair {
+                [
+                    Turn::User(_) | Turn::ToolResult { .. },
+                    Turn::Assistant(reply),
+                ] => {
+                    if let Reply::Call(call) = reply
+                        && (call.id.trim().is_empty()
+                            || call.name.trim().is_empty()
+                            || !seen.insert(&call.id))
+                    {
+                        return Err(Error::Protocol);
+                    }
+                    remaining = self.debit(remaining, inputs.next())?;
+                }
+                [
+                    Turn::Assistant(Reply::Call(call)),
+                    Turn::ToolResult { call_id, .. },
+                ] if *call_id == call.id => {}
+                _ => return Err(Error::Protocol),
+            }
+        }
+        if inputs.next().is_some() || remaining != self.0.remaining {
+            return Err(Error::InvalidTransition);
+        }
+        Ok(())
+    }
+
+    /// Compare the full state that was authorized, not just its revision.
+    pub fn advance(
+        key: &RunKey,
+        current: Option<&Self>,
+        expected: Option<&Self>,
+        change: LoopChange,
+    ) -> Result<Self> {
+        if current != expected {
+            return Err(Error::Conflict);
+        }
+        let next = match (current, change) {
+            (
+                None,
+                LoopChange::Create {
+                    plan,
+                    input,
+                    started_at_ms,
+                    expires_at_ms,
+                    max_steps,
+                },
+            ) => Self(Record {
+                format: 1,
+                key: key.encoded()?,
+                remaining: plan.budget,
+                plan,
+                started_at_ms,
+                expires_at_ms,
+                max_steps,
+                revision: 1,
+                phase: LoopPhase::Ready,
+                history: vec![Turn::User(input)],
+                metered_inputs: vec![],
+                output: Value::Null,
+            }),
+            (
+                Some(old),
+                LoopChange::Claim {
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) if old.0.phase == LoopPhase::Ready => {
+                if max_steps > old.0.max_steps || expires_at_ms > old.0.expires_at_ms {
+                    return Err(Error::InvalidTransition);
+                }
+                if old.steps() >= max_steps {
+                    return Err(Error::StepLimit);
+                }
+                Self(Record {
+                    phase: LoopPhase::InFlight,
+                    revision: old.0.revision + 1,
+                    max_steps,
+                    expires_at_ms,
+                    ..old.0.clone()
+                })
+            }
+            (
+                Some(old),
+                LoopChange::Append {
+                    turn,
+                    metered_input,
+                },
+            ) if old.0.phase == LoopPhase::InFlight => {
+                let mut next = old.clone();
+                if matches!(turn, Turn::Assistant(_)) {
+                    next.0.remaining = old.debit(old.0.remaining, metered_input)?;
+                    if let Some(count) = metered_input {
+                        next.0.metered_inputs.push(count);
+                    }
+                } else if metered_input.is_some() {
+                    return Err(Error::InvalidTransition);
+                }
+                next.0.history.push(turn);
+                next.0.phase = LoopPhase::Ready;
+                next.0.revision += 1;
+                next
+            }
+            (Some(old), LoopChange::Complete(output)) if old.0.phase == LoopPhase::InFlight => {
+                Self(Record {
+                    phase: LoopPhase::Completed,
+                    revision: old.0.revision + 1,
+                    output,
+                    ..old.0.clone()
+                })
+            }
+            _ => return Err(Error::InvalidTransition),
+        };
+        next.validate(key)?;
+        Ok(next)
+    }
+
+    /// Both adapters reject data that cannot be recovered losslessly.
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(&self.0).map_err(|_| Error::InvalidInput)?;
+        if bytes.len() > MAX_CHECKPOINT_BYTES
+            || serde_json::from_slice::<Record>(&bytes).as_ref().ok() != Some(&self.0)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok(bytes)
+    }
+    pub fn decode(key: &RunKey, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_CHECKPOINT_BYTES {
+            return Err(Error::Storage);
+        }
+        let state = Self(serde_json::from_slice(bytes).map_err(|_| Error::Storage)?);
+        state.validate(key).map_err(|_| Error::Storage)?;
+        if serde_json::to_vec(&state.0).map_err(|_| Error::Storage)? != bytes {
+            return Err(Error::Storage);
+        }
+        Ok(state)
+    }
+}
+
+/// The template and loop must be in the same trusted registry. Only the caller
+/// whose claim committed successfully may dispatch that one action.
+#[async_trait]
+pub trait LoopStore: TemplateStore {
+    async fn load_loop(&self, key: &RunKey) -> Result<Option<LoopState>>;
+    async fn change_loop(
+        &self,
+        key: &RunKey,
+        expected: Option<&LoopState>,
+        change: LoopChange,
+    ) -> Result<LoopState>;
+}

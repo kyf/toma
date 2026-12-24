@@ -9,6 +9,7 @@ use toma_storage::{
     InstanceRange, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES,
     RunKey, RunState, RunStore, Transition,
 };
+use toma_storage::{LoopChange, LoopState, LoopStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
 #[derive(Clone)]
@@ -45,6 +46,10 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_templates_v1 (
                     template_key TEXT PRIMARY KEY NOT NULL,
                     manifest BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_loops_v1 (
+                    run_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;",
             )?;
             Ok(db)
@@ -119,11 +124,16 @@ enum Table {
     Writes,
     Instances,
     Budgets,
+    Loops,
 }
 impl Table {
     fn read(self, conn: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
         // Do not allocate a corrupt, arbitrarily large blob on the Rust side.
         let sql = match self {
+            Self::Loops => {
+                "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
+                FROM toma_loops_v1 WHERE run_key=?1"
+            }
             Self::Budgets => {
                 "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
                 FROM toma_budgets_v1 WHERE budget_key=?1"
@@ -157,6 +167,10 @@ impl Table {
         let current = self.read(&tx, key)?;
         let (next, bytes) = advance(current.as_deref())?;
         let sql = match self {
+            Self::Loops => {
+                "INSERT INTO toma_loops_v1 (run_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
             Self::Budgets => {
                 "INSERT INTO toma_budgets_v1 (budget_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(budget_key) DO UPDATE SET checkpoint=excluded.checkpoint"
@@ -179,6 +193,38 @@ impl Table {
         }
         tx.commit().map_err(|_| Error::Storage)?;
         Ok(next)
+    }
+}
+
+#[async_trait]
+impl LoopStore for SqliteStore {
+    async fn load_loop(&self, key: &RunKey) -> Result<Option<LoopState>> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Loops
+                .read(db, &key.encoded()?)?
+                .map(|b| LoopState::decode(&key, &b))
+                .transpose()
+        })
+        .await
+    }
+    async fn change_loop(
+        &self,
+        key: &RunKey,
+        expected: Option<&LoopState>,
+        change: LoopChange,
+    ) -> Result<LoopState> {
+        let key = key.clone();
+        let expected = expected.cloned();
+        self.access(move |db| {
+            Table::Loops.change(db, &key.encoded()?, |bytes| {
+                let current = bytes.map(|b| LoopState::decode(&key, b)).transpose()?;
+                let next = LoopState::advance(&key, current.as_ref(), expected.as_ref(), change)?;
+                let bytes = next.encode()?;
+                Ok((next, bytes))
+            })
+        })
+        .await
     }
 }
 

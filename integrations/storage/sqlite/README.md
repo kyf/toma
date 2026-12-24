@@ -1,6 +1,6 @@
 # SqliteStore
 
-`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1 和 toma_templates_v1 四张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
+`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1、toma_templates_v1 和 toma_loops_v1 五张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
 
 每份检查点是一行记录，含私有状态与可重建事件。通过 BEGIN IMMEDIATE 事务串行完成读取、修订号或预留 ID 核对、状态转换与写回。共享连接的等待使用异步锁，文件操作在阻塞线程执行，独立连接的数据库忙等待上限为三秒。持久化调用中断时后台事务仍可能提交，必须重读再决定下一步。读取到错误格式、越界数据或不合法状态序列时直接失败。
 
@@ -27,3 +27,7 @@ toma_budgets_v1 与写入审批和实例休眠使用独立的表。每个账户�
 toma_templates_v1 存储规范化的版本 1 声明。一个数据库对应一个宿主模板目录。JSON 数组编码的名称及版本构成唯一键。登记事务只在键不存在时插入，已存在时逐字节比较，同内容成功、不同内容返回 Conflict。读取限制为 1 MiB，格式由 Runtime 检查。宿主应保护其中的业务指令，并从独立于数据库的受信配置核对完整定义和子模板清单。
 
 模板和实例通过名称及版本关联。已有休眠记录不会自动生成模板。为旧实例接入此能力时，先从可信来源登记原版本，禁止拿同名新定义代替。没有自动升级、删除或回退。参见[重开与冲突测试](tests/templates.rs)和[长期实例示例](../../../examples/sleeping-instance/README.md)。
+
+## 默认 ToolLoop
+
+toma_loops_v1 以完整 RunKey 定位单个动作序列，格式 1 的检查点最多 1 MiB。创建、领取与结果提交各自使用短事务，比较完整旧状态，避免在旧定义或旧参数上领取。每次读取校验作用域、模板身份、修订号、历史顺序、调用 ID 与剩余预算。中断后先读实际状态，禁止重新领取 InFlight。表中可能保留明确的业务原文。参见[检查点协议](../../../docs/architecture/tool-loop.md)和[退出与重开测试](tests/loops.rs)。

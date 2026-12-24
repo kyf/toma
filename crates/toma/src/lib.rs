@@ -12,8 +12,8 @@ pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
     AuditContext, AuditEvent, AuditKind, BatchDelivery, BatchItem, BatchReport, BudgetAccount,
     Cancellation, EventInbox, EventWorker, InstanceCursor, InstanceLimits, InstancePool,
-    ModelBudget, Preview, QueuedEvent, QueuedPage, Runtime, Session, TemplateId, TokenBudget,
-    TokenRates, WakeReport, WriteRun,
+    LoopReport, ModelBudget, Preview, QueuedEvent, QueuedPage, Runtime, Session, TemplateId,
+    TokenBudget, TokenRates, WakeReport, WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,
@@ -23,7 +23,8 @@ pub use toma_skill::{Skill, SkillCatalog};
 pub use toma_storage as storage;
 pub use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, DeliveryStatus, InstanceIndex, InstanceKey,
-    InstancePhase, InstanceState, InstanceStore, InterruptionReview, ModelReservation, RunChange,
-    RunKey, RunPhase, RunState, RunStore, TemplateStore, WriteIntent,
+    InstancePhase, InstanceState, InstanceStore, InterruptionReview, LoopPhase, LoopState,
+    LoopStore, ModelReservation, RunChange, RunKey, RunPhase, RunState, RunStore, TemplateStore,
+    WriteIntent,
 };
 pub use toma_tool::{DynTool, Tool, WriteContext, WriteTool};

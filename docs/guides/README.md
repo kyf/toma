@@ -370,3 +370,29 @@ let pool = pool.register(template)?;
 - 普通 `InstancePool::register` 仍可用于仅在内存组装的模板。需要版本保护的应用应从首次注册起显式 pin，在每次重启后通过 restore 装载已批准版本。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test templates` 复现[模板契约、并发登记和撤权测试](../../integrations/storage/sqlite/tests/templates.rs)。
+
+## 23. 在模型回复和工具执行之间暂停
+
+选择[逐动作执行示例](../../examples/resumable-loop/main.rs)时，先按第 22 节固定模板，并把当前已授权的模板注册到实例池。同一个持久化地址必须指向同一个受信模板目录。宿主保存稳定的 RunKey，其中包含已认证作用域、实例、业务任务和运行标识。创建时只提交输入。
+
+```rust
+let key = RunKey::new(scope, "desk-1", "case-7", "run-1")?;
+let id = TemplateId::new("support", "v1")?;
+let revision = pool.create_loop(&store, &key, &id, "Ticket 7", &cancel).await?;
+let step = pool.advance_loop(&store, &key, revision, &cancel).await?;
+```
+
+若 step.next_action 为 Some(ActionKind::Tool)，请求和调用 ID 已保存，工具还未执行。此时可以关闭连接。恢复时重新绑定运行时并核对模板，导入 LoopStore 读出同一 RunKey 的检查点。只有 Ready 可以用当前修订号推进，每次调用只执行一步。
+
+```rust
+let state = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+if state.phase() == LoopPhase::Ready {
+    let next = pool.advance_loop(&store, &key, state.revision(), &cancel).await?;
+    // 只有 next.output 为 Some 时才向业务交付。
+}
+```
+
+- Completed 无须继续。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
+- 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
+- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。写入类工具仍通过第 11 节的独立流程授权。
+- 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。

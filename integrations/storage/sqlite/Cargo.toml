@@ -41,3 +41,7 @@ path = "../../../examples/event-worker/main.rs"
 [[example]]
 name = "model-budget"
 path = "../../../examples/model-budget/main.rs"
+
+[[example]]
+name = "resumable-loop"
+path = "../../../examples/resumable-loop/main.rs"

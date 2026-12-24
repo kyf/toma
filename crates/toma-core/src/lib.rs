@@ -129,6 +129,8 @@ impl Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunStatus {
     Running,
+    /// A single ToolLoop action yielded. The host must still check storage.
+    Paused,
     Completed,
     Failed,
     Cancelled,

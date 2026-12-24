@@ -1,0 +1,22 @@
+# 从已保存的工具请求继续执行
+
+在仓库根目录运行 `cargo run --locked -p toma-storage-sqlite --example resumable-loop`。示例使用本地模型、强类型 Rust 工具和临时 SQLite 文件，不需要服务或密钥。
+
+```text
+pending tool at revision 3
+steps=4 revision=9 result="resolved"
+```
+
+[程序](main.rs)在首个模型请求提交后释放连接、实例池和 Runtime，随后从新的连接读取同一条工单任务。模型已选中查询工具，重开后直接按原参数查询，再让模型读取真实工具返回值。最后一步检查交付结果。
+
+| 已确认的修订号 | 已完成的工作 | 下一步 |
+| --- | --- | --- |
+| 1 | 固定输入、模板和预算 | 请求模型 |
+| 3 | 模型返回调用 ID 和参数 | 执行查询 |
+| 5 | 保存匹配该 ID 的工具结果 | 模型生成回答 |
+| 7 | 保存待校验的回答 | 验收输出 |
+| 9 | 保存最终结果 | 结束 |
+
+偶数修订号表示某个动作已被领取。遇到这种状态先核对外部执行凭据。程序不会根据超时或进程重启自动重发。示例中的临时目录只在程序生命周期内存在，[进程退出测试](../../integrations/storage/sqlite/tests/loops.rs)另用父进程保留目录，在子进程退出后核对三个边界。
+
+参见[检查点协议](../../docs/architecture/tool-loop.md)和[接入指南](../../docs/guides/README.md)。

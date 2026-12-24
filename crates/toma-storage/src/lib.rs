@@ -305,6 +305,8 @@ pub trait RunStore: Send + Sync {
 
 mod template;
 pub use template::{TemplateBytes, TemplateId, TemplateStore};
+mod tool_loop;
+pub use tool_loop::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore};
 mod budget;
 pub use budget::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, MAX_MODEL_RESERVATIONS, ModelBudget,

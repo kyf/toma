@@ -17,6 +17,10 @@ impl AgentTemplate {
     /// Persist a declarative ToolLoop template. Arbitrary Rust strategies cannot
     /// be reconstructed from data and must not silently fall back to ToolLoop.
     pub async fn pin(&self, store: &dyn TemplateStore) -> Result<()> {
+        store.pin_template(&self.id, self.manifest()?).await
+    }
+
+    pub(super) fn manifest(&self) -> Result<TemplateBytes> {
         if self.agent.strategy.is_some() {
             return Err(Error::Config("custom strategy cannot be pinned".into()));
         }
@@ -29,9 +33,7 @@ impl AgentTemplate {
             children,
         };
         let bytes = serde_json::to_vec(&manifest).map_err(|_| Error::InvalidInput)?;
-        store
-            .pin_template(&self.id, TemplateBytes::new(bytes)?)
-            .await
+        TemplateBytes::new(bytes)
     }
 
     /// Load one exact version. The host must approve the full definition and

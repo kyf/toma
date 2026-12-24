@@ -95,6 +95,23 @@ impl ModelBinding {
         Ok(())
     }
 
+    pub(super) fn counter_budget(&self) -> Option<TokenBudget> {
+        self.counter.as_ref().map(|c| c.budget)
+    }
+
+    pub(super) fn stored_prices(&self) -> Result<Option<(crate::TokenRates, u32)>> {
+        self.meter
+            .as_ref()
+            .map(|m| {
+                let cap = self
+                    .provider
+                    .max_output_tokens()
+                    .ok_or(Error::UnsupportedModel)?;
+                Ok((m.stored_rates()?, cap.get()))
+            })
+            .transpose()
+    }
+
     pub fn request<'a>(
         &self,
         def: &AgentDefinition,

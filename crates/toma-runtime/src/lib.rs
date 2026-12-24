@@ -7,7 +7,8 @@ use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
-    InstanceCursor, InstanceLimits, InstancePool, QueuedEvent, QueuedPage, TemplateId, WakeReport,
+    InstanceCursor, InstanceLimits, InstancePool, LoopReport, QueuedEvent, QueuedPage, TemplateId,
+    WakeReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
@@ -76,11 +77,38 @@ struct Audit {
     emit: Box<Emit>,
 }
 
+struct SegmentOptions<'a> {
+    previews: Option<&'a Sender<Preview>>,
+    control: Option<&'a instance::Control<'a>>,
+    checkpoint: Option<&'a toma_storage::LoopState>,
+}
+
+enum Progress {
+    Yield(Turn),
+    Complete(serde_json::Value),
+}
+
+struct Segment {
+    id: u64,
+    status: RunStatus,
+    steps: u32,
+    events: Vec<RunEvent>,
+    output: Result<Progress>,
+}
+
+struct Prepared<'a> {
+    model: &'a ModelBinding,
+    instructions: String,
+    specs: Vec<ToolSpec>,
+    contract: Option<&'a output::Contract>,
+}
+
 struct Journal<'a> {
     id: u64,
     step: u32,
     events: Vec<RunEvent>,
     remaining: Option<ModelBudget>,
+    checkpoint: Option<&'a toma_storage::LoopState>,
     observer: &'a Observer,
     audit: Option<(AuditContext, &'a Emit)>,
     previews: Option<&'a Sender<Preview>>,
@@ -246,6 +274,44 @@ impl Runtime {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
+        let segment = self
+            .run_segment(
+                agent,
+                scope,
+                history,
+                cancel,
+                SegmentOptions {
+                    previews,
+                    control,
+                    checkpoint: None,
+                },
+            )
+            .await;
+        RunReport {
+            id: segment.id,
+            status: segment.status,
+            steps: segment.steps,
+            events: segment.events,
+            output: segment.output.and_then(|progress| match progress {
+                Progress::Complete(value) => Ok(value),
+                Progress::Yield(_) => Err(Error::InvalidTransition),
+            }),
+        }
+    }
+
+    async fn run_segment(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        history: Vec<Turn>,
+        cancel: &Cancellation,
+        options: SegmentOptions<'_>,
+    ) -> Segment {
+        let SegmentOptions {
+            previews,
+            control,
+            checkpoint,
+        } = options;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
         let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
@@ -256,9 +322,12 @@ impl Runtime {
             .and_then(|a| (a.resolve)(scope, id).map(|context| (context, a.emit.as_ref())));
         let mut journal = Journal {
             id,
-            step: 0,
+            step: checkpoint.map_or(0, |state| state.steps()),
             events: vec![],
-            remaining: agent.definition.run_budget,
+            remaining: checkpoint.map_or(agent.definition.run_budget, |state| {
+                state.remaining_budget()
+            }),
+            checkpoint,
             observer: &*self.observer,
             audit,
             previews,
@@ -277,13 +346,14 @@ impl Runtime {
             }
         };
         let status = match &output {
-            Ok(_) => RunStatus::Completed,
+            Ok(Progress::Complete(_)) => RunStatus::Completed,
+            Ok(Progress::Yield(_)) => RunStatus::Paused,
             Err(Error::Cancelled) => RunStatus::Cancelled,
             Err(Error::Timeout) => RunStatus::TimedOut,
             Err(_) => RunStatus::Failed,
         };
         journal.record(EventKind::Ended(status));
-        RunReport {
+        Segment {
             id: journal.id,
             status,
             steps: journal.step,
@@ -315,22 +385,7 @@ impl Runtime {
         journal.check_wait(cancel, deadline)
     }
 
-    async fn execute(
-        &self,
-        agent: &Agent,
-        scope: &Scope,
-        mut history: Vec<Turn>,
-        journal: &mut Journal<'_>,
-        cancel: &Cancellation,
-        deadline: tokio::time::Instant,
-    ) -> Result<serde_json::Value> {
-        if [&scope.tenant, &scope.subject, &scope.session]
-            .iter()
-            .any(|s| s.trim().is_empty())
-        {
-            return Err(Error::Denied);
-        }
-        let def = &agent.definition;
+    fn prepare(&self, def: &AgentDefinition) -> Result<Prepared<'_>> {
         let model = self
             .models
             .get(&def.model)
@@ -368,8 +423,45 @@ impl Runtime {
             specs.push(entry.spec.clone());
         }
 
+        Ok(Prepared {
+            model,
+            instructions,
+            specs,
+            contract,
+        })
+    }
+
+    async fn execute(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        mut history: Vec<Turn>,
+        journal: &mut Journal<'_>,
+        cancel: &Cancellation,
+        deadline: tokio::time::Instant,
+    ) -> Result<Progress> {
+        if [&scope.tenant, &scope.subject, &scope.session]
+            .iter()
+            .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::Denied);
+        }
+        let def = &agent.definition;
+        let Prepared {
+            model,
+            instructions,
+            specs,
+            contract,
+        } = self.prepare(def)?;
+
         let mut seen = HashSet::new();
-        for step in 1..=def.max_steps {
+        if journal.checkpoint.is_some() {
+            seen.extend(history.iter().filter_map(|turn| match turn {
+                Turn::ToolResult { call_id, .. } => Some(call_id.clone()),
+                _ => None,
+            }));
+        }
+        for step in journal.step + 1..=def.max_steps {
             if let Some(control) = journal.control {
                 control.charge(scope)?;
             }
@@ -386,12 +478,23 @@ impl Runtime {
                         model.request(def, scope, &instructions, &specs, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
+                        let quoted = reservation.output_cap();
+                        if journal.checkpoint.is_some_and(|state| {
+                            state.plan().prices.map(|(_, cap)| cap) != Some(quoted)
+                        }) || model.provider.max_output_tokens().map(|v| v.get()) != Some(quoted)
+                        {
+                            return Err(Error::UnsupportedModel);
+                        }
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
                         // A reservation is never a license to bypass a late cancellation.
                         self.before_dispatch(scope, journal, cancel, deadline, || {
                             Action::CallModel
                         })?;
+                        if model.provider.max_output_tokens().map(|v| v.get()) != Some(quoted) {
+                            return Err(Error::UnsupportedModel);
+                        }
+                        journal.check_wait(cancel, deadline)?;
                     }
                     let reply = match journal.previews {
                         Some(tx) => {
@@ -449,8 +552,11 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::Complete(validated.clone())
                     })?;
-                    return Ok(validated);
+                    return Ok(Progress::Complete(validated));
                 }
+            }
+            if journal.checkpoint.is_some() {
+                return Ok(Progress::Yield(history.pop().ok_or(Error::Protocol)?));
             }
             tokio::task::yield_now().await;
         }
