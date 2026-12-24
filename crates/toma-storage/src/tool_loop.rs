@@ -2,6 +2,7 @@
 //! never replayed, including after a process exit or lost commit acknowledgement.
 use super::{MAX_CHECKPOINT_BYTES, ModelBudget, RunKey, TemplateId, TemplateStore, TokenRates};
 use super::{RunPhase, RunState, Transition};
+mod settled;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,6 +80,11 @@ pub enum LoopChange {
     ConfirmWrite {
         receipt: String,
     },
+    /// Only the fixed terminal status can be associated with the model call.
+    ShareWriteStatus {
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
     CloseInterrupted {
         actor: String,
         evidence: String,
@@ -111,6 +117,11 @@ struct Record {
     review: Option<LoopReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     write: Option<super::Record>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    settled: Vec<settled::SettledWrite>,
+    // Closing an unrelated ambiguous action removes private write records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_offset: Option<u32>,
 }
 
 impl LoopState {
@@ -201,7 +212,7 @@ impl LoopState {
         if self.0.phase == LoopPhase::Interrupted {
             return self.validate_review();
         }
-        let approval = self.validate_write(key)?;
+        let offset = self.validate_writes(key)?;
         if self.0.review.is_some()
             || self.0.plan.bindings.is_empty()
             || self.0.plan.budget.is_some() && self.0.plan.prices.is_none()
@@ -213,8 +224,8 @@ impl LoopState {
         }
         let in_flight = self.0.phase == LoopPhase::InFlight;
         let completed = self.0.phase == LoopPhase::Completed;
-        if self.steps() + u32::from(in_flight || approval > 0) > self.0.max_steps
-            || self.0.revision != 1 + 2 * u64::from(self.steps()) + u64::from(in_flight) + approval
+        if self.steps() + u32::from(in_flight || self.0.write.is_some()) > self.0.max_steps
+            || self.0.revision != 1 + 2 * u64::from(self.steps()) + u64::from(in_flight) + offset
             || completed
                 && !matches!(
                     self.0.history.last(),
@@ -255,43 +266,13 @@ impl LoopState {
         Ok(())
     }
 
-    fn validate_write(&self, key: &RunKey) -> Result<u64> {
-        let Some(write) = &self.0.write else {
-            if self.0.format != 1 || self.phase() == LoopPhase::WaitingWrite {
-                return Err(Error::InvalidTransition);
-            }
-            return Ok(0);
-        };
-        if self.phase() != LoopPhase::WaitingWrite {
-            return Err(Error::InvalidTransition);
-        }
-        RunState::validate_record(key, write)?;
-        let Some(Turn::Assistant(Reply::Call(call))) = self.history().last() else {
-            return Err(Error::InvalidTransition);
-        };
-        let Transition::Submit(intent) = &write.changes[0] else {
-            return Err(Error::InvalidTransition);
-        };
-        let executing = matches!(
-            write.changes.last().map(Transition::phase),
-            Some(RunPhase::Reconciling | RunPhase::Completed)
-        );
-        if self.0.format != if executing { 4 } else { 3 }
-            || intent.agent != self.plan().template.name
-            || intent.definition_version != self.plan().template.version
-            || intent.call.name != call.name
-            || intent.call.arguments != call.arguments
-            || intent.expires_at_ms <= self.started_at_ms()
-            || intent.expires_at_ms > self.expires_at_ms()
-        {
-            return Err(Error::InvalidTransition);
-        }
-        Ok(write.changes.len() as u64)
-    }
-
     fn validate_review(&self) -> Result<()> {
         let r = self.0.review.as_ref().ok_or(Error::InvalidTransition)?;
-        if self.0.format != 2
+        let extra = self.0.removed_offset.unwrap_or(0);
+        if !matches!(
+            (self.0.format, self.0.removed_offset),
+            (2, None) | (5, Some(1..))
+        ) || !self.0.settled.is_empty()
             || self.0.write.is_some()
             || !super::valid(&r.actor)
             || !super::valid(&r.evidence)
@@ -299,7 +280,8 @@ impl LoopState {
             || r.template != self.0.plan.template
             || !(1..=self.0.max_steps).contains(&r.step)
             || (r.step % 2 == 1) != (r.action == ActionKind::Model)
-            || r.claimed_revision != 2 * u64::from(r.step)
+            || extra > ((r.step - 1) / 2) * 3
+            || r.claimed_revision != 2 * u64::from(r.step) + u64::from(extra)
             || self.0.revision != r.claimed_revision + 1
             || !self.0.history.is_empty()
             || !self.0.plan.bindings.is_empty()
@@ -318,7 +300,7 @@ impl LoopState {
         let previous = self.pending_write().ok_or(Error::InvalidTransition)?;
         let next = RunState::advance(key, Some(&previous), previous.revision(), change)?;
         Ok(Self(Record {
-            format: 4,
+            format: self.format_with_history(4),
             revision: self.revision() + 1,
             write: Some(next.0),
             ..self.0.clone()
@@ -360,6 +342,8 @@ impl LoopState {
                 output: Value::Null,
                 review: None,
                 write: None,
+                settled: vec![],
+                removed_offset: None,
             }),
             (
                 Some(old),
@@ -428,7 +412,7 @@ impl LoopState {
                     transition,
                 )?;
                 let pending = Self(Record {
-                    format: 3,
+                    format: old.format_with_history(3),
                     phase: LoopPhase::WaitingWrite,
                     revision: old.revision() + 1,
                     max_steps,
@@ -461,6 +445,15 @@ impl LoopState {
             (Some(old), LoopChange::ConfirmWrite { receipt }) => {
                 old.advance_write(key, Transition::Complete { receipt })?
             }
+            (
+                Some(old),
+                LoopChange::ShareWriteStatus {
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) if old.phase() == LoopPhase::WaitingWrite => {
+                old.share_write(max_steps, expires_at_ms)?
+            }
             (Some(old), LoopChange::Complete(output)) if old.0.phase == LoopPhase::InFlight => {
                 Self(Record {
                     phase: LoopPhase::Completed,
@@ -490,7 +483,7 @@ impl LoopState {
                 // Build a minimal terminal record even if the original snapshot
                 // was at the byte limit. Never carry forward private payloads.
                 Self(Record {
-                    format: 2,
+                    format: old.format_with_history(2),
                     key: old.0.key.clone(),
                     plan: LoopPlan {
                         template,
@@ -509,6 +502,8 @@ impl LoopState {
                     output: Value::Null,
                     review: Some(review),
                     write: None,
+                    settled: vec![],
+                    removed_offset: (!old.0.settled.is_empty()).then(|| old.write_offset()),
                 })
             }
             _ => return Err(Error::InvalidTransition),

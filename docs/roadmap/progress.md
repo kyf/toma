@@ -191,9 +191,15 @@
 - [七项测试](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)重复 40 轮通过。覆盖双连接独占、提交后撤权或取消、回执丢失或替换、过期、缺少审计映射和凭证异常。子进程在取得资格后、模拟业务写入后、凭证提交后分别退出，父进程每次重开均为零次写入。
 - `cargo test --locked -p toma-storage-sqlite --test loops` 的 39 项通过。`bash scripts/check.sh` 本地 223 项测试、十四个离线示例、CLI、文档和静态检查通过。业务系统仍需自行去重和鉴权。父任务到期后不自动延长核对窗口。
 
+## 2026-12-24 · 受权回传写入状态并继续执行
+
+- [2bead29 的推送检查](https://github.com/kyf/toma/actions/runs/51487946652)通过。新增 `LoopApproval::share_status`。宿主同意后只回传固定终态，关联原模型调用 ID。每次写入保留受信审批记录，拒绝同工具在一次运行中复用业务操作 ID。原始凭证不会追加到模型历史。披露后使用格式 5，后续中断核对终结按最小保留规则清理明细。
+- [六项状态回传测试](../../integrations/storage/sqlite/tests/loops/approval/share.rs)重复 40 轮通过，覆盖双连接争用、重开、未确认写入、撤权、审计、操作 ID 复用和损坏记录。新增[离线跟进单](../../examples/approved-loop/README.md)，审批后重开数据库，四个动作步骤、父修订号 12 完成交付。
+- `cargo test --locked -p toma-storage-sqlite --test loops` 的 45 项通过。`bash scripts/check.sh` 本地 229 项测试、十五个离线示例、CLI、文档与静态检查通过。业务系统仍要独立鉴权和去重，生产联调未验收。
+
 ## 下一个可独立验收的增量
 
-1. 由受信宿主确认可披露的写入结果，将最小状态关联到原模型调用 ID，再继续推进。验证重复回传、跨任务替换、审批记录保留和原始凭证不进入模型历史。
+1. 在本机通信适配器实现跨进程事件唤醒。仅传无正文的扫描信号，复用受权分页与原子领取。验证子进程提交、跨作用域隔离、重复通知、通知失败和启动恢复。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

@@ -14,6 +14,7 @@ stateDiagram-v2
     Ready --> InFlight : 原子领取一个动作
     Ready --> WaitingWrite : 宿主提交写入申请
     WaitingWrite --> WaitingWrite : 审批、写入或核对
+    WaitingWrite --> Ready : 宿主同意回传终态
     InFlight --> Ready : 提交模型回复或工具结果
     InFlight --> Completed : 提交验收后的最终结果
     InFlight --> Interrupted : 核对后终结
@@ -38,7 +39,7 @@ stateDiagram-v2
 
 - 一份申请绑定原 RunKey、整个父快照、模板版本、工具版本、原调用名称和参数。模型调用 ID 留在历史里，写入操作 ID 由宿主提供。对两种调用 ID 分别检查策略。强类型往返必须保留所有参数，例如反序列化忽略多余字段时也会拒绝。
 - [审批适配器](../../crates/toma-runtime/src/instance/resumable/approval.rs)复用 WriteRun 的申请与审批流程。内部 RunState 连同父状态在同一个 LoopStore 事务保存。独立 RunStore 无法通过相同 RunKey 取出这份申请。操作失败或回执丢失时重读父记录，禁止向独立通道补交同一申请。
-- WaitingWrite 占据下一个工具位置，steps 只计已提交动作。每次提交、决定、撤回各增加一个父修订号。子修订号从 1 起算。等待期间父修订号等于 1 加两倍已提交步数再加子修订号。判断阶段要读取 phase，不能依赖奇偶性。每次决定重新绑定当前权限并比较完整父快照，竞争失败返回 Conflict。
+- WaitingWrite 占据下一个工具位置，steps 只计已提交动作。每次提交、决定、撤回各增加一个父修订号。子修订号从 1 起算。首次等待期间父修订号等于 1 加两倍已提交步数再加子修订号。后续写入叠加已归档的修订增量。判断阶段要读取 phase，不能依赖奇偶性。每次决定重新绑定当前权限并比较完整父快照，竞争失败返回 Conflict。
 - 业务截止时间不能晚于父截止时间。超时不会主动唤醒。拒绝及撤回不会自动改用新参数重试。父状态为 WaitingWrite 时，普通 advance_loop 和 read_loop_output 一律拒绝。
 
 ### 执行或核对写入
@@ -58,6 +59,18 @@ stateDiagram-v2
 进程中断、工具错误、回执无法确认时先重读父记录。Reconciling 即使没有凭证也不允许重发。业务截止时间过后只允许在父运行仍有效且鉴权通过时核对已领取的操作。父运行过期后保留证据，改由宿主线下查证，不自动延期。已提交的凭证不会直接发送给模型。
 
 若开启审计，缺少当前映射会在预留和查询前拒绝。WriteRequested 和 WriteLookupRequested 仅表示请求进入检查，Ended(Paused) 表示循环仍挂起。事件不包含参数、凭证和操作 ID。宿主从子记录的 changes_since 读取实际阶段变化，详见[接入步骤](../guides/README.md)、[审批竞争测试](../../integrations/storage/sqlite/tests/loops/approval.rs)与[进程退出测试](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)。
+
+### 将获准的状态关联到模型调用
+
+`LoopApproval::share_status` 在绑定当前权限后，向受信宿主提供 RunKey、写入子记录和拟披露的 JSON 值。宿主只能同意或拒绝。结果对象只有 status 字段，取值为 completed、rejected、cancelled 或 expired。WaitingApproval、Approved 和 Reconciling 不能生成结果。未获得同意时保持 WaitingWrite。
+
+同意后在同一事务归档审批记录、写入原调用 ID 的 ToolResult 并改为 Ready。历史不追加凭证、审批主体、宿主操作 ID 或其他业务数据。原输入和模型自己提出的参数仍在历史中。宿主决定披露前须考虑后续请求的上下文。提交后的状态会成为该运行后续模型请求的输入，不能靠取消当前读取撤销。下一步另行调用 advance_loop，仍检查当前模板权限、模型调用策略、步数、时限和预算。
+
+- 该操作只计一个工具步骤，归档和回传同时完成，父修订号增加 1。若一个已归档操作有 N 条子变更，父修订号比普通工具多 N 减 1。后续应使用接口返回的修订号。
+- `settled_writes()` 按工具步骤返回受信宿主可查的子记录。同一任务运行中，相同工具不得再次申请同一宿主操作 ID。跨运行的幂等性继续由业务系统保障。
+- 并发回传只有一次成功。若回执丢失，重读原键。已经 Ready 时无需再次审批或写入。某个后续普通动作中断并经人工核对终结时，按最小保留规则清除历史和写入归档，仅保留核对信息与修订偏移。审计留存由宿主另行处理。
+
+[离线示例](../../examples/approved-loop/README.md)与[状态回传测试](../../integrations/storage/sqlite/tests/loops/approval/share.rs)覆盖获准和拒绝路径。运行事件 WriteStatusRequested 仅记录申请，不带状态对象或业务数据。
 
 ## 只读恢复最终交付
 

@@ -1,6 +1,6 @@
 //! A private WriteRun store bound to one exact ToolLoop snapshot.
 //! A normal RunStore cannot see or dispatch an embedded approval.
-use super::{BoundLoop, Cancellation, InstancePool, now_ms};
+use super::{BoundLoop, Cancellation, InstancePool, LoopReport, now_ms};
 use crate::{ApprovalDecision, SegmentOptions, WriteRun};
 use async_trait::async_trait;
 use std::sync::OnceLock;
@@ -83,7 +83,7 @@ impl<T: WriteTool> ApprovalSlot<'_, T> {
             .authorize(self.key, self.cancel, self.bound.expires_at_ms)
     }
 
-    async fn dispatch(&self, intent: &WriteIntent) -> Result<RunState> {
+    async fn check_snapshot(&self, intent: &WriteIntent) -> Result<()> {
         let root = &self.bound.root;
         // A handle may have been held across a cancellation or withdrawal.
         if self.store.load_loop(self.key).await?.as_ref() != Some(&self.bound.state) {
@@ -92,7 +92,12 @@ impl<T: WriteTool> ApprovalSlot<'_, T> {
         if root.loop_plan(self.store).await? != *self.bound.state.plan() {
             return Err(Error::Denied);
         }
-        self.check_live(intent)?;
+        self.check_live(intent)
+    }
+
+    async fn dispatch(&self, intent: &WriteIntent) -> Result<RunState> {
+        self.check_snapshot(intent).await?;
+        let root = &self.bound.root;
         self.run()?
             .resume_checked(self.key, self.cancel, root.control.deadline(), || {
                 self.check_proposal()?;
@@ -109,6 +114,47 @@ impl<T: WriteTool> ApprovalSlot<'_, T> {
             self,
             self.tool,
         )
+    }
+
+    fn journal(&self) -> crate::Journal<'_> {
+        let root = &self.bound.root;
+        let mut journal = root.pool.runtime.open_journal(
+            root.session.agent,
+            self.key.scope(),
+            SegmentOptions {
+                previews: None,
+                control: Some(&root.control),
+                checkpoint: Some(&self.bound.state),
+            },
+        );
+        journal.step += 1;
+        journal
+    }
+
+    async fn share(
+        &self,
+        write: &RunState,
+        status: &serde_json::Value,
+        permit: impl FnOnce(&RunKey, &RunState, &serde_json::Value) -> bool,
+    ) -> Result<LoopState> {
+        self.check_snapshot(write.intent()).await?;
+        if !permit(self.key, write, status) {
+            return Err(Error::Denied);
+        }
+        self.check_live(write.intent())?;
+        let state = &self.bound.state;
+        let change = LoopChange::ShareWriteStatus {
+            max_steps: self.bound.max_steps,
+            expires_at_ms: self.bound.expires_at_ms,
+        };
+        let confirmed = self
+            .store
+            .change_loop(self.key, Some(state), change.clone())
+            .await?;
+        if confirmed != LoopState::advance(self.key, Some(state), Some(state), change)? {
+            return Err(Error::Storage);
+        }
+        Ok(confirmed)
     }
 
     fn check_proposal(&self) -> Result<&ToolCall> {
@@ -188,33 +234,53 @@ impl<T: WriteTool> LoopApproval<'_, T> {
             RunPhase::Reconciling => EventKind::WriteLookupRequested,
             _ => return Err(Error::InvalidTransition),
         };
-        let root = &slot.bound.root;
-        let runtime = root.pool.runtime;
-        let mut journal = runtime.open_journal(
-            root.session.agent,
-            slot.key.scope(),
-            SegmentOptions {
-                previews: None,
-                control: Some(&root.control),
-                checkpoint: Some(state),
-            },
-        );
-        journal.step += 1;
+        let runtime = slot.bound.root.pool.runtime;
+        let mut journal = slot.journal();
         let result = if runtime.audit.is_some() && journal.audit.is_none() {
             Err(Error::Denied)
         } else {
             journal.record(event);
             slot.dispatch(write.intent()).await
         };
-        journal.record(EventKind::Ended(match &result {
-            Ok(_) => RunStatus::Paused,
-            Err(Error::Cancelled) => RunStatus::Cancelled,
-            Err(Error::Timeout) => RunStatus::TimedOut,
-            Err(_) => RunStatus::Failed,
-        }));
+        journal.record(EventKind::Ended(status_for(&result)));
         let result = result?;
         slot.check_live(result.intent())?;
         Ok(result)
+    }
+
+    /// Persist only a fixed status object under the original model call ID.
+    /// The host must explicitly approve its disclosure to subsequent model
+    /// requests. No arbitrary receipt or host-supplied payload is accepted.
+    /// Execution stays paused until a separate advance_loop call.
+    pub async fn share_status(
+        self,
+        permit: impl FnOnce(&RunKey, &RunState, &serde_json::Value) -> bool,
+    ) -> Result<LoopReport> {
+        let slot = &self.0;
+        let state = &slot.bound.state;
+        let write = state.pending_write().ok_or(Error::InvalidTransition)?;
+        let status = state
+            .pending_write_status()
+            .ok_or(Error::InvalidTransition)?;
+        let runtime = slot.bound.root.pool.runtime;
+        let mut journal = slot.journal();
+        let result = if runtime.audit.is_some() && journal.audit.is_none() {
+            Err(Error::Denied)
+        } else {
+            journal.record(EventKind::WriteStatusRequested);
+            slot.share(&write, &status, permit).await
+        };
+        journal.record(EventKind::Ended(status_for(&result)));
+        let saved = result?;
+        slot.check_live(write.intent())?;
+        Ok(LoopReport {
+            run_id: journal.id,
+            events: journal.events,
+            revision: saved.revision(),
+            steps: saved.steps(),
+            next_action: saved.next_action(),
+            output: None,
+        })
     }
 
     /// Cancel a waiting or approved request before a write reservation exists.
@@ -226,6 +292,15 @@ impl<T: WriteTool> LoopApproval<'_, T> {
             .pending_write()
             .ok_or(Error::InvalidTransition)?;
         slot.run()?.withdraw(slot.key, &write).await
+    }
+}
+
+fn status_for<T>(result: &Result<T>) -> RunStatus {
+    match result {
+        Ok(_) => RunStatus::Paused,
+        Err(Error::Cancelled) => RunStatus::Cancelled,
+        Err(Error::Timeout) => RunStatus::TimedOut,
+        Err(_) => RunStatus::Failed,
     }
 }
 

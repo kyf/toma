@@ -394,7 +394,7 @@ if state.phase() == LoopPhase::Ready {
 
 - Completed 无须继续推进。若交付回执丢失，按第 25 节重新读取。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
 - 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
-- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。独立写入见第 11 节。循环内审批与执行见第 26、27 节。
+- 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。独立写入见第 11 节。循环内审批、执行和结果回传见第 26 至 28 节。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。
 
 ## 24. 核对并终结中断的动作
@@ -469,3 +469,23 @@ if matches!(write.phase(), RunPhase::Approved | RunPhase::Reconciling) {
 - 子记录 Completed 只说明宿主保存了业务凭证。此时父循环仍为 WaitingWrite，历史中不含凭证。事件枚举新增 WriteRequested、WriteLookupRequested，需要更新穷尽匹配。
 
 在仓库根目录运行 `cargo test --locked -p toma-storage-sqlite --test loops approval::dispatch`。测试用临时目录中的独立文件模拟外部系统，三个子进程分别在资格提交、业务写入和凭证提交后退出。[测试代码](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)会验证重启时实际写入和查询次数。
+
+## 28. 仅披露写入终态并继续循环
+
+受信宿主应提取第 27 节的最新快照，确认业务规则允许把状态加入本次运行的后续模型请求。先用 `pending_write_status()` 检查拟披露的内容。无终态时不传值，不用成功或失败代替未知。下面的示例仅允许该业务操作已获得凭证时披露完成状态。
+
+```rust
+let confirmed = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+let step = pool.loop_approval(&store, &key, &confirmed, &tool, &cancel).await?
+    .share_status(|target, write, value| {
+        target == &key && write.intent().call.id == "create-7"
+            && write.receipt().is_some() && value == &serde_json::json!({"status":"completed"})
+    }).await?;
+let next = pool.advance_loop(&store, &key, step.revision, &cancel).await?;
+```
+
+- 状态回传与模型调用各自提交。前者的 LoopReport.output 为空，next_action 为 Model。模型可能给出新提案，仍需按实际阶段处理。出现 Conflict 或回执不明时从原键重读。
+- 支持多次不同的写入。用 `settled_writes()` 获取每次操作的工具步号和审批记录，限制原始数据的访问。后续中断终结将按第 24 节清理历史和归档。
+- 开启审计时需要当前关联映射。事件穷尽匹配需处理 WriteStatusRequested。只有成功提交的状态才会出现在后续请求中。
+
+运行 `cargo run --locked -p toma-storage-sqlite --example approved-loop` 验证[完整示例](../../examples/approved-loop/README.md)。格式和升级要求见 [SQLite 说明](../../integrations/storage/sqlite/README.md)。

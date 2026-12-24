@@ -70,6 +70,7 @@ impl AuditContext {
             EventKind::OutputRecoveryRequested => AuditKind::OutputRecoveryRequested,
             EventKind::WriteRequested => AuditKind::WriteRequested,
             EventKind::WriteLookupRequested => AuditKind::WriteLookupRequested,
+            EventKind::WriteStatusRequested => AuditKind::WriteStatusRequested,
             EventKind::Ended(status) => AuditKind::Ended { status: *status },
         };
         AuditEvent {
@@ -121,6 +122,7 @@ pub enum AuditKind {
     OutputRecoveryRequested,
     WriteRequested,
     WriteLookupRequested,
+    WriteStatusRequested,
     Ended {
         status: RunStatus,
     },

@@ -169,6 +169,8 @@ pub enum EventKind {
     WriteRequested,
     /// Read-only receipt reconciliation. Never authorizes a retry.
     WriteLookupRequested,
+    /// Ask the host to disclose only a terminal status to the model.
+    WriteStatusRequested,
     Ended(RunStatus),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

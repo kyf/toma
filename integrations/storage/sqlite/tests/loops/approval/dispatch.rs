@@ -603,3 +603,6 @@ async fn failed_writes_stay_fenced_after_lookup_errors_or_malformed_receipts() -
     }
     Ok(())
 }
+
+#[path = "share.rs"]
+mod share;

@@ -45,3 +45,7 @@ path = "../../../examples/model-budget/main.rs"
 [[example]]
 name = "resumable-loop"
 path = "../../../examples/resumable-loop/main.rs"
+
+[[example]]
+name = "approved-loop"
+path = "../../../examples/approved-loop/main.rs"
