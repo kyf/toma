@@ -66,8 +66,9 @@ pub enum LoopChange {
     },
 }
 
-/// Includes untrusted model content and sensitive tool results. Only output()
-/// is a validated final answer. A revision is scoped to one exact RunKey.
+/// Trusted storage view. Includes untrusted model content and sensitive tool
+/// results. A revision is scoped to one exact RunKey. Use the runtime's
+/// read_loop_output for delivery under current authorization and policy.
 #[derive(Clone, PartialEq)]
 pub struct LoopState(Record);
 
@@ -128,6 +129,7 @@ impl LoopState {
     pub fn history(&self) -> &[Turn] {
         &self.0.history
     }
+    /// Previously stored value, without current policy or contract checks.
     pub fn output(&self) -> Option<&Value> {
         (self.0.phase == LoopPhase::Completed).then_some(&self.0.output)
     }

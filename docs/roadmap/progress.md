@@ -173,9 +173,15 @@
 - [核对测试](../../integrations/storage/sqlite/tests/loops/review.rs)新增五项。双连接并发审核并重开数据库的场景重复 40 次，每次只有一个成功，迟到写回均失败。测试还覆盖了业务结果先提交、过期、撤权、跨租户、快照替换和损坏数据。子进程在工具完成、结果未写入时退出，父进程验证退出后核对终结。
 - `cargo test --locked -p toma-storage-sqlite --test loops` 的 20 项通过。`bash scripts/check.sh` 本地 204 项测试、十四个离线示例、CLI 与文档检查通过。格式 1 保持原样，首次核对终结使用格式 2，旧读取器不能读取此终态。核对本身不能终止活跃进程或撤销外部操作。
 
+## 2026-12-24 · 已完成 ToolLoop 的最终交付恢复
+
+- [4050dab 的推送检查](https://github.com/kyf/toma/actions/runs/51484650788)通过。新增 `InstancePool::read_loop_output`。重用受信模板与作用域检查，复核有效期、审计映射、原始候选值策略、当前输出契约和最终值。只读操作不领取动作、不重置时限、不重复计费。
+- [进程测试](../../integrations/storage/sqlite/tests/loops.rs)在最终提交后、API 返回前退出，父进程重开后模型与工具调用均为零。四个退出边界和[双连接读取](../../integrations/storage/sqlite/tests/loops/output.rs)重复 30 轮通过。实测最后一条事件撤销原始回答权限时曾错误返回解码文本，已修复首次交付与恢复读取的双重检查，保留回归用例。
+- `cargo test --locked -p toma-storage-sqlite --test loops` 的 26 项通过。`bash scripts/check.sh` 本地 210 项测试、十四个离线示例、CLI、文档与静态检查通过。[示例](../../examples/resumable-loop/README.md)在四步额度用完后重开并读取修订号 9。读取可以重复成功，业务系统仍需按请求标识去重。
+
 ## 下一个可独立验收的增量
 
-1. 为 Completed 增加受权读取已保存结果的入口。验证最终提交成功但交付中断后重开，复核权限、结构化输出约束与策略，禁止再次执行模型或工具。
+1. 关联默认 ToolLoop 的写工具提案与独立 WriteRun。由受信宿主指定业务操作 ID 和审批参数，先验证写入前的作用域、模板、版本、时限、参数和授权绑定。拒绝、未审批、撤权与中断不得导致业务写入。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

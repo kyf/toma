@@ -182,6 +182,11 @@ async fn roundtrip(db: &dyn LoopStore) -> Result<()> {
     let terminal = db.load_loop(&key()).await?.unwrap();
     assert_eq!(terminal.phase(), LoopPhase::Completed);
     assert_eq!(terminal.output(), Some(&json!("approved")));
+    assert_eq!(
+        p.read_loop_output(db, &key(), revision, &cancel).await?,
+        json!("approved")
+    );
+    assert!(db.load_loop(&key()).await?.unwrap() == terminal);
     assert!(matches!(
         p.advance_loop(db, &key(), revision, &cancel).await,
         Err(Error::InvalidTransition)
@@ -237,6 +242,25 @@ async fn process_exit_before_tool_after_tool_and_before_receipt() -> Result<()> 
                 std::process::exit(73);
             }
         });
+        // Ended is before storage commit. The final policy check happens
+        // *after* commit and before advance_loop hands the answer to the host.
+        let rt = if at == "completed" {
+            let ended = Arc::new(AtomicBool::new(false));
+            let seen = ended.clone();
+            rt.observe(move |e| {
+                if matches!(e.kind, EventKind::Ended(RunStatus::Completed)) {
+                    seen.store(true, Ordering::SeqCst);
+                }
+            })
+            .policy(move |_: &Scope, action: &Action| {
+                if matches!(action, Action::Complete(_)) && ended.load(Ordering::SeqCst) {
+                    std::process::exit(74);
+                }
+                true
+            })
+        } else {
+            rt
+        };
         let p = pool(&rt, template(), 8);
         let first = start(&store, &p).await?;
         let token = Cancellation::default();
@@ -248,9 +272,19 @@ async fn process_exit_before_tool_after_tool_and_before_receipt() -> Result<()> 
         p.advance_loop(&store, &key(), pending.revision, &token)
             .await?;
         assert_eq!(calls.totals(), (1, 1));
+        if at == "completed" {
+            p.advance_loop(&store, &key(), 5, &token).await?;
+            p.advance_loop(&store, &key(), 7, &token).await?;
+            panic!("expected exit before output delivery");
+        }
         std::process::exit(72);
     }
-    for (at, code) in [("pending", 71), ("recorded", 72), ("unconfirmed", 73)] {
+    for (at, code) in [
+        ("pending", 71),
+        ("recorded", 72),
+        ("unconfirmed", 73),
+        ("completed", 74),
+    ] {
         let dir = tempdir().unwrap();
         std::fs::write(dir.path().join("fixture.marker"), b"test-loop").unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
@@ -272,11 +306,26 @@ async fn process_exit_before_tool_after_tool_and_before_receipt() -> Result<()> 
         )
         .await?;
         let calls = Counts::default();
-        let rt = calls.runtime();
+        let rt = if at == "completed" {
+            calls
+                .runtime()
+                .policy(|s: &Scope, _: &Action| s == &scope())
+        } else {
+            calls.runtime()
+        };
         let p = pool(&rt, restored, 8);
         let state = store.load_loop(&key()).await?.unwrap();
         let token = Cancellation::default();
-        if at == "unconfirmed" {
+        if at == "completed" {
+            assert_eq!(state.phase(), LoopPhase::Completed);
+            assert_eq!(state.revision(), 9);
+            assert_eq!(
+                p.read_loop_output(&store, &key(), 9, &token).await?,
+                json!("approved")
+            );
+            assert!(store.load_loop(&key()).await?.unwrap() == state);
+            assert_eq!(calls.totals(), (0, 0));
+        } else if at == "unconfirmed" {
             assert_eq!(state.phase(), LoopPhase::InFlight);
             assert_eq!(state.next_action(), Some(ActionKind::Tool));
             assert!(matches!(
@@ -306,6 +355,11 @@ async fn process_exit_before_tool_after_tool_and_before_receipt() -> Result<()> 
             assert_eq!(closed.phase(), LoopPhase::Interrupted);
             assert_eq!(closed.interruption_review().unwrap().claimed_revision, 4);
             assert!(closed.output().is_none());
+            assert_eq!(
+                p.read_loop_output(&store, &key(), closed.revision(), &token)
+                    .await,
+                Err(Error::InvalidTransition)
+            );
             assert_eq!(calls.totals(), (0, 0));
         } else {
             let mut rev = state.revision();
@@ -654,3 +708,6 @@ mod boundaries;
 
 #[path = "loops/review.rs"]
 mod review;
+
+#[path = "loops/output.rs"]
+mod output;

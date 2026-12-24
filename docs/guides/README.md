@@ -392,7 +392,7 @@ if state.phase() == LoopPhase::Ready {
 }
 ```
 
-- Completed 无须继续。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
+- Completed 无须继续推进。若交付回执丢失，按第 25 节重新读取。出现 Conflict 或提交回执不明时先重新读取。遇到 InFlight 停止自动推进，核对外部证据和预算预留。不要删除快照或生成新运行键来绕开冲突。
 - 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
 - 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。写入类工具仍通过第 11 节的独立流程授权。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。
@@ -407,3 +407,21 @@ if state.phase() == LoopPhase::Ready {
 4. 终态 Interrupted 可以读取 interruption_review()。steps() 仅统计已提交动作，review.step 指向中断的那一步。当前记录清空执行历史和绑定内容，保留原身份、模板、时间限制和核对信息。单独的模板、预算账户、外部凭据、数据库旧页与备份不受影响。
 
 [子进程测试](../../integrations/storage/sqlite/tests/loops.rs)在工具已执行、结果未提交时退出，父进程先确认退出状态再核对。[竞争与损坏样本](../../integrations/storage/sqlite/tests/loops/review.rs)覆盖两个审核者、迟到结果、快照替换和撤权。
+
+## 25. 在最终提交后恢复交付
+
+当主机在最终提交和返回回答之间退出时，使用原来的业务标识重新打开存储并绑定当前权限、模板和运行时。受信宿主读取状态后，仅向业务调用方交付通过检查的返回值。
+
+```rust
+let state = store.load_loop(&key).await?.ok_or(Error::Denied)?;
+if state.phase() == LoopPhase::Completed {
+    let answer = pool.read_loop_output(&store, &key, state.revision(), &cancel).await?;
+    // answer 可以是 JSON null。按业务请求标识去重后交付。
+}
+```
+
+- 读取不会领取动作、增加步骤、重新预留费用或调用模型和工具。用尽步骤和模型预算后仍可读取。宿主应确保策略与结构化输出校验可以重复运行。
+- 保留原截止时间。当前权限、模板绑定、审计映射或输出规则不通过时，禁止退回到低层 `LoopState::output()`。后者仅供受信存储检查，无法代替当前鉴权。
+- 读取允许重复成功。下游交付需要自行去重。Interrupted 没有业务回答，InFlight 按第 24 节处理。Ready 即使有模型的最终候选值也须先完整执行验收步骤。
+
+运行[示例](../../examples/resumable-loop/README.md)复现重开连接。运行 `cargo test --locked -p toma-storage-sqlite --test loops` 验证[进程退出](../../integrations/storage/sqlite/tests/loops.rs)和[恢复边界](../../integrations/storage/sqlite/tests/loops/output.rs)。

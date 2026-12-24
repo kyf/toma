@@ -115,6 +115,24 @@ struct Journal<'a> {
     control: Option<&'a instance::Control<'a>>,
 }
 impl Journal<'_> {
+    fn finish(mut self, output: Result<Progress>) -> Segment {
+        let status = match &output {
+            Ok(Progress::Complete(_)) => RunStatus::Completed,
+            Ok(Progress::Yield(_)) => RunStatus::Paused,
+            Err(Error::Cancelled) => RunStatus::Cancelled,
+            Err(Error::Timeout) => RunStatus::TimedOut,
+            Err(_) => RunStatus::Failed,
+        };
+        self.record(EventKind::Ended(status));
+        Segment {
+            id: self.id,
+            status,
+            steps: self.step,
+            events: self.events,
+            output,
+        }
+    }
+
     fn check_wait(&self, cancel: &Cancellation, deadline: tokio::time::Instant) -> Result<()> {
         if cancel.is_cancelled() || self.previews.is_some_and(Sender::is_closed) {
             return Err(Error::Cancelled);
@@ -299,22 +317,17 @@ impl Runtime {
         }
     }
 
-    async fn run_segment(
-        &self,
+    fn open_journal<'a>(
+        &'a self,
         agent: &Agent,
         scope: &Scope,
-        history: Vec<Turn>,
-        cancel: &Cancellation,
-        options: SegmentOptions<'_>,
-    ) -> Segment {
+        options: SegmentOptions<'a>,
+    ) -> Journal<'a> {
         let SegmentOptions {
             previews,
             control,
             checkpoint,
         } = options;
-        let deadline =
-            tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
-        let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
         let id = NEXT_RUN.fetch_add(1, Ordering::Relaxed);
         let audit = self
             .audit
@@ -334,7 +347,24 @@ impl Runtime {
             control,
         };
         journal.record(EventKind::Started);
-        let output = if self.audit.is_some() && audit.is_none() {
+        journal
+    }
+
+    async fn run_segment(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        history: Vec<Turn>,
+        cancel: &Cancellation,
+        options: SegmentOptions<'_>,
+    ) -> Segment {
+        let previews = options.previews;
+        let control = options.control;
+        let deadline =
+            tokio::time::Instant::now() + Duration::from_millis(agent.definition.timeout_ms);
+        let deadline = control.map_or(deadline, |limits| deadline.min(limits.deadline()));
+        let mut journal = self.open_journal(agent, scope, options);
+        let output = if self.audit.is_some() && journal.audit.is_none() {
             Err(Error::Denied)
         } else {
             tokio::select! {
@@ -345,21 +375,7 @@ impl Runtime {
                 result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
             }
         };
-        let status = match &output {
-            Ok(Progress::Complete(_)) => RunStatus::Completed,
-            Ok(Progress::Yield(_)) => RunStatus::Paused,
-            Err(Error::Cancelled) => RunStatus::Cancelled,
-            Err(Error::Timeout) => RunStatus::TimedOut,
-            Err(_) => RunStatus::Failed,
-        };
-        journal.record(EventKind::Ended(status));
-        Segment {
-            id: journal.id,
-            status,
-            steps: journal.step,
-            events: journal.events,
-            output,
-        }
+        journal.finish(output)
     }
     // Host callbacks can cancel a turn or revoke a permission synchronously.
     // Check the exact action again immediately before entering the provider or
@@ -545,10 +561,7 @@ impl Runtime {
                     journal.record(EventKind::ToolFinished { name });
                 }
                 Action::Complete(value) => {
-                    let validated = match contract {
-                        Some(contract) => (contract.validate)(scope, value)?,
-                        None => value,
-                    };
+                    let validated = output::validate(contract, scope, value)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::Complete(validated.clone())
                     })?;

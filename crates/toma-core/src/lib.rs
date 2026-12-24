@@ -163,6 +163,8 @@ pub enum EventKind {
         cost_units: u64,
     },
     ModelFinished,
+    /// A read-only validation of an already committed ToolLoop output.
+    OutputRecoveryRequested,
     Ended(RunStatus),
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

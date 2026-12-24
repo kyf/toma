@@ -67,6 +67,7 @@ impl AuditContext {
                 cost_units: *cost_units,
             },
             EventKind::ModelFinished => AuditKind::ModelFinished,
+            EventKind::OutputRecoveryRequested => AuditKind::OutputRecoveryRequested,
             EventKind::Ended(status) => AuditKind::Ended { status: *status },
         };
         AuditEvent {
@@ -115,6 +116,7 @@ pub enum AuditKind {
         cost_units: u64,
     },
     ModelFinished,
+    OutputRecoveryRequested,
     Ended {
         status: RunStatus,
     },

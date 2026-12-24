@@ -35,3 +35,10 @@ impl Contract {
         })
     }
 }
+
+pub(super) fn validate(contract: Option<&Contract>, scope: &Scope, value: Value) -> Result<Value> {
+    match contract {
+        Some(contract) => (contract.validate)(scope, value),
+        None => Ok(value),
+    }
+}

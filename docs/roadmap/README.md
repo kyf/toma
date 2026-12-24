@@ -7,13 +7,13 @@
 | 领域 | 可以运行 | 后续工作 |
 | --- | --- | --- |
 | 定义 | SDK、TOML、模型别名、固定版本模板、声明式模板持久化、受权父子实例、长期身份、离线 CLI | 配置迁移与自定义策略版本绑定 |
-| 运行 | 临时 Run、默认 ToolLoop 逐动作恢复、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度、自定义 Strategy、步骤上限、超时、取消、元数据事件、带背压的流式预览 | 完整多步恢复、跨进程配额 |
+| 运行 | 临时 Run、默认 ToolLoop 逐动作恢复与最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度、自定义 Strategy、步骤上限、超时、取消、元数据事件、带背压的流式预览 | 完整多步恢复、跨进程配额 |
 | 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、输出上限 | 真实服务联调、多模态、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、工具 ID 对应、WriteTool 申请与审批 | 多步任务内自动暂挂、批量审批 |
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例、长期实例持久收件与进程内唤醒 | 持久发件与离线重投、委派、移交、订阅、Team 与 A2A |
-| 数据与治理 | 进程内状态、回调、脱敏运行审计、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 多步审批和最终回执恢复、知识、长期记忆、追踪、计费、评估套件 |
+| 数据与治理 | 进程内状态、回调、脱敏运行审计、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 多步审批、知识、长期记忆、追踪、计费、评估套件 |
 
 21 个核心包中，capability、memory、knowledge、workflow、coordination 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
@@ -43,7 +43,8 @@
 - [x] [固定版本声明式模板](../../integrations/storage/sqlite/tests/templates.rs)持久化。SDK 与 TOML 复用规范化定义，恢复需重新验收定义和子模板清单，并绑定当前宿主授权。
 - [x] [默认 ToolLoop 的动作检查点](../architecture/tool-loop.md)在模型回复、工具结果和最终验收后提交，验证重启、竞争、撤权、过期、预算不扩大和不重放未确认动作。
 - [x] [中断动作核对终结](../../integrations/storage/sqlite/tests/loops/review.rs)绑定原领取修订号、步骤和动作。验证撤权、竞争、过期、重开与迟到回执。
-- [ ] 为多步任务补齐最终回执恢复、审批挂起与恢复。补充 PostgreSQL 后端契约测试。
+- [x] [最终交付恢复](../../integrations/storage/sqlite/tests/loops/output.rs)在当前权限和契约下读取已完成结果。验证交付前进程退出、并发重读、预算和步骤用尽、撤权及审计。
+- [ ] 为多步任务补齐审批挂起与恢复。补充 PostgreSQL 后端契约测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。服务化入口仍需重跑同一组验收。
 - [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。
 - [x] [进程内事件唤醒](../../examples/event-worker/README.md)在入队提交后通知，启动时恢复扫描，按作用域合并信号。验证停止、撤权、重开与名额恢复。

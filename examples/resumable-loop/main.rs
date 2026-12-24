@@ -99,10 +99,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let report = pool.advance_loop(&store, &key, revision, &cancel).await?;
         revision = report.revision;
-        if let Some(value) = report.output {
-            println!("steps={} revision={revision} result={value}", report.steps);
+        if report.output.is_some() {
+            // Simulate losing the final delivery. The host only has its RunKey.
             break;
         }
     }
+    drop(store);
+    let reopened = SqliteStore::open(&path).await?;
+    let saved = reopened.load_loop(&key).await?.ok_or(Error::Storage)?;
+    assert_eq!(saved.phase(), toma::LoopPhase::Completed);
+    let value = pool
+        .read_loop_output(&reopened, &key, saved.revision(), &cancel)
+        .await?;
+    println!(
+        "steps={} revision={} result={value}",
+        saved.steps(),
+        saved.revision()
+    );
     Ok(())
 }

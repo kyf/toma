@@ -5,7 +5,7 @@ use crate::{Cancellation, Progress, SegmentOptions};
 use serde_json::Value;
 use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
-use toma_core::{Action, ActionKind, Error, EventKind, Result, RunEvent};
+use toma_core::{Action, ActionKind, Error, EventKind, Reply, Result, RunEvent, Turn};
 use toma_storage::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore, RunKey};
 
 /// Only committed metadata and a validated final result. Intermediate prompts,
@@ -17,6 +17,20 @@ pub struct LoopReport {
     pub steps: u32,
     pub next_action: Option<ActionKind>,
     pub output: Option<Value>,
+}
+
+struct BoundLoop<'a> {
+    root: AgentInstance<'a>,
+    state: LoopState,
+    max_steps: u32,
+    expires_at_ms: u64,
+}
+
+fn final_candidate(state: &LoopState) -> Result<&Value> {
+    match state.history().last() {
+        Some(Turn::Assistant(Reply::Final(raw))) => Ok(raw),
+        _ => Err(Error::InvalidTransition),
+    }
 }
 
 impl AgentInstance<'_> {
@@ -84,6 +98,42 @@ impl AgentInstance<'_> {
         Ok(())
     }
 
+    fn authorize_completion(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        expires: u64,
+        value: &Value,
+    ) -> Result<()> {
+        self.authorize(key, cancel, expires)?;
+        let policies = &self.pool.runtime.policies;
+        if !policies.is_empty() {
+            let action = Action::Complete(value.clone());
+            if !policies.iter().all(|p| p.allows(key.scope(), &action)) {
+                return Err(Error::Denied);
+            }
+            self.authorize(key, cancel, expires)?;
+        }
+        Ok(())
+    }
+
+    // The validation callback can transform the candidate. A late policy
+    // change for either representation must block the handoff.
+    fn authorize_delivery(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        expires: u64,
+        state: &LoopState,
+    ) -> Result<()> {
+        let value = state.output().ok_or(Error::InvalidTransition)?;
+        let raw = final_candidate(state)?;
+        if raw != value {
+            self.authorize_completion(key, cancel, expires, raw)?;
+        }
+        self.authorize_completion(key, cancel, expires, value)
+    }
+
     fn preflight(&self, key: &RunKey, state: &LoopState) -> Result<()> {
         let action = self.session.agent.strategy().decide(state.history())?;
         if let Action::CallTool(call) = &action {
@@ -140,15 +190,14 @@ impl InstancePool<'_> {
         Ok(state.revision())
     }
 
-    /// Execute exactly one action at the supplied revision. On error inspect
-    /// the checkpoint. InFlight is ambiguous and may never be claimed again.
-    pub async fn advance_loop(
+    async fn bind_loop(
         &self,
         store: &dyn LoopStore,
         key: &RunKey,
         expected: u64,
+        phase: LoopPhase,
         cancel: &Cancellation,
-    ) -> Result<LoopReport> {
+    ) -> Result<BoundLoop<'_>> {
         if cancel.is_cancelled() {
             return Err(Error::Cancelled);
         }
@@ -161,13 +210,13 @@ impl InstancePool<'_> {
         if old.revision() != expected {
             return Err(Error::Conflict);
         }
-        if old.phase() != LoopPhase::Ready {
+        if old.phase() != phase {
             return Err(Error::InvalidTransition);
         }
         let (max, expires) = root.limits_at(old.started_at_ms())?;
         let max_steps = max.min(old.max_steps());
         let expires_at_ms = expires.min(old.expires_at_ms());
-        if old.steps() >= max_steps {
+        if phase == LoopPhase::Ready && old.steps() >= max_steps {
             return Err(Error::StepLimit);
         }
         let now = now_ms()?;
@@ -178,12 +227,90 @@ impl InstancePool<'_> {
         tree.deadline = tree
             .deadline
             .min(Instant::now() + Duration::from_millis(expires_at_ms - now));
-        tree.remaining = (max_steps - old.steps()).into();
+        tree.remaining = max_steps.saturating_sub(old.steps()).into();
         tree.cancel = cancel.clone();
         if root.loop_plan(store).await? != *old.plan() {
             return Err(Error::Denied);
         }
         root.authorize(key, cancel, expires_at_ms)?;
+        Ok(BoundLoop {
+            root,
+            state: old,
+            max_steps,
+            expires_at_ms,
+        })
+    }
+
+    /// Recover a previously committed answer, without claiming or executing
+    /// another step. The original deadline and current authorizations apply.
+    /// Repeated reads may deliver the same answer more than once.
+    pub async fn read_loop_output(
+        &self,
+        store: &dyn LoopStore,
+        key: &RunKey,
+        expected: u64,
+        cancel: &Cancellation,
+    ) -> Result<Value> {
+        let BoundLoop {
+            root,
+            state,
+            expires_at_ms,
+            ..
+        } = self
+            .bind_loop(store, key, expected, LoopPhase::Completed, cancel)
+            .await?;
+        let mut journal = self.runtime.open_journal(
+            root.session.agent,
+            key.scope(),
+            SegmentOptions {
+                previews: None,
+                control: Some(&root.control),
+                checkpoint: Some(&state),
+            },
+        );
+        let check = |value: &Value| root.authorize_completion(key, cancel, expires_at_ms, value);
+        let result = (|| {
+            if self.runtime.audit.is_some() && journal.audit.is_none() {
+                return Err(Error::Denied);
+            }
+            journal.record(EventKind::OutputRecoveryRequested);
+            let raw = final_candidate(&state)?;
+            check(raw)?;
+            // Validate the original candidate. A typed result can be a string
+            // that is not itself JSON and cannot be parsed a second time.
+            let prepared = self.runtime.prepare(root.session.agent.definition())?;
+            let value = crate::output::validate(prepared.contract, key.scope(), raw.clone())?;
+            if state.output() != Some(&value) {
+                return Err(Error::InvalidOutput);
+            }
+            check(&value)?;
+            Ok(Progress::Complete(value))
+        })();
+        let Progress::Complete(value) = journal.finish(result).output? else {
+            return Err(Error::InvalidTransition);
+        };
+        // An observer or audit sink may revoke access even on Ended.
+        root.authorize_delivery(key, cancel, expires_at_ms, &state)?;
+        Ok(value)
+    }
+
+    /// Execute exactly one action at the supplied revision. On error inspect
+    /// the checkpoint. InFlight is ambiguous and may never be claimed again.
+    pub async fn advance_loop(
+        &self,
+        store: &dyn LoopStore,
+        key: &RunKey,
+        expected: u64,
+        cancel: &Cancellation,
+    ) -> Result<LoopReport> {
+        let BoundLoop {
+            root,
+            state: old,
+            max_steps,
+            expires_at_ms,
+        } = self
+            .bind_loop(store, key, expected, LoopPhase::Ready, cancel)
+            .await?;
         root.preflight(key, &old)?;
         root.authorize(key, cancel, expires_at_ms)?;
         let claim = store
@@ -227,17 +354,9 @@ impl InstancePool<'_> {
         let saved = store.change_loop(key, Some(&claim), change).await?;
         // A cancellation or a revoked binding during commit blocks delivery,
         // even though the durable action itself must not be redone.
-        root.authorize(key, cancel, expires_at_ms)?;
-        if let Some(value) = saved.output() {
-            let final_action = Action::Complete(value.clone());
-            if !self
-                .runtime
-                .policies
-                .iter()
-                .all(|p| p.allows(key.scope(), &final_action))
-            {
-                return Err(Error::Denied);
-            }
+        if saved.output().is_some() {
+            root.authorize_delivery(key, cancel, expires_at_ms, &saved)?;
+        } else {
             root.authorize(key, cancel, expires_at_ms)?;
         }
         Ok(LoopReport {
