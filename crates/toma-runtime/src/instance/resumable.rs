@@ -250,3 +250,66 @@ impl InstancePool<'_> {
         })
     }
 }
+
+impl InstancePool<'_> {
+    /// Close an ambiguous claim after the host has fenced the previous worker,
+    /// authorized the reviewer and reconciled external evidence. No dispatch,
+    /// implicit refund or lease stealing, even after the deadline.
+    pub async fn close_interrupted_loop(
+        &self,
+        store: &dyn LoopStore,
+        key: &RunKey,
+        reviewed: &LoopState,
+        reviewer: &toma_core::Scope,
+        evidence: &str,
+        confirm_stopped_and_reconciled: impl FnOnce(
+            &toma_core::Scope,
+            &RunKey,
+            &LoopState,
+            &str,
+        ) -> bool,
+    ) -> Result<LoopState> {
+        if reviewer.tenant != key.scope().tenant
+            || toma_storage::InstanceKey::validate_scope(reviewer).is_err()
+            || !reviewed.belongs_to(key)?
+        {
+            return Err(Error::Denied);
+        }
+        if evidence.trim().is_empty()
+            || evidence.len() > 256
+            || evidence.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let id = &reviewed.plan().template;
+        let template = self.templates.get(id).ok_or(Error::Denied)?;
+        let allowed = || (template.allowed)(key.scope(), None);
+        if !allowed() || store.load_template(id).await?.as_ref() != Some(&template.manifest()?) {
+            return Err(Error::Denied);
+        }
+        let current = store.load_loop(key).await?.ok_or(Error::Denied)?;
+        if &current != reviewed {
+            return Err(Error::Conflict);
+        }
+        if current.phase() != LoopPhase::InFlight {
+            return Err(Error::InvalidTransition);
+        }
+        if !allowed()
+            || !confirm_stopped_and_reconciled(reviewer, key, &current, evidence)
+            || !allowed()
+        {
+            return Err(Error::Denied);
+        }
+        store
+            .change_loop(
+                key,
+                Some(&current),
+                LoopChange::CloseInterrupted {
+                    actor: reviewer.subject.clone(),
+                    evidence: evidence.into(),
+                    reviewed_at_ms: now_ms()?,
+                },
+            )
+            .await
+    }
+}

@@ -12,6 +12,22 @@ pub enum LoopPhase {
     Ready,
     InFlight,
     Completed,
+    /// An authorized reviewer terminated an ambiguous claim without replay.
+    Interrupted,
+}
+
+/// Evidence is an opaque host reference. A review does not certify that an
+/// external operation succeeded, failed, or was rolled back.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoopReview {
+    pub actor: String,
+    pub evidence: String,
+    pub reviewed_at_ms: u64,
+    pub claimed_revision: u64,
+    pub step: u32,
+    pub action: ActionKind,
+    pub template: TemplateId,
 }
 
 /// Immutable execution inputs. The runtime checks the pinned template and
@@ -43,6 +59,11 @@ pub enum LoopChange {
         metered_input: Option<u64>,
     },
     Complete(Value),
+    CloseInterrupted {
+        actor: String,
+        evidence: String,
+        reviewed_at_ms: u64,
+    },
 }
 
 /// Includes untrusted model content and sensitive tool results. Only output()
@@ -65,6 +86,8 @@ struct Record {
     metered_inputs: Vec<u64>,
     remaining: Option<ModelBudget>,
     output: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review: Option<LoopReview>,
 }
 
 impl LoopState {
@@ -91,7 +114,13 @@ impl LoopState {
     }
     /// Committed actions only. An InFlight action occupies the next slot.
     pub fn steps(&self) -> u32 {
+        if let Some(review) = &self.0.review {
+            return review.step - 1;
+        }
         (self.0.history.len() - 1) as u32 + u32::from(self.0.phase == LoopPhase::Completed)
+    }
+    pub fn interruption_review(&self) -> Option<&LoopReview> {
+        self.0.review.as_ref()
     }
     pub fn remaining_budget(&self) -> Option<ModelBudget> {
         self.0.remaining
@@ -104,7 +133,7 @@ impl LoopState {
     }
     /// For InFlight this identifies the ambiguous action for review only.
     pub fn next_action(&self) -> Option<ActionKind> {
-        if self.0.phase == LoopPhase::Completed {
+        if matches!(self.0.phase, LoopPhase::Completed | LoopPhase::Interrupted) {
             return None;
         }
         match self.0.history.last()? {
@@ -131,12 +160,19 @@ impl LoopState {
 
     fn validate(&self, key: &RunKey) -> Result<()> {
         self.0.plan.template.validate()?;
-        if self.0.format != 1
-            || !self.belongs_to(key)?
-            || self.0.plan.bindings.is_empty()
+        if !self.belongs_to(key)?
             || self.0.started_at_ms == 0
             || self.0.expires_at_ms <= self.0.started_at_ms
             || !(1..=10_000).contains(&self.0.max_steps)
+        {
+            return Err(Error::InvalidInput);
+        }
+        if self.0.phase == LoopPhase::Interrupted {
+            return self.validate_review();
+        }
+        if self.0.format != 1
+            || self.0.review.is_some()
+            || self.0.plan.bindings.is_empty()
             || self.0.plan.budget.is_some() && self.0.plan.prices.is_none()
             || matches!(self.0.plan.prices, Some((_, 0)))
             || !matches!(self.0.history.first(), Some(Turn::User(_)))
@@ -188,6 +224,30 @@ impl LoopState {
         Ok(())
     }
 
+    fn validate_review(&self) -> Result<()> {
+        let r = self.0.review.as_ref().ok_or(Error::InvalidTransition)?;
+        if self.0.format != 2
+            || !super::valid(&r.actor)
+            || !super::valid(&r.evidence)
+            || r.reviewed_at_ms < self.0.started_at_ms
+            || r.template != self.0.plan.template
+            || !(1..=self.0.max_steps).contains(&r.step)
+            || (r.step % 2 == 1) != (r.action == ActionKind::Model)
+            || r.claimed_revision != 2 * u64::from(r.step)
+            || self.0.revision != r.claimed_revision + 1
+            || !self.0.history.is_empty()
+            || !self.0.plan.bindings.is_empty()
+            || self.0.plan.prices.is_some()
+            || self.0.plan.budget.is_some()
+            || !self.0.metered_inputs.is_empty()
+            || self.0.remaining.is_some()
+            || !self.0.output.is_null()
+        {
+            return Err(Error::InvalidTransition);
+        }
+        Ok(())
+    }
+
     /// Compare the full state that was authorized, not just its revision.
     pub fn advance(
         key: &RunKey,
@@ -221,6 +281,7 @@ impl LoopState {
                 history: vec![Turn::User(input)],
                 metered_inputs: vec![],
                 output: Value::Null,
+                review: None,
             }),
             (
                 Some(old),
@@ -270,6 +331,47 @@ impl LoopState {
                     revision: old.0.revision + 1,
                     output,
                     ..old.0.clone()
+                })
+            }
+            (
+                Some(old),
+                LoopChange::CloseInterrupted {
+                    actor,
+                    evidence,
+                    reviewed_at_ms,
+                },
+            ) if old.phase() == LoopPhase::InFlight => {
+                let template = old.plan().template.clone();
+                let review = LoopReview {
+                    actor,
+                    evidence,
+                    reviewed_at_ms,
+                    claimed_revision: old.revision(),
+                    step: old.steps() + 1,
+                    action: old.next_action().ok_or(Error::InvalidTransition)?,
+                    template: template.clone(),
+                };
+                // Build a minimal terminal record even if the original snapshot
+                // was at the byte limit. Never carry forward private payloads.
+                Self(Record {
+                    format: 2,
+                    key: old.0.key.clone(),
+                    plan: LoopPlan {
+                        template,
+                        bindings: String::new(),
+                        budget: None,
+                        prices: None,
+                    },
+                    started_at_ms: old.started_at_ms(),
+                    expires_at_ms: old.expires_at_ms(),
+                    max_steps: old.max_steps(),
+                    revision: old.revision() + 1,
+                    phase: LoopPhase::Interrupted,
+                    history: vec![],
+                    metered_inputs: vec![],
+                    remaining: None,
+                    output: Value::Null,
+                    review: Some(review),
                 })
             }
             _ => return Err(Error::InvalidTransition),

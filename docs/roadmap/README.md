@@ -13,7 +13,7 @@
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例、长期实例持久收件与进程内唤醒 | 持久发件与离线重投、委派、移交、订阅、Team 与 A2A |
-| 数据与治理 | 进程内状态、回调、脱敏运行审计、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 多步审批与中断核对、知识、长期记忆、追踪、计费、评估套件 |
+| 数据与治理 | 进程内状态、回调、脱敏运行审计、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 多步审批和最终回执恢复、知识、长期记忆、追踪、计费、评估套件 |
 
 21 个核心包中，capability、memory、knowledge、workflow、coordination 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
@@ -42,7 +42,8 @@
 - [x] [宿主触发的单批事件处理](../../examples/event-batch/README.md)限制扫描量与并发，逐项确认结果。取消时等待已开始的任务结束，保留未领取事件。
 - [x] [固定版本声明式模板](../../integrations/storage/sqlite/tests/templates.rs)持久化。SDK 与 TOML 复用规范化定义，恢复需重新验收定义和子模板清单，并绑定当前宿主授权。
 - [x] [默认 ToolLoop 的动作检查点](../architecture/tool-loop.md)在模型回复、工具结果和最终验收后提交，验证重启、竞争、撤权、过期、预算不扩大和不重放未确认动作。
-- [ ] 为多步任务补齐中断核对、审批挂起与恢复。补充 PostgreSQL 后端契约测试。
+- [x] [中断动作核对终结](../../integrations/storage/sqlite/tests/loops/review.rs)绑定原领取修订号、步骤和动作。验证撤权、竞争、过期、重开与迟到回执。
+- [ ] 为多步任务补齐最终回执恢复、审批挂起与恢复。补充 PostgreSQL 后端契约测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。服务化入口仍需重跑同一组验收。
 - [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。
 - [x] [进程内事件唤醒](../../examples/event-worker/README.md)在入队提交后通知，启动时恢复扫描，按作用域合并信号。验证停止、撤权、重开与名额恢复。

@@ -14,6 +14,8 @@ stateDiagram-v2
     Ready --> InFlight : 原子领取一个动作
     InFlight --> Ready : 提交模型回复或工具结果
     InFlight --> Completed : 提交验收后的最终结果
+    InFlight --> Interrupted : 核对后终结
+    Interrupted --> [*]
     Completed --> [*]
 ```
 
@@ -33,4 +35,5 @@ stateDiagram-v2
 - 发生 Conflict 时重新读取。其他调用者可能已经完成该动作，不要把新修订号代回旧请求。
 - 领取后出现取消、存储超时、回执丢失、动作失败或进程死亡，都可能留下 InFlight。旧请求是否到达外部系统不能靠此状态判定。通过 next_action 识别待核对的那一步，交由宿主查证。禁止重领、改库回退或用新 ID 自动重试。
 - 整个快照限 1 MiB，包含明文业务指令、用户输入、模型回复、工具参数与结果。限制宿主目录、数据库、日志和备份访问。低层 LoopStore 只面向受信宿主。结构与版本检查不能抵御有写权限的恶意改库或备份回滚。超限、无法无损编码或读取异常时拒绝提交或继续执行。
+- 旧执行者停止且外部凭据核对完毕后，宿主可调用 close_interrupted_loop。必须由同租户审核人确认原 RunKey、模板、确切快照和证据引用。事务再次比较完整快照，结果先提交时旧核对失败，核对先提交时迟到结果失败。Interrupted 记录原领取修订号、尝试的步骤与动作类别、审核主体、核对时间和证据引用，不返回业务结果。参见[核对测试](../../integrations/storage/sqlite/tests/loops/review.rs)。
 - [存储与重启测试](../../integrations/storage/sqlite/tests/loops.rs)验证进程退出、并发领取、撤权和预算。[边界测试](../../integrations/storage/sqlite/tests/loops/boundaries.rs)验证审批、沙盒绑定、超时与输出验收。[示例](../../examples/resumable-loop/README.md)可在本地复现。

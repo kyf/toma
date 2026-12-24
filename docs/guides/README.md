@@ -396,3 +396,14 @@ if state.phase() == LoopPhase::Ready {
 - 单步事件沿用运行时观察器与审计。新增 RunStatus::Paused 枚举项，使用穷尽匹配的调用方需处理它。事件不能替代持久化回执。
 - 模板声明了 run_budget 时使用第 21 节的持久计量入口。步骤号累加，暂停时间计入绝对截止时间。写入类工具仍通过第 11 节的独立流程授权。
 - 运行 `cargo test --locked -p toma-storage-sqlite --test loops` 和 `cargo run --locked -p toma-storage-sqlite --example resumable-loop` 验证。存储、隐私与错误处理见[检查点协议](../architecture/tool-loop.md)。
+
+## 24. 核对并终结中断的动作
+
+适用于第 23 节的 LoopPhase::InFlight。先确认旧执行者已经退出或无法再对外操作，并在业务系统查证模型请求、预算预留及工具副作用。只凭租约到期、进程失联或缺少回执无法确认操作结果。证据不足时保留原记录，禁止重发。
+
+1. 使用原 RunKey 读取当前 LoopState。核对 next_action、原始调用、修订号和当前业务凭据。禁止使用从模型或未经认证的请求中取得的审核人。
+2. 在受信宿主内调用 `pool.close_interrupted_loop(&store, &key, &reviewed, &reviewer, evidence, confirm).await?`。evidence 为非空、无控制字符且不超过 256 字节的证据引用。confirm 接收审核人、RunKey、完整快照和引用，应核实审核权限、旧执行者已停止和证据一致后才返回 true。
+3. 运行时要求审核人与原作用域同租户，固定模板仍匹配且当前授权有效。动作到期后仍可核对。并行提交成功时返回 Conflict，需重新读取。调用不会终止外部进程、执行工具、退还预留或确认业务成功。
+4. 终态 Interrupted 可以读取 interruption_review()。steps() 仅统计已提交动作，review.step 指向中断的那一步。当前记录清空执行历史和绑定内容，保留原身份、模板、时间限制和核对信息。单独的模板、预算账户、外部凭据、数据库旧页与备份不受影响。
+
+[子进程测试](../../integrations/storage/sqlite/tests/loops.rs)在工具已执行、结果未提交时退出，父进程先确认退出状态再核对。[竞争与损坏样本](../../integrations/storage/sqlite/tests/loops/review.rs)覆盖两个审核者、迟到结果、快照替换和撤权。

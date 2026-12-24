@@ -284,6 +284,28 @@ async fn process_exit_before_tool_after_tool_and_before_receipt() -> Result<()> 
                     .await,
                 Err(Error::InvalidTransition)
             ));
+            // wait() has confirmed that the old worker is dead. This fixture
+            // deliberately exits at ToolFinished, before Append can commit.
+            let reviewer = Scope::new("org", "lead", "review")?;
+            let closed = p
+                .close_interrupted_loop(
+                    &store,
+                    &key(),
+                    &state,
+                    &reviewer,
+                    "exit-73",
+                    |who, target, checked, evidence| {
+                        who == &reviewer
+                            && target == &key()
+                            && checked == &state
+                            && evidence == "exit-73"
+                            && status.code() == Some(73)
+                    },
+                )
+                .await?;
+            assert_eq!(closed.phase(), LoopPhase::Interrupted);
+            assert_eq!(closed.interruption_review().unwrap().claimed_revision, 4);
+            assert!(closed.output().is_none());
             assert_eq!(calls.totals(), (0, 0));
         } else {
             let mut rev = state.revision();
@@ -629,3 +651,6 @@ async fn a_cap_change_during_dispatch_never_spends_against_a_stale_quote() -> Re
 
 #[path = "loops/boundaries.rs"]
 mod boundaries;
+
+#[path = "loops/review.rs"]
+mod review;
