@@ -1,6 +1,6 @@
 # SqliteStore
 
-`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1、toma_templates_v1 和 toma_loops_v1 五张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
+`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1、toma_templates_v1、toma_loops_v1 和 toma_facts_v1 六张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
 
 每份检查点是一行记录，含私有状态与可重建事件。通过 BEGIN IMMEDIATE 事务串行完成读取、修订号或预留 ID 核对、状态转换与写回。共享连接的等待使用异步锁，文件操作在阻塞线程执行，独立连接的数据库忙等待上限为三秒。持久化调用中断时后台事务仍可能提交，必须重读再决定下一步。读取到错误格式、越界数据或不合法状态序列时直接失败。
 
@@ -57,3 +57,11 @@ close_interrupted_loop 将原 InFlight 记录原子转换为格式 2 的 Interru
 核对和新预留在同一账户上串行提交。记录保存每条已核对预留的证据代号、输入输出量、按原费率计算的总量与费用，以及核对条数和超额标志。解码时重新计算各维度余额，检查引用唯一性和汇总。多次核对不能释放原预留或再次授权。检查点总上限仍为 1 MiB，较长的标识符可能使记录提前达到上限。宿主需为后续证据保留容量。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test budgets usage::` 验证[双连接竞争、身份隔离、错误回滚和损坏数据](tests/budgets/usage.rs)。具体账户规则见[接入指南](../../../docs/guides/README.md)第 31 节。
+
+## 经授权的事实记忆
+
+toma_facts_v1 在打开旧库时添加，独立于模型历史和审计库。每行格式 1 的快照最多 64 KiB。键由租户、主体、会话、用途和名称组成，使用 JSON 数组编码。一次更新在同一立即写事务中复核权限、原键、修订号、原值有效期和候选有效期。旧版本不会作为历史保留在当前记录中。宿主回调必须快速返回，不可在回调内访问同一存储。
+
+MemoryBank 根据宿主时钟在到期时隐藏值，不会后台清理。显式 forget 提交后，当前记录仅保留格式、键、递增修订号和空值。已删除键不能复用。键中不要放入正文、凭证或原始身份信息。删除不覆盖已交给调用者的副本、其他历史、SQLite 空闲页或备份。旧备份回滚可能恢复旧值，宿主需独立执行恢复后的删除核对。
+
+原始 FactStore 只供受信存储实现使用。业务读写走[接入指南](../../../docs/guides/README.md)第 34 节。运行 `cargo test --locked -p toma-storage-sqlite --test facts` 验证[作用域隔离、并发纠正与删除、损坏拒绝和重开](tests/facts.rs)。

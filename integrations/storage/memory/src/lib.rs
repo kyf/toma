@@ -6,6 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use toma_core::{Error, Result};
+use toma_memory::{FactStore, MemoryChange, MemoryKey};
 use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
     InstanceRange, InstanceState, InstanceStore, RunKey, RunState, RunStore, Transition,
@@ -15,6 +16,7 @@ use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
 #[derive(Clone, Default)]
 pub struct MemoryStore {
+    facts: Arc<Mutex<HashMap<MemoryKey, Vec<u8>>>>,
     runs: Arc<Mutex<HashMap<RunKey, RunState>>>,
     instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
     budgets: Arc<Mutex<HashMap<BudgetKey, BudgetState>>>,
@@ -137,5 +139,21 @@ impl InstanceIndex for MemoryStore {
             .take(range.fetch_count())
             .map(|(key, _)| key.clone())
             .collect())
+    }
+}
+
+#[async_trait]
+impl FactStore for MemoryStore {
+    async fn load_fact(&self, key: &MemoryKey) -> Result<Option<Vec<u8>>> {
+        let map = self.facts.lock().map_err(|_| Error::Storage)?;
+        Ok(map.get(key).cloned())
+    }
+
+    async fn commit_fact(&self, change: MemoryChange) -> Result<()> {
+        let key = change.key().clone();
+        let mut map = self.facts.lock().map_err(|_| Error::Storage)?;
+        let next = change.apply(map.get(&key).map(Vec::as_slice))?;
+        map.insert(key, next);
+        Ok(())
     }
 }

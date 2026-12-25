@@ -591,3 +591,21 @@ let rows = result.read(&scope, "review")?;
 5. 授权检查不能撤回已经交出的内容。不要把旧工具历史复用于失去权限的会话。当前实现没有外部索引、自动分词或语义检索。若另外允许自由文本作答，业务仍须验证回答是否与证据相符。
 
 [教育助手示例](../../examples/lesson-evidence/main.rs)展示只读工具、结构化输出契约和交付前复核。运行 `cargo test --locked -p toma --test knowledge` 查看[引用与隔离测试](../../crates/toma/tests/knowledge.rs)。
+
+## 34. 保存、纠正和删除经审核的事实
+
+由宿主决定一条候选是否值得保存、是否获得授权、是否含敏感信息、什么时间过期。用 MemoryBank 显式操作，Runtime 不会自动把聊天正文写入记忆。MemoryKey 绑定完整 Scope、用途与名称。相同主体的不同会话不会互相读取。要跨重启使用，请复用相同的受信作用域和 SQLite 文件。
+
+```rust
+let key = MemoryKey::new(scope, "review", "lesson-level")?;
+let current = bank.recall(&store, &key).await?;
+let revision = bank.remember(&store, &key, current.revision, approved_fact).await?;
+let retired = bank.forget(&store, &key, revision).await?;
+```
+
+- 用 `MemoryBank::new` 注册授权回调。Read 控制查询，Disclose 控制当前值是否能交付，Save 检查候选的价值、来源、版本和敏感性，Forget 独立授权删除。实际调用方身份与键由宿主绑定。读取在等待存储前后检查，写入在提交前再次检查。回调可能在阻塞工作线程及事务内执行，须快速返回且不能重入存储。
+- MemoryFact 含 source、version、text 和 expires_at_ms。来源与版本由宿主核实，不能仅凭模型填写的字段授权。正文最多 8192 字节，标识符非空且最多 256 字节。业务版本与存储修订号独立。默认时钟使用 Unix 毫秒时间，测试可由 with_clock 注入可信时钟。
+- 未使用的键修订号为 0。创建后从 1 开始，纠正和删除必须提交原修订号。Conflict 时重读并重新判断，切勿把旧操作自动换成新修订号重发。提交回执未知时同样先重读。使用者负责各作用域的条目数量与访问控制。
+- 到期时间包含边界。到期后读取只返回修订号和空值，不能原位续写。使用 forget 显式清除原文与来源，删除标记防止重放。过期隐藏依赖可信时钟，时钟回拨前应先清理到期记录。删除不会撤回已发送的内容或清空其他历史。业务确需重新收集时须重新验证并分配新键。
+
+[课程记忆示例](../../examples/lesson-memory/main.rs)展示写入、重开、纠正和删除以及迟到请求。完整约束见 [SQLite 说明](../../integrations/storage/sqlite/README.md)。

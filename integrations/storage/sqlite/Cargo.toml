@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 toma-storage.workspace = true
+toma-memory.workspace = true
 toma-core.workspace = true
 toma-observability.workspace = true
 serde_json.workspace = true
@@ -54,3 +55,7 @@ path = "../../../examples/approved-loop/main.rs"
 [[example]]
 name = "audit-archive"
 path = "../../../examples/audit-archive/main.rs"
+
+[[example]]
+name = "lesson-memory"
+path = "../../../examples/lesson-memory/main.rs"

@@ -52,6 +52,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | [长期实例](examples/sleeping-instance/README.md) | 固定身份、[声明式模板持久化](integrations/storage/sqlite/tests/templates.rs)、SQLite 休眠、轮次间唤醒、持久收件、事件去重与分页发现、[有界批处理](examples/event-batch/README.md)、[收件唤醒](examples/event-worker/README.md)、[本机跨进程提示与租户名额](integrations/communication/local/README.md)、授权核对后终结 | 运行中断后不自动接管 |
 | [多步执行恢复](examples/resumable-loop/README.md) | 默认 ToolLoop 逐动作保存，重开 SQLite 后从已确认动作继续或恢复交付 | 需显式启用，已领取但结果不明的动作不重放 |
 | [单次写入的检查点](docs/architecture/write-runs.md) | [销售助手](examples/sales-assistant/README.md)、强类型审批、SQLite 恢复、幂等核对 | [循环内写入](examples/approved-loop/README.md)只回传获准的状态，原始凭证由宿主持有 |
+| [长期记忆](examples/lesson-memory/README.md) | 宿主审核、来源和版本、按修订号纠正、到期隐藏与删除 | 独立于会话，不自动学习或注入模型 |
 | [知识检索](examples/lesson-evidence/README.md) | 先鉴权后排序，按版本核对引用并交付原文 | 有界进程内词项检索，不验证生成文本的事实性 |
 | [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
 | [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页、输入输出校验和按需技能目录 | HTTP 使用离线样本验证，技能不自动执行脚本 |
@@ -65,4 +66,4 @@ cargo test --locked -p toma
 bash scripts/check.sh
 ```
 
-完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、十七个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+完整检查会编译可选适配器，执行格式、静态分析、单元及集成测试、十八个离线示例和 CLI，并校验文档链接。只需要 SDK 的应用无需编译 Wasmtime 或模型 HTTP 客户端。贡献前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

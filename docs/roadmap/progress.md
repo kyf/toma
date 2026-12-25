@@ -227,9 +227,15 @@
 - [六项 SDK 测试](../../crates/toma/tests/knowledge.rs)验证跨作用域、用途和版本隔离、撤权、UTF-8 预算、同分排序以及结构化引用拒绝。[教育助手](../../examples/lesson-evidence/README.md)用强类型工具取得授权课程，离线模型选出 physics/v2/water，宿主输出对应原文。
 - `cargo test --locked -p toma --test knowledge`、`cargo run --locked -p toma --example lesson-evidence` 和 `bash scripts/check.sh` 通过。工作区 266 项测试、十七个离线示例、CLI、文档和静态检查通过。当前为有界内存词项检索，不验证自由文本事实或接入外部索引。
 
+## 2026-12-26 · 经审核的事实记忆与删除
+
+- [22cf0e0 的推送检查](https://github.com/kyf/toma/actions/runs/51866248330)通过。[MemoryBank](../../crates/toma-memory/src/lib.rs)按作用域、用途与名称隔离，宿主分别审核读取、披露、保存及删除。内存与 SQLite 共用修订检查。过期不再展示，显式删除清除当前记录中的来源和正文，保留键和修订号以拒绝旧请求。
+- [八项专项测试](../../integrations/storage/sqlite/tests/facts.rs)轮换 1、3、5、7 个测试线程共 100 轮通过，覆盖双连接纠正与删除、等待中撤权、时钟故障、过期边界、损坏记录及跨作用域隔离。[课程记忆示例](../../examples/lesson-memory/README.md)两次重开，修订号 2 完成纠正、3 完成删除，迟到请求被拒绝。
+- `cargo test --locked -p toma-storage-sqlite --test facts`、`cargo run --locked -p toma-storage-sqlite --example lesson-memory` 和 `bash scripts/check.sh` 通过。本地工作区 274 项测试、十八个离线示例、CLI、静态检查和文档通过。仅显式读写事实，不自动把记忆加入模型或清理备份。
+
 ## 下一个可独立验收的增量
 
-1. 实现经宿主审核的记忆写入、纠正和删除。按完整作用域与用途隔离，核对来源、修订号、权限与过期边界，验证旧请求不能恢复已删除的内容。
+1. 推进知识与记忆的上下文组装。当前请求优先，按授权和可用字节选择完整片段，保留来源并在交付前复核撤权、过期、纠正和删除。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

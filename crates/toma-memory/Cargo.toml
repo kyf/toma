@@ -7,3 +7,10 @@ description = "按主体和作用域管理可纠正、可删除的长期记忆�
 
 [lints]
 workspace = true
+
+[dependencies]
+toma-core.workspace = true
+toma-storage.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true

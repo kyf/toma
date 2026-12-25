@@ -54,6 +54,7 @@ toma-policy = { path = "crates/toma-policy" }
 toma-sandbox = { path = "crates/toma-sandbox" }
 toma-runtime = { path = "crates/toma-runtime" }
 toma-skill = { path = "crates/toma-skill" }
+toma-memory = { path = "crates/toma-memory" }
 toma-knowledge = { path = "crates/toma-knowledge" }
 toma-communication = { path = "crates/toma-communication" }
 toma-mock = { path = "integrations/providers/mock" }

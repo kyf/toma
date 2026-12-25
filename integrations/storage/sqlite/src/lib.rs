@@ -4,6 +4,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::spawn_blocking};
 use toma_core::{Error, Result};
+use toma_memory::{FactStore, MemoryChange, MemoryKey};
 use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, InstanceCommand, InstanceIndex, InstanceKey,
     InstanceRange, InstanceState, InstanceStore, MAX_CHECKPOINT_BYTES, MAX_ENCODED_KEY_BYTES,
@@ -67,6 +68,10 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_templates_v1 (
                     template_key TEXT PRIMARY KEY NOT NULL,
                     manifest BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_facts_v1 (
+                    fact_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS toma_loops_v1 (
                     run_key TEXT PRIMARY KEY NOT NULL,
@@ -143,6 +148,7 @@ impl TemplateStore for SqliteStore {
 
 #[derive(Clone, Copy)]
 enum Table {
+    Facts,
     Writes,
     Instances,
     Budgets,
@@ -152,6 +158,10 @@ impl Table {
     fn read(self, conn: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
         // Do not allocate a corrupt, arbitrarily large blob on the Rust side.
         let sql = match self {
+            Self::Facts => {
+                "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
+                FROM toma_facts_v1 WHERE fact_key=?1"
+            }
             Self::Loops => {
                 "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
                 FROM toma_loops_v1 WHERE run_key=?1"
@@ -169,11 +179,13 @@ impl Table {
                 FROM toma_instances_v1 WHERE instance_key=?1"
             }
         };
-        conn.query_row(sql, params![key, MAX_CHECKPOINT_BYTES as i64], |row| {
-            row.get(0)
-        })
-        .optional()
-        .map_err(|_| Error::Storage)
+        let limit = match self {
+            Self::Facts => toma_memory::MAX_RECORD_BYTES,
+            _ => MAX_CHECKPOINT_BYTES,
+        };
+        conn.query_row(sql, params![key, limit as i64], |row| row.get(0))
+            .optional()
+            .map_err(|_| Error::Storage)
     }
 
     fn change<T>(
@@ -189,6 +201,10 @@ impl Table {
         let current = self.read(&tx, key)?;
         let (next, bytes) = advance(current.as_deref())?;
         let sql = match self {
+            Self::Facts => {
+                "INSERT INTO toma_facts_v1 (fact_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(fact_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
             Self::Loops => {
                 "INSERT INTO toma_loops_v1 (run_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
@@ -358,5 +374,19 @@ impl InstanceIndex for SqliteStore {
                 .map_err(|_| Error::Storage)
         })
         .await
+    }
+}
+
+#[async_trait]
+impl FactStore for SqliteStore {
+    async fn load_fact(&self, key: &MemoryKey) -> Result<Option<Vec<u8>>> {
+        let key = key.encoded()?;
+        self.access(move |db| Table::Facts.read(db, &key)).await
+    }
+
+    async fn commit_fact(&self, change: MemoryChange) -> Result<()> {
+        let key = change.key().encoded()?;
+        self.access(move |db| Table::Facts.change(db, &key, |bytes| Ok(((), change.apply(bytes)?))))
+            .await
     }
 }

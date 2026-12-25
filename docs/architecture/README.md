@@ -35,7 +35,7 @@ flowchart TD
 | tool | 参数 Schema、注册与调用契约 | core |
 | skill | 解析、发现、激活与资源管理 | core |
 | context | 权限过滤、排序、裁剪和组装 | model、memory、knowledge |
-| memory | 记忆作用域、更新、遗忘 | core、storage |
+| memory | [记忆读写授权、修订、过期与删除](../../crates/toma-memory/src/lib.rs) | core、storage |
 | knowledge | [按作用域和用途过滤、版本化片段与引用核验](../../crates/toma-knowledge/src/lib.rs) | core |
 | workflow | 固定节点、条件、人工关口 | engine、core |
 | policy | 授权、拒绝、审批、改参后复审 | core |

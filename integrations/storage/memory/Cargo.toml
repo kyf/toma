@@ -9,5 +9,6 @@ workspace = true
 
 [dependencies]
 toma-storage.workspace = true
+toma-memory.workspace = true
 toma-core.workspace = true
 async-trait.workspace = true

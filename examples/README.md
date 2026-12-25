@@ -1,6 +1,6 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列十七个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列十八个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
@@ -16,6 +16,7 @@
 | [有界多轮会话](chatbot/main.rs) | `cargo run --locked -p toma --example chatbot` |
 | [审批和重启后核对跟进单](sales-assistant/README.md) | `cargo run --locked -p toma-storage-sqlite --example sales-assistant` |
 | [强类型客户查询](custom-tool/main.rs) | `cargo run --locked -p toma --example custom-tool` |
+| [课程记忆纠正和删除](lesson-memory/README.md) | `cargo run --locked -p toma-storage-sqlite --example lesson-memory` |
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
@@ -27,5 +28,5 @@
 ## 计划中的领域样例
 
 - 销售助手后续增加客户筛选、跟进建议和多步计划。
-- 教育助手已验证课程片段与版本引用，后续补充长期身份、测评工具与定时唤醒。
+- 教育助手已验证课程片段、版本引用与记忆纠正删除，后续补充长期身份、测评工具与定时唤醒。
 - [编程助手](coding-agent/README.md)将验证隔离工作区、团队审查和版本化交付物。

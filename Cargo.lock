@@ -1982,6 +1982,7 @@ dependencies = [
  "toma-engine",
  "toma-knowledge",
  "toma-macros",
+ "toma-memory",
  "toma-mock",
  "toma-model",
  "toma-policy",
@@ -2099,6 +2100,13 @@ dependencies = [
 [[package]]
 name = "toma-memory"
 version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "toma-core",
+ "toma-storage",
+]
 
 [[package]]
 name = "toma-mock"
@@ -2216,6 +2224,7 @@ version = "0.1.0-dev"
 dependencies = [
  "async-trait",
  "toma-core",
+ "toma-memory",
  "toma-storage",
 ]
 
@@ -2231,6 +2240,7 @@ dependencies = [
  "tokio",
  "toma",
  "toma-core",
+ "toma-memory",
  "toma-mock",
  "toma-observability",
  "toma-storage",
