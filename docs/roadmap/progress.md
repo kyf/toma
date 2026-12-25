@@ -233,9 +233,15 @@
 - [八项专项测试](../../integrations/storage/sqlite/tests/facts.rs)轮换 1、3、5、7 个测试线程共 100 轮通过，覆盖双连接纠正与删除、等待中撤权、时钟故障、过期边界、损坏记录及跨作用域隔离。[课程记忆示例](../../examples/lesson-memory/README.md)两次重开，修订号 2 完成纠正、3 完成删除，迟到请求被拒绝。
 - `cargo test --locked -p toma-storage-sqlite --test facts`、`cargo run --locked -p toma-storage-sqlite --example lesson-memory` 和 `bash scripts/check.sh` 通过。本地工作区 274 项测试、十八个离线示例、CLI、静态检查和文档通过。仅显式读写事实，不自动把记忆加入模型或清理备份。
 
+## 2026-12-26 · 带来源的知识与记忆输入
+
+- [441098a 的推送检查](https://github.com/kyf/toma/actions/runs/51866785864)通过。EvidenceRequest 先保留问题，再按紧凑 JSON 的实际字节数选择完整知识和事实。PreparedEvidence 在输入与交付前重新检查当前授权、已选事实的修订与有效期，拒绝引用被裁掉的片段。
+- [六项 SDK 测试](../../crates/toma/tests/evidence.rs)覆盖精确字节边界、多字节与转义、过期、撤权、同文修订、重复键、跨作用域与原 Runtime 预算。[课程记忆示例](../../examples/lesson-memory/README.md)验证删除后原答案所依赖的引用不能通过复核。
+- `cargo test --locked -p toma --test evidence`、`cargo run --locked -p toma-storage-sqlite --example lesson-memory` 和 `bash scripts/check.sh` 通过。工作区 280 项测试、十八个离线示例、CLI、文档与静态检查通过。多键读取不提供跨记录事务，不能撤回已发送的内容。
+
 ## 下一个可独立验收的增量
 
-1. 推进知识与记忆的上下文组装。当前请求优先，按授权和可用字节选择完整片段，保留来源并在交付前复核撤权、过期、纠正和删除。
+1. 推进 Skill 参考资料的受控接入。只允许宿主显式选择版本化的文本资源，复用现有目录约束，验证权限、大小、引用和资源内容不会授予工具执行资格。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

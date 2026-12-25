@@ -63,7 +63,8 @@
 
 - [x] [知识检索与版本引用](../../examples/lesson-evidence/README.md)按作用域和用途过滤，验证授权回收、字节预算和结构化引用拒绝。
 - [x] [经审核的事实记忆](../../examples/lesson-memory/README.md)支持内存和 SQLite。验证纠正、撤权、到期、删除和过期请求拒绝。
-- [ ] 实现多来源上下文裁剪、技能资源接入和 Workflow。提供 MCP Server 显式导出、HTTP 工具和可选模型适配器。
+- [x] [多来源上下文裁剪](../../crates/toma/tests/evidence.rs)优先保留问题，再按 JSON 字节数选择知识和记忆，验证交付前变更与引用边界。
+- [ ] 实现技能资源接入和 Workflow。提供 MCP Server 显式导出、HTTP 工具和可选模型适配器。
 - [ ] 使用销售、教育、编程场景验证。证据包括引用来源、审批清单、评分结果、隔离工作区与交付物。建立评估基线。
 
 ## M4 · 团队协作

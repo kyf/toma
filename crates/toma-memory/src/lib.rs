@@ -159,6 +159,17 @@ impl MemoryBank {
         Ok(MemorySnapshot { revision, fact })
     }
 
+    /// Recheck time and current disclosure policy after other asynchronous
+    /// reads. This alone cannot establish that a fact is still the latest revision.
+    pub fn recheck_disclosure(&self, key: &MemoryKey, fact: &MemoryFact) -> Result<()> {
+        self.check(key, MemoryAccess::Read)?;
+        self.check(key, MemoryAccess::Disclose(fact))?;
+        if fact.expires_at_ms <= (self.clock)()? {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+
     /// Expected zero creates a new key. A correction must name the current
     /// active revision and passes the same checks as a new candidate.
     pub async fn remember(

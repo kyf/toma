@@ -23,8 +23,10 @@ toma-sandbox.workspace = true
 toma-skill.workspace = true
 toma-communication.workspace = true
 toma-knowledge.workspace = true
+toma-context.workspace = true
 
 [dev-dependencies]
+toma-storage-memory.workspace = true
 toma-mock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 serde.workspace = true

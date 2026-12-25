@@ -609,3 +609,25 @@ let retired = bank.forget(&store, &key, revision).await?;
 - 到期时间包含边界。到期后读取只返回修订号和空值，不能原位续写。使用 forget 显式清除原文与来源，删除标记防止重放。过期隐藏依赖可信时钟，时钟回拨前应先清理到期记录。删除不会撤回已发送的内容或清空其他历史。业务确需重新收集时须重新验证并分配新键。
 
 [课程记忆示例](../../examples/lesson-memory/main.rs)展示写入、重开、纠正和删除以及迟到请求。完整约束见 [SQLite 说明](../../integrations/storage/sqlite/README.md)。
+
+## 35. 为一次问题选择知识和记忆
+
+第 33 节检索得到 hits 后，可以把授权片段与第 34 节的少量事实组装为一条 JSON 用户输入。只传入本次服务确实需要且允许交给模型的键。不要把其中的原文拼入系统指令，或让模型决定身份与用途。
+
+```rust
+let request = EvidenceRequest::new(&hits)
+    .with_memory(&bank, &store, &keys)?
+    .prepare(&scope, "review", "Explain evaporation", 2048).await?;
+let input = request.input(&scope, "review").await?;
+let report = runtime.run(&agent, &scope, input).await;
+let refs: Vec<Citation> = serde_json::from_value(report.output?)
+    .map_err(|_| Error::InvalidOutput)?;
+let originals = request.verify(&scope, "review", &refs).await?;
+```
+
+- 宿主需让 Agent 按约定提交引用列表。可省略 with_memory，启用时显式给出 1 至 16 个不同键。所有键必须与检索的 Scope、用途完全一致。不存在或过期的值不加入输入，拒绝授权与存储失败会终止组装。
+- 输入上限为 1 至 65536 字节。先保留问题和 JSON 结构，连它们都放不下时返回 ContextLimit。然后按检索顺序加入完整知识片段，最后按宿主指定顺序加入完整记忆。跳过放不下的项。计入标点、来源、版本、修订号及转义开销。记忆键、身份和到期时间不会作为字段传递。正文仍可能含敏感信息，Disclose 回调必须检查披露条件。
+- 这个上限只约束传给 run 的输入本身。实际请求的指令、工具和历史仍执行 Runtime 原有的整包字节与 Token 检查。一次组装不能替代这些限制。
+- input 在发送前、verify 在交付前重新读取已选记忆并复核检索权限。被裁掉的引用不可用。记忆被纠正、过期、删除或权限变化时丢弃本次草稿，重新评估授权与输入。多键读取没有跨记录事务，不保证复核后的授权一直有效，不能撤回已发送的数据。对需要即时撤销的任务应由宿主串行协调数据变更与披露。
+
+[课程记忆示例](../../examples/lesson-memory/main.rs)包含删除后的拒绝路径。运行 `cargo test --locked -p toma --test evidence` 验证[转义、字节边界、撤权和内容变化](../../crates/toma/tests/evidence.rs)。

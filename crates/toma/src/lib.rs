@@ -1,6 +1,7 @@
 //! Toma developer SDK. Use only the adapters you need.
 pub use async_trait::async_trait;
 pub use toma_communication as communication;
+pub use toma_context::{EvidenceRequest, PreparedEvidence};
 pub use toma_core::*;
 pub use toma_engine::{Strategy, ToolLoop};
 pub use toma_knowledge::{Citation, KnowledgeBase, Passage, Retrieval};

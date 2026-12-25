@@ -16,7 +16,7 @@ impl Write for Counter {
     }
 }
 
-fn size<T: serde::Serialize>(value: T) -> Result<usize> {
+pub(super) fn size<T: serde::Serialize>(value: T) -> Result<usize> {
     let mut count = Counter::default();
     serde_json::to_writer(&mut count, &value).map_err(|_| Error::Protocol)?;
     Ok(count.0)

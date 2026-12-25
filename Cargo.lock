@@ -1978,6 +1978,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toma-communication",
+ "toma-context",
  "toma-core",
  "toma-engine",
  "toma-knowledge",
@@ -1990,6 +1991,7 @@ dependencies = [
  "toma-sandbox",
  "toma-skill",
  "toma-storage",
+ "toma-storage-memory",
  "toma-tool",
 ]
 
@@ -2021,6 +2023,8 @@ dependencies = [
  "serde",
  "serde_json",
  "toma-core",
+ "toma-knowledge",
+ "toma-memory",
 ]
 
 [[package]]

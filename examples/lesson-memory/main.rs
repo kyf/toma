@@ -1,4 +1,7 @@
-use toma::{Error, MemoryAccess, MemoryBank, MemoryFact, MemoryKey, Scope};
+use toma::{
+    Citation, Error, EvidenceRequest, KnowledgeBase, MemoryAccess, MemoryBank, MemoryFact,
+    MemoryKey, Scope,
+};
 use toma_storage_sqlite::SqliteStore;
 
 fn assessment(level: &str, version: &str) -> MemoryFact {
@@ -47,7 +50,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .text,
         "advanced"
     );
+    let mut lessons =
+        KnowledgeBase::new(|_, purpose, c| purpose == "review" && c.source == "physics");
+    let citation = Citation {
+        source: "physics".into(),
+        version: "v2".into(),
+        fragment: "water".into(),
+    };
+    lessons.insert(
+        key.scope(),
+        "review",
+        citation.clone(),
+        "Evaporation turns liquid into gas.",
+    )?;
+    let hits = lessons.search(key.scope(), "review", "evaporation", 4, 256)?;
+    let request = EvidenceRequest::new(&hits)
+        .with_memory(&bank, &db, std::slice::from_ref(&key))?
+        .prepare(key.scope(), "review", "Explain evaporation", 512)
+        .await?;
+    let input = request.input(key.scope(), "review").await?;
+    assert!(input.contains("advanced") && input.contains("Evaporation"));
+    request
+        .verify(key.scope(), "review", std::slice::from_ref(&citation))
+        .await?;
     let deleted = bank.forget(&db, &key, corrected).await?;
+    assert!(matches!(
+        request.verify(key.scope(), "review", &[citation]).await,
+        Err(Error::Conflict)
+    ));
+    drop(request);
     drop(db);
 
     let db = SqliteStore::open(&path).await?;
