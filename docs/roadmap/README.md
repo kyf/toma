@@ -13,9 +13,9 @@
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例、长期实例持久收件、进程内和本机 Unix 跨进程唤醒 | 持久发件与离线重投、委派、移交、订阅、Team 与 A2A |
-| 数据与治理 | 进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 知识、长期记忆、追踪、计费、评估套件 |
+| 数据与治理 | 进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点、授权知识片段与版本引用 | 外部知识索引、长期记忆、追踪、计费、评估套件 |
 
-21 个核心包中，capability、memory、knowledge、workflow、coordination 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
+21 个核心包中，capability、memory、workflow、coordination 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
 ## M1 · 可嵌入的开发者版本
 
@@ -61,7 +61,8 @@
 
 ## M3 · 领域扩展
 
-- [ ] 实现权限感知的知识检索、记忆更新与删除、上下文裁剪、技能资源和 Workflow。提供 MCP Server 显式导出、HTTP 工具和可选模型适配器。
+- [x] [知识检索与版本引用](../../examples/lesson-evidence/README.md)按作用域和用途过滤，验证授权回收、字节预算和结构化引用拒绝。
+- [ ] 实现记忆更新与删除、上下文裁剪、技能资源和 Workflow。提供 MCP Server 显式导出、HTTP 工具和可选模型适配器。
 - [ ] 使用销售、教育、编程场景验证。证据包括引用来源、审批清单、评分结果、隔离工作区与交付物。建立评估基线。
 
 ## M4 · 团队协作

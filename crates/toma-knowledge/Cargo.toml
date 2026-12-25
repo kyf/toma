@@ -7,3 +7,8 @@ description = "检索经授权的知识片段，携带版本和引用。"
 
 [lints]
 workspace = true
+
+[dependencies]
+toma-core.workspace = true
+serde.workspace = true
+schemars.workspace = true

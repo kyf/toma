@@ -567,3 +567,27 @@ let pool = InstancePool::new(&runtime, limits)?
 - 框架在领取事件之前申请名额。满额时检查批次中的 Full 和数据库状态，确认仍为 Queued 后，等容量恢复再请求扫描。不可重新入队同一事件。
 - 取消或到期后仍需释放实例句柄。若执行进程中途退出，其他任务可重新使用空出的名额。原事件若已进入 Processing，按第 15 节核对，不要直接重放。
 - 自定义 InstanceQuota 时，try_acquire 返回的对象应在释放时归还名额。准入不得等待可用名额。回调期间撤权或随后本地池满额时，框架会释放已获取的对象。参见[准入测试](../../integrations/communication/local/tests/quota.rs)。
+
+## 33. 在知识问答中核对本次引用
+
+使用 SDK 的 KnowledgeBase 登记宿主允许导入的完整片段。来源、版本和片段名将进入工具结果，使用可公开的代号。来源中的文字是参考资料，不应直接拼入系统指令。示例中的固定授权仅适合演示，实际服务须检查当前身份、用途、资源版本与披露权限。
+
+```rust
+let mut lessons = KnowledgeBase::new(|_, purpose, id| {
+    purpose == "review" && id.source == "physics" && id.version == "v2"
+});
+let id = Citation {
+    source: "physics".into(), version: "v2".into(), fragment: "water".into(),
+};
+lessons.insert(&scope, "review", id, "Evaporation turns liquid into gas.")?;
+let result = lessons.search(&scope, "review", "evaporation", 4, 2048)?;
+let rows = result.read(&scope, "review")?;
+```
+
+1. 插入绑定完整 Scope 和用途。同一绑定和引用允许重复登记相同原文，换正文必须换版本或片段名。登记前的来源审核由宿主负责。内存目录最多 4096 个片段，每段原文最多 8192 字节。身份、用途、来源、版本和片段代号各限 256 字节且不能包含控制字符。
+2. 检索先按租户、主体、会话及用途精确过滤，再调用当前授权函数。只有通过授权的片段参与匹配与排名。查询不超过 512 字节，按空白分割后最多 16 个不同词项。按命中的不同子串数降序排序，只对 ASCII 忽略大小写。同分时按来源、版本、片段名升序。中文可用空格分隔多个检索词。
+3. 返回上限为 1 至 32 段，原文字节预算为 1 至 65536 字节。跳过放不下的完整片段，不截断原文。引用、JSON 编码、历史和工具协议仍占用上下文，需要另外设置请求预算。空结果不能作为生成有来源答案的依据。
+4. 每次请求单独保管 Retrieval。read 在交给工具时复核全部候选权限。模型只返回引用列表，宿主用 `result.verify(&scope, "review", &references)?` 解析为原始片段。空引用、重复项、伪造来源、版本错误或本次未选入的片段都会被拒绝。交付前若任何候选撤权，整组结果作废。旧结果不会自动看到后来加入的片段。
+5. 授权检查不能撤回已经交出的内容。不要把旧工具历史复用于失去权限的会话。当前实现没有外部索引、自动分词或语义检索。若另外允许自由文本作答，业务仍须验证回答是否与证据相符。
+
+[教育助手示例](../../examples/lesson-evidence/main.rs)展示只读工具、结构化输出契约和交付前复核。运行 `cargo test --locked -p toma --test knowledge` 查看[引用与隔离测试](../../crates/toma/tests/knowledge.rs)。

@@ -1980,6 +1980,7 @@ dependencies = [
  "toma-communication",
  "toma-core",
  "toma-engine",
+ "toma-knowledge",
  "toma-macros",
  "toma-mock",
  "toma-model",
@@ -2048,6 +2049,11 @@ version = "0.1.0-dev"
 [[package]]
 name = "toma-knowledge"
 version = "0.1.0-dev"
+dependencies = [
+ "schemars",
+ "serde",
+ "toma-core",
+]
 
 [[package]]
 name = "toma-local"

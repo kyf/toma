@@ -36,7 +36,7 @@ flowchart TD
 | skill | 解析、发现、激活与资源管理 | core |
 | context | 权限过滤、排序、裁剪和组装 | model、memory、knowledge |
 | memory | 记忆作用域、更新、遗忘 | core、storage |
-| knowledge | 来源、引用和权限检索 | core |
+| knowledge | [按作用域和用途过滤、版本化片段与引用核验](../../crates/toma-knowledge/src/lib.rs) | core |
 | workflow | 固定节点、条件、人工关口 | engine、core |
 | policy | 授权、拒绝、审批、改参后复审 | core |
 | sandbox | 隔离后端、资源上限与清理契约 | core |

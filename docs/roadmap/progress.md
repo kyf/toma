@@ -221,9 +221,15 @@
 - [八项配额测试](../../integrations/communication/local/tests/quota.rs)轮换 1、3、5、7 个测试线程共 100 轮通过。12 个池竞争 3 个名额，验证父子实例和不同租户、局部拒绝、撤权、无效路径、满额不领取。子进程在模型分派中退出后，其他任务取得名额，旧收件仍为修订号 3 的 Processing，未自动重放。
 - `cargo test --locked -p toma-local` 的 15 项与 `bash scripts/check.sh` 通过。Linux 本地工作区 260 项测试、十六个离线示例、CLI、文档和静态检查通过。未验证跨主机配额。当前环境无本地 PostgreSQL 服务端工具，PostgreSQL 契约仍待验证。
 
+## 2026-12-26 · 权限感知的课程知识检索
+
+- [425f674 的推送检查](https://github.com/kyf/toma/actions/runs/51865718297)通过。[KnowledgeBase](../../crates/toma-knowledge/src/lib.rs)先按完整作用域、用途和当前资源权限过滤，再按词项匹配排序。原文按完整片段计入字节预算，本次 Retrieval 只接受已选入的来源、版本和片段名。读取与交付复核全部候选授权。
+- [六项 SDK 测试](../../crates/toma/tests/knowledge.rs)验证跨作用域、用途和版本隔离、撤权、UTF-8 预算、同分排序以及结构化引用拒绝。[教育助手](../../examples/lesson-evidence/README.md)用强类型工具取得授权课程，离线模型选出 physics/v2/water，宿主输出对应原文。
+- `cargo test --locked -p toma --test knowledge`、`cargo run --locked -p toma --example lesson-evidence` 和 `bash scripts/check.sh` 通过。工作区 266 项测试、十七个离线示例、CLI、文档和静态检查通过。当前为有界内存词项检索，不验证自由文本事实或接入外部索引。
+
 ## 下一个可独立验收的增量
 
-1. 推进权限感知的知识检索。先按作用域、资源与用途过滤，提供有界片段和版本引用，在交付前重检授权并验证引用来自本次检索。
+1. 实现经宿主审核的记忆写入、纠正和删除。按完整作用域与用途隔离，核对来源、修订号、权限与过期边界，验证旧请求不能恢复已删除的内容。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
