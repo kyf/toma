@@ -25,6 +25,8 @@ pub use toma_sandbox::{
     Sandbox,
 };
 pub use toma_skill::{Skill, SkillCatalog};
+mod skill_reference;
+pub use skill_reference::SkillReference;
 pub use toma_storage as storage;
 pub use toma_storage::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, DeliveryStatus, InstanceIndex, InstanceKey,

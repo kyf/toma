@@ -26,6 +26,7 @@ toma-knowledge.workspace = true
 toma-context.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 toma-storage-memory.workspace = true
 toma-mock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

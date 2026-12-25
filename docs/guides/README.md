@@ -148,7 +148,7 @@ let agent = Agent::builder("support").skill("summary").build()?;
 
 发现阶段只解析一级子目录内 SKILL.md 的头部，要求目录名与技能名一致。最多扫描 4096 个入口，接受 256 个技能，头部最多 16 KiB。显式 load 时校验名称和描述是否发生变化并加载正文。不会自动信任新目录或授权工具，宿主仍须确保正文版本与来源可信。受信目录不应含指向敏感文件的硬链接、挂载或允许第三方并发写入的路径。
 
-宿主可以使用 `read_resource("summary", "references/rules.md")` 单独读取已存在的 references 或 assets 文件。按技能目录句柄访问，拒绝绝对路径、非普通文件、符号链接、越界段和 scripts。单文件上限 1 MiB。读取结果不会自动送入模型，必须由宿主选择。参见[技能示例](../../examples/skill-agent/main.rs)和[目录测试](../../crates/toma-skill/tests/catalog.rs)。
+宿主可以使用 `read_resource("summary", "references/rules.md")` 单独读取已存在的 references 或 assets 文件。按技能目录句柄访问，拒绝绝对路径、非普通文件、符号链接、越界段和 scripts。单文件上限 1 MiB。读取结果不会自动送入模型，必须由宿主选择。受审核的文本接入见第 36 节。参见[技能示例](../../examples/skill-agent/main.rs)和[目录测试](../../crates/toma-skill/tests/catalog.rs)。
 
 ## 11. 给业务写入增加审批与恢复
 
@@ -631,3 +631,21 @@ let originals = request.verify(&scope, "review", &refs).await?;
 - input 在发送前、verify 在交付前重新读取已选记忆并复核检索权限。被裁掉的引用不可用。记忆被纠正、过期、删除或权限变化时丢弃本次草稿，重新评估授权与输入。多键读取没有跨记录事务，不保证复核后的授权一直有效，不能撤回已发送的数据。对需要即时撤销的任务应由宿主串行协调数据变更与披露。
 
 [课程记忆示例](../../examples/lesson-memory/main.rs)包含删除后的拒绝路径。运行 `cargo test --locked -p toma --test evidence` 验证[转义、字节边界、撤权和内容变化](../../crates/toma/tests/evidence.rs)。
+
+## 36. 把单份 Skill 参考资料作为可核验的知识
+
+沿用第 10 节的只读 SkillCatalog，宿主为每份获准的资料指定技能、版本、公开片段名和相对路径。固定配置只由宿主控制。不要把路径选择、版本声明或登记回调交给模型。
+
+```rust
+let reference = SkillReference::load(
+    &catalog, "summary", "v1", "status", "references/status.md",
+)?;
+reference.index(&mut knowledge, &scope, "support", approve_reference)?;
+let hits = knowledge.search(&scope, "support", "pending", 1, 256)?;
+```
+
+- load 同步复核已发现技能的元数据，沿用目录句柄与路径约束。只接受 references 目录内的 UTF-8 文本。内容最多 8192 字节，除换行、回车和制表外不得含控制字符。版本和公开片段名分别为 1 至 128 个 ASCII 字符，首字符为字母或数字，后续可含点、连字符和下划线。底层 read_resource 仍支持显式读取 assets。
+- approve_reference 接收作用域、用途、Citation 和这次加载的原文。宿主核对可信版本和实际内容后再批准登记。模型可见引用由 skill:summary、v1、status 组成，不含目录路径字段。已加载文本在对象内固定，同一绑定和引用不能覆盖成另一份原文。
+- 登记许可和使用许可分别检查。KnowledgeBase 仍须在检索及交付时核对当前权限。可用第 35 节的 EvidenceRequest 控制字节上限。资料作为数据处理，既不拼入系统指令，也不执行脚本或额外开放工具。宿主须检查原文本身是否包含私密信息或不受信指令。
+
+运行 `cargo run --locked -p toma --example skill-agent` 查看[完整示例](../../examples/skill-agent/main.rs)。运行 `cargo test --locked -p toma --test skill_reference` 验证[未授权工具、撤权、内容替换与资源边界](../../crates/toma/tests/skill_reference.rs)。

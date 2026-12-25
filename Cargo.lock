@@ -1976,6 +1976,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "toma-communication",
  "toma-context",

@@ -33,7 +33,7 @@ flowchart TD
 | model | 请求、响应、流、能力协商 | core |
 | capability | 目录、来源、去重、可见性 | tool、skill、core |
 | tool | 参数 Schema、注册与调用契约 | core |
-| skill | 解析、发现、激活与资源管理 | core |
+| skill | 解析、发现、激活与资源管理，[SDK 显式登记参考资料](../../crates/toma/src/skill_reference.rs) | core |
 | context | [多来源输入组装和授权复核](../../crates/toma-context/src/evidence.rs)、历史裁剪和请求预算 | model、memory、knowledge |
 | memory | [记忆读写授权、修订、过期与删除](../../crates/toma-memory/src/lib.rs) | core、storage |
 | knowledge | [按作用域和用途过滤、版本化片段与引用核验](../../crates/toma-knowledge/src/lib.rs) | core |

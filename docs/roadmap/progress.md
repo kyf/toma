@@ -239,9 +239,15 @@
 - [六项 SDK 测试](../../crates/toma/tests/evidence.rs)覆盖精确字节边界、多字节与转义、过期、撤权、同文修订、重复键、跨作用域与原 Runtime 预算。[课程记忆示例](../../examples/lesson-memory/README.md)验证删除后原答案所依赖的引用不能通过复核。
 - `cargo test --locked -p toma --test evidence`、`cargo run --locked -p toma-storage-sqlite --example lesson-memory` 和 `bash scripts/check.sh` 通过。工作区 280 项测试、十八个离线示例、CLI、文档与静态检查通过。多键读取不提供跨记录事务，不能撤回已发送的内容。
 
+## 2026-12-26 · 受审的 Skill 文本引用
+
+- [5c7bac4 的推送检查](https://github.com/kyf/toma/actions/runs/51867265968)通过。[SkillReference](../../crates/toma/src/skill_reference.rs)按宿主指定的版本与代号读取 references 内的有界文本。登记前核对内容和受众，披露时复用知识权限与引用检查。参考资料不会自动添加系统指令、工具或脚本。
+- [五项 SDK 测试](../../crates/toma/tests/skill_reference.rs)覆盖文件与路径边界、版本替换、审批拒绝、跨作用域、撤权和未经授权的工具请求。[技能示例](../../examples/skill-agent/main.rs)验证模型输入带引用，系统指令不包含资料正文，工具列表为空。
+- `cargo test --locked -p toma --test skill_reference`、`cargo run --locked -p toma --example skill-agent` 和 `bash scripts/check.sh` 通过。工作区 285 项测试、十八个离线示例、CLI、文档与静态检查通过。依赖宿主保护只读目录、核实版本与信任来源。
+
 ## 下一个可独立验收的增量
 
-1. 推进 Skill 参考资料的受控接入。只允许宿主显式选择版本化的文本资源，复用现有目录约束，验证权限、大小、引用和资源内容不会授予工具执行资格。
+1. 在 MCP 适配器增加显式导出的嵌入式服务端。复用 Runtime 策略与能力检查，验证已认证作用域、撤权、错误脱敏及与本仓库 Client 的离线往返。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

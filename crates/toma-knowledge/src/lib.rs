@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use toma_core::{Error, Result, Scope};
 
 const MAX_PASSAGES: usize = 4096;
-const MAX_PASSAGE_BYTES: usize = 8192;
+pub const MAX_PASSAGE_BYTES: usize = 8192;
 const MAX_RESULTS: usize = 32;
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 
