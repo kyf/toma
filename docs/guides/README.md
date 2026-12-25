@@ -172,7 +172,7 @@ write_tools = ["follow_up"]
 
 参见[可运行的父子实例](../../examples/multi-agent/main.rs)与[实例契约测试](../../crates/toma/tests/instances.rs)。Agent 可来自 Builder 或 TOML。宿主构造 AgentTemplate，显式提供版本和授权回调。根实例的父模板参数为 None，子实例的父模板参数包含名称和固定版本。相同名称和版本不能重复注册。调用方不能替换模板内的工具、模型、策略或版本。
 
-- InstancePool 绑定一个 Runtime。按已认证 Scope 和确切版本调用 spawn。实例 ID 仅在本池存活期间唯一，持久化操作应另用宿主提供的 RunKey。每个池按租户计算同时存活的句柄数。保持单一受信池才能共享这一限额。
+- InstancePool 绑定一个 Runtime。按已认证 Scope 和确切版本调用 spawn。实例 ID 仅在本池存活期间唯一，持久化操作应另用宿主提供的 RunKey。每个池按租户计算同时存活的句柄数。多池或多进程可另加共享限制，见第 32 节。
 - run_once 消耗句柄，完成或放弃后释放名额。重复调用 send 或 send_stream 保留独立的有界会话。取消或到期后拒绝执行，宿主仍须释放句柄才会归还名额。这类句柄没有后台常驻线程或自动落盘行为。需要跨进程恢复会话时使用下一节的持久实例入口。
 - child 需要父模板明确允许该名称和版本，还要通过子模板授权。子实例继承同一 Scope 和模型，不能增加工具或技能，不能放松已有输出契约、步骤、超时、字节或 Token 限制。即使版本不同也拒绝同名祖先。子实例借用父句柄，不能活得比父实例更久。兄弟可并发处理，父子不共享对话。
 - 根深度为 0，最大深度可配至 32。整棵实例树共享根创建时的绝对截止时间、取消信号和原子步骤计数。每次策略决策前重检祖先与当前模板授权，再扣一步。已开始的决策即使失败也消耗预算。发送新消息或创建子实例不会重置总量。一次 send 仍受 Agent 自身单轮限制。
@@ -249,7 +249,7 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 1. 生产者使用 `pool.enqueue_event(&inbox, &key, revision, id, input).await?`。inbox 是受信宿主使用的 InstanceStore 包装，拒绝租户、主体或会话不同的键。只有入队提交成功才发送唤醒信号。多个生产者可以克隆同一个 inbox。通道只保存一个无正文的待扫描信号，多条事件仍各自保存在原实例中。
 2. 消费者由宿主持续等待 `worker.next_batch(&cancel).await?`。首次从头扫描，之后自动走完每一页。处理期间的新通知会在当前遍历结束后再从头扫描，避免遗漏游标之前的更新。Some 可能是空页，需继续等待。所有生产者释放且已触发的扫描完成后返回 None。逐项结果的含义见上一节。
 3. 在等待中取消会返回 Cancelled。批内取消会等待已领取事件收尾并返回带 cancelled 标志的报告。继续使用同一消费者时换新令牌。遇到持久化错误先核对原状态，不要在错误循环里连续重试。
-4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。同一主机的跨进程通知见第 29 节。后台重试和全局配额尚未实现。
+4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。同一主机的跨进程通知见第 29 节。同机租户配额见第 32 节。后台重试和跨主机配额尚未实现。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test instances worker` 查看[唤醒与中断测试](../../integrations/storage/sqlite/tests/instances/worker.rs)。
 
@@ -548,3 +548,22 @@ assert_eq!(saved.usage("ticket-7-v1/1"), Some(usage));
 - 该接口不改写某次 Run 的局部预算或 ToolLoop 的历史步骤，也不自动读取真实账单。它按宿主整数费率计算，不覆盖供应商折扣、缓存阶梯价格等计费规则。
 
 运行[模型预算示例](../../examples/model-budget/README.md)，查看重开、重复确认和超额后的行为。
+
+## 32. 为同一主机上的实例池共享租户上限
+
+默认按池计数。Linux 宿主可以在首次创建实例之前给每个池安装一个 InstanceQuota。先按[本机适配器说明](../../integrations/communication/local/README.md)准备固定私有目录。若 shop 的目录中有 0、1、2 三个文件，各池合计最多同时持有该租户的三个实例。某个池自己的上限若为二，该池仍最多持有两个。
+
+```rust
+let quota = toma_local::LinuxInstanceQuota::default()
+    .bind("shop", &shop_slot_directory)?
+    .bind("support", &support_slot_directory)?;
+let pool = InstancePool::new(&runtime, limits)?
+    .shared_quota(quota)?
+    .register(template)?;
+```
+
+模板原有授权和能力检查仍然执行。共享配额只接收经过认证的租户标识。根实例、子实例、长期实例创建与唤醒及使用同一实例池的循环动作都受限。休眠和单纯入队不长期占用名额。直接使用 Runtime 或独立 WriteRun 不经过该池。
+
+- 框架在领取事件之前申请名额。满额时检查批次中的 Full 和数据库状态，确认仍为 Queued 后，等容量恢复再请求扫描。不可重新入队同一事件。
+- 取消或到期后仍需释放实例句柄。若执行进程中途退出，其他任务可重新使用空出的名额。原事件若已进入 Processing，按第 15 节核对，不要直接重放。
+- 自定义 InstanceQuota 时，try_acquire 返回的对象应在释放时归还名额。准入不得等待可用名额。回调期间撤权或随后本地池满额时，框架会释放已获取的对象。参见[准入测试](../../integrations/communication/local/tests/quota.rs)。

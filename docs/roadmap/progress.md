@@ -215,9 +215,15 @@
 - [八项专项测试](../../integrations/storage/sqlite/tests/budgets/usage.rs)轮换 1、3、5、7 个测试线程共 100 轮通过。覆盖跨作用域拒绝、过量与零用量、双连接争用、重开、损坏检查和事务失败。[工单示例](../../examples/model-budget/README.md)模拟实际 8 个 Token 和 28 个费用单位，余额用尽后确认超额。
 - `cargo test --locked -p toma-storage-sqlite --test budgets` 的 16 项通过。`bash scripts/check.sh` 本地 252 项测试、十六个离线示例、CLI、文档和静态检查通过。仅核对宿主确认的数字用量，不自动采集供应商账单或退还额度。
 
+## 2026-12-26 · Linux 同机跨进程租户名额
+
+- [45e50a9 的推送检查](https://github.com/kyf/toma/actions/runs/51865241637)通过。InstancePool 可安装受信的 InstanceQuota。[Linux 本机适配器](../../integrations/communication/local/README.md)用私有文件的排他锁限制同租户各进程持有的实例总数。原模板授权和池内上限继续生效。仅面向使用同一组固定文件的协作进程。
+- [八项配额测试](../../integrations/communication/local/tests/quota.rs)轮换 1、3、5、7 个测试线程共 100 轮通过。12 个池竞争 3 个名额，验证父子实例和不同租户、局部拒绝、撤权、无效路径、满额不领取。子进程在模型分派中退出后，其他任务取得名额，旧收件仍为修订号 3 的 Processing，未自动重放。
+- `cargo test --locked -p toma-local` 的 15 项与 `bash scripts/check.sh` 通过。Linux 本地工作区 260 项测试、十六个离线示例、CLI、文档和静态检查通过。未验证跨主机配额。当前环境无本地 PostgreSQL 服务端工具，PostgreSQL 契约仍待验证。
+
 ## 下一个可独立验收的增量
 
-1. 将跨进程租户名额接入实例准入。先验证本机多进程共享上限、正常释放、进程退出回收和满额时不领取待处理事件，不以名额回收推断业务动作已完成。
+1. 推进权限感知的知识检索。先按作用域、资源与用途过滤，提供有界片段和版本引用，在交付前重检授权并验证引用来自本次检索。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

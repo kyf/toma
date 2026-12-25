@@ -12,8 +12,8 @@ pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
     AuditContext, AuditEvent, AuditKind, BatchDelivery, BatchItem, BatchReport, BudgetAccount,
     Cancellation, EventInbox, EventWorker, InstanceCursor, InstanceLimits, InstancePool,
-    LoopApproval, LoopReport, ModelBudget, Preview, QueuedEvent, QueuedPage, Runtime, Session,
-    TemplateId, TokenBudget, TokenRates, WakeReport, WriteRun,
+    InstanceQuota, LoopApproval, LoopReport, ModelBudget, Preview, QueuedEvent, QueuedPage,
+    Runtime, Session, TemplateId, TokenBudget, TokenRates, WakeReport, WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

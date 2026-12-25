@@ -70,11 +70,19 @@ pub struct InstanceLimits {
     pub lifetime: Duration,
 }
 
+/// Optional host-wide admission, in addition to the per-pool limit.
+/// Implementations must not wait for capacity. The returned guard owns one
+/// slot until dropped. The tenant comes from the authorized instance scope.
+pub trait InstanceQuota: Send + Sync {
+    fn try_acquire(&self, tenant: &str) -> Result<Box<dyn Send + Sync>>;
+}
+
 pub struct InstancePool<'a> {
     runtime: &'a Runtime,
     limits: InstanceLimits,
     templates: HashMap<TemplateId, AgentTemplate>,
     live: Mutex<HashMap<String, usize>>,
+    quota: Option<Box<dyn InstanceQuota>>,
     next: AtomicU64,
 }
 
@@ -173,9 +181,22 @@ impl<'r> InstancePool<'r> {
             limits,
             templates: HashMap::new(),
             live: Mutex::new(HashMap::new()),
+            quota: None,
             next: AtomicU64::new(1),
         })
     }
+    /// Install before first use. Previously issued handles cannot be
+    /// retroactively counted by a shared quota.
+    pub fn shared_quota(mut self, quota: impl InstanceQuota + 'static) -> Result<Self> {
+        if self.quota.is_some() || self.next.load(Ordering::Relaxed) != 1 {
+            return Err(Error::Config(
+                "quota must be installed once before use".into(),
+            ));
+        }
+        self.quota = Some(Box::new(quota));
+        Ok(self)
+    }
+
     pub fn register(mut self, template: AgentTemplate) -> Result<Self> {
         if self
             .templates
@@ -230,6 +251,15 @@ impl<'r> InstancePool<'r> {
         let session = self
             .runtime
             .session(&template.agent, scope, self.limits.max_pairs)?;
+        // No host callback runs under the local counter lock. Release the guard
+        // on any later failure, including a simultaneous local admission.
+        let permit = if let Some(quota) = &self.quota {
+            let permit = quota.try_acquire(&session.scope.tenant)?;
+            control.check(&session.scope)?;
+            Some(permit)
+        } else {
+            None
+        };
         let mut live = self.live.lock().map_err(|_| Error::Unavailable)?;
         let count = live.entry(session.scope.tenant.clone()).or_default();
         if *count >= self.limits.max_live_per_tenant {
@@ -244,6 +274,7 @@ impl<'r> InstancePool<'r> {
             pool: self,
             session,
             control,
+            _permit: permit,
             id,
         })
     }
@@ -255,6 +286,7 @@ pub struct AgentInstance<'a> {
     pool: &'a InstancePool<'a>,
     session: Session<'a>,
     control: Control<'a>,
+    _permit: Option<Box<dyn Send + Sync>>,
     id: u64,
 }
 

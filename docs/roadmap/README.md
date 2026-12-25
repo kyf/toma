@@ -7,7 +7,7 @@
 | 领域 | 可以运行 | 后续工作 |
 | --- | --- | --- |
 | 定义 | SDK、TOML、模型别名、固定版本模板、声明式模板持久化、受权父子实例、长期身份、离线 CLI | 配置迁移与自定义策略版本绑定 |
-| 运行 | 临时 Run、默认 ToolLoop 逐动作恢复与最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、步骤上限、超时、取消、元数据事件、带背压的流式预览 | 完整多步恢复、跨进程配额 |
+| 运行 | 临时 Run、默认 ToolLoop 逐动作恢复与最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、步骤上限、超时、取消、元数据事件、带背压的流式预览、Linux 同机跨进程实例配额 | 完整多步恢复、跨主机配额 |
 | 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、输出上限 | 真实服务联调、多模态、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、工具 ID 对应、WriteTool 申请与审批、循环内挂起、审批、独占写入、凭证核对与状态回传 | 批量审批 |
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
@@ -57,7 +57,7 @@
 - [x] [本机跨进程唤醒](../../integrations/communication/local/README.md)采用 Unix FIFO 传递扫描提示。验证子进程提交、重复通知、隔离、背压和离线恢复。
 - [x] [脱敏审计归档与保留](../../examples/audit-archive/README.md)独立于业务快照。验证作用域代号、顺序、分页、竞争、到期清理和迟到重试。
 - [x] [宿主确认模型实际用量](../../integrations/storage/sqlite/tests/budgets/usage.rs)，核对原始费率、超额扣减、竞争、故障回滚和重启后的调用限制。验证采用离线凭据样本。
-- [ ] 验证跨进程配额回收。
+- [x] [Linux 同机跨进程配额](../../integrations/communication/local/tests/quota.rs)验证父子实例与多池争用、满额不领取、正常释放、进程退出回收和中断事件不重放。
 
 ## M3 · 领域扩展
 

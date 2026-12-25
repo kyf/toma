@@ -3,7 +3,7 @@ name = "toma-local"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "在同一主机的进程间传递无正文的事件扫描提示。"
+description = "同一主机的事件扫描提示与实例名额协调。"
 
 [lints]
 workspace = true

@@ -28,7 +28,7 @@ flowchart TD
 | --- | --- | --- |
 | toma | Builder、强类型入口、统一导出 | runtime 和各公共接口 |
 | core | 基础契约、错误、事件、标识 | 基础序列化等通用库 |
-| runtime | 运行状态机、检查、动作调度 | engine 和能力接口 |
+| runtime | 运行状态机、检查、动作调度、[实例名额准入](../../crates/toma-runtime/src/instance.rs) | engine 和能力接口 |
 | engine | 决策策略、单轮或多步推理 | core |
 | model | 请求、响应、流、能力协商 | core |
 | capability | 目录、来源、去重、可见性 | tool、skill、core |
