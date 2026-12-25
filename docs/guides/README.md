@@ -339,7 +339,7 @@ cost_units = 9000
 3. Runtime 先检查权限和单轮额度，再等待共享账户提交。提交后重检取消、时限和授权，通过后才调用模型。申请时缺少账户或作用域不符返回 Denied。已存在的预留 ID 即使金额完全相同也返回 Conflict。余额不足返回 BudgetExceeded。记录达到 1024 条或超过 1 MiB 时返回 BudgetCapacity，保留旧记录。
 4. 若取消、超时或进程退出打断提交，事务仍可能完成。先停止对同一操作的自动重发，待存储完成后通过 `store.load_budget(&key).await?` 和 `state.find(id)` 核对。缺少 ModelReserved 事件不能证明没有扣减。预留记录也无法单独证明供应商是否实际执行了请求，结果不确定时由宿主核对外部凭据。
 
-持久账户不自动退款，未与长期实例的休眠快照合并为一个事务。它保护同一账户下稳定 ID 对应的模型调用。工具幂等、完整任务恢复和供应商账单核对应分别处理。参见[存储规则](../../integrations/storage/sqlite/README.md)。
+持久账户不自动退款，未与长期实例的休眠快照合并为一个事务。它保护同一账户下稳定 ID 对应的模型调用。工具幂等、完整任务恢复和供应商账单核对应分别处理。按宿主确认的用量核对持久预留见第 31 节。参见[存储规则](../../integrations/storage/sqlite/README.md)。
 
 ## 22. 固定声明式模板并在重启后重新授权
 
@@ -528,3 +528,23 @@ let first_page = run.page(0, 32).await?;
 3. 宿主单独授权清理，传入可信毫秒时间执行 `run.expire(now_ms).await?`。到期前会拒绝。到期后可清理已归档的完整或中断记录。成功删除返回 true，重复清理或尚未归档返回 false。保留期限是最早允许清理的时间，到期不会自动停止读取。宿主负责保存期限和需要处理的键，停止新收件并及时执行清理。
 
 [完整示例](../../examples/audit-archive/main.rs)使用有界通道并检查丢失。访问边界、容量与清理限制见 [SQLite 文档](../../integrations/storage/sqlite/README.md)。
+
+## 31. 用已核实的用量核对模型预留
+
+第 21 节的预留只能证明取得过调用资格。宿主应先在外部核实供应商回执与具体账户、模型和预留 ID 的对应关系，再用账户内唯一的非零数字代号指向原件。不要保存原始密钥、提示词或账单，不要从模型输出推断用量。没有证据时保留未核对状态。
+
+```rust
+let state = store.load_budget(&key).await?.ok_or(Error::Denied)?;
+let usage = ModelUsage::new(17, 4, 4)?; // 证据代号、实际输入、实际输出
+let change = state.reconcile("ticket-7-v1/1", usage)?;
+store.change_budget(&key, change).await?;
+let saved = store.load_budget(&key).await?.ok_or(Error::Storage)?;
+assert_eq!(saved.usage("ticket-7-v1/1"), Some(usage));
+```
+
+- 用原费率计算实际费用。Token 数和费用分别比较，只增扣超过预留的差额。较低的实际值或明确确认的零用量不会释放原预留。若任一差额超过余额，保存核对结果，对应余额降到零，overdrawn() 为 true。此后账户拒绝所有新预留，包括零费率请求。已取得调用资格的操作不会被撤回。
+- 一条预留只接受一次确认。完全相同的核对可重试，不会重复扣减。更换证据、改变已核对的用量或将证据代号用于同账户另一条预留会返回 Conflict。原预留 ID 始终不能再次授权调用。核对绑定原账户与完整预留，不能转给其他作用域。
+- 提交结果未知时重读 usage(id) 和 overdrawn()。若遇到算术溢出、容量限制或持久化错误，暂停该账户的新调用并在外部保留待核对证据。存储错误本身不会自动冻结账户。对所有调用进程使用同一持久账户才能共享限制。
+- 该接口不改写某次 Run 的局部预算或 ToolLoop 的历史步骤，也不自动读取真实账单。它按宿主整数费率计算，不覆盖供应商折扣、缓存阶梯价格等计费规则。
+
+运行[模型预算示例](../../examples/model-budget/README.md)，查看重开、重复确认和超额后的行为。

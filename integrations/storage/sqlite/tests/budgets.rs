@@ -484,3 +484,6 @@ async fn changing_model_alias_cannot_reuse_an_id_or_reset_a_shared_account() -> 
     assert_eq!(calls.0.load(Ordering::SeqCst), 1);
     Ok(())
 }
+
+#[path = "budgets/usage.rs"]
+mod usage;

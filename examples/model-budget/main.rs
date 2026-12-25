@@ -2,7 +2,7 @@ use serde_json::json;
 use std::num::NonZeroU32;
 use toma::{
     Agent, BudgetChange, BudgetKey, BudgetStore, Error, ModelBudget, ModelProvider, ModelRequest,
-    Reply, Runtime, Scope, TokenRates, async_trait,
+    ModelUsage, Reply, Runtime, Scope, TokenRates, async_trait,
 };
 use toma_storage_sqlite::SqliteStore;
 
@@ -75,6 +75,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.reservations().len(),
         state.remaining().tokens,
         state.remaining().cost_units
+    );
+    // Simulated, host-confirmed counts. No provider response or credential
+    // enters the ledger. Reapplying the same evidence is harmless.
+    let id = "ticket-7-v1/1";
+    let usage = ModelUsage::new(17, 4, 4)?;
+    for _ in 0..2 {
+        db.change_budget(&key, state.reconcile(id, usage)?).await?;
+    }
+    let reloaded = SqliteStore::open(&path)
+        .await?
+        .load_budget(&key)
+        .await?
+        .ok_or(Error::Storage)?;
+    let held = reloaded.find(id).ok_or(Error::Storage)?;
+    let actual = reloaded
+        .usage(id)
+        .ok_or(Error::Storage)?
+        .amount(held.rates)?;
+    println!(
+        "actual_tokens={} actual_cost={} overdrawn={}",
+        actual.tokens,
+        actual.cost_units,
+        reloaded.overdrawn()
     );
     Ok(())
 }

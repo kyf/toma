@@ -49,3 +49,11 @@ close_interrupted_loop 将原 InFlight 记录原子转换为格式 2 的 Interru
 - 到期后显式清理整个 Run，事务删除全部事件并清空关联信息，留下 producer 与 run_id 及空状态防止迟到重试复活记录。该标记持续占用空间。清理不覆盖业务快照、从未提交到此库的事件、旧数据库页或备份。此机制不能防止恶意改库或旧备份回滚，也不提供物理擦除。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test audit` 验证[隔离、重开、失败回滚与清理](tests/audit.rs)。参见[接入示例](../../../examples/audit-archive/README.md)。
+
+## 模型用量核对与格式 2
+
+首次成功核对后，toma_budgets_v1 的账户记录升级至格式 2。只预留的旧记录仍为格式 1。升级前应先更新所有读写方。使用穷尽匹配的调用方需要处理 BudgetChange::Reconcile。核对入口使用 BudgetState::reconcile 绑定原账户与原预留，凭证原件和实际计费规则由宿主管理。
+
+核对和新预留在同一账户上串行提交。记录保存每条已核对预留的证据代号、输入输出量、按原费率计算的总量与费用，以及核对条数和超额标志。解码时重新计算各维度余额，检查引用唯一性和汇总。多次核对不能释放原预留或再次授权。检查点总上限仍为 1 MiB，较长的标识符可能使记录提前达到上限。宿主需为后续证据保留容量。
+
+运行 `cargo test --locked -p toma-storage-sqlite --test budgets usage::` 验证[双连接竞争、身份隔离、错误回滚和损坏数据](tests/budgets/usage.rs)。具体账户规则见[接入指南](../../../docs/guides/README.md)第 31 节。

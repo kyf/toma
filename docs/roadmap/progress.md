@@ -209,9 +209,15 @@
 - [八项专项测试](../../integrations/storage/sqlite/tests/audit.rs)在 1、3、5、7 个测试线程间轮换 100 轮通过，覆盖双连接、身份与期限替换、损坏记录、页边界、到期竞争和失败回滚。[真实回调示例](../../examples/audit-archive/README.md)在本地临时库重开后确认终态，到期清理后剩余 0 条。
 - `cargo test --locked -p toma-storage-sqlite --test audit` 和 `bash scripts/check.sh` 通过。工作区 244 项测试、十六个离线示例、CLI、文档和静态检查通过。宿主负责可靠收集、独立授权与触发清理。未提供物理擦除或防篡改。
 
+## 2026-12-26 · 持久模型用量核对
+
+- [f31d901 的推送检查](https://github.com/kyf/toma/actions/runs/51864671945)通过。新增 ModelUsage 和 BudgetState::reconcile。宿主核实后按原预留绑定和费率入账。Token 与费用分开补扣，超出余额后保留证据并拒绝新预留。重复核对不重复扣减或授予调用资格。首次核对写入格式 2，需先升级读写方。
+- [八项专项测试](../../integrations/storage/sqlite/tests/budgets/usage.rs)轮换 1、3、5、7 个测试线程共 100 轮通过。覆盖跨作用域拒绝、过量与零用量、双连接争用、重开、损坏检查和事务失败。[工单示例](../../examples/model-budget/README.md)模拟实际 8 个 Token 和 28 个费用单位，余额用尽后确认超额。
+- `cargo test --locked -p toma-storage-sqlite --test budgets` 的 16 项通过。`bash scripts/check.sh` 本地 252 项测试、十六个离线示例、CLI、文档和静态检查通过。仅核对宿主确认的数字用量，不自动采集供应商账单或退还额度。
+
 ## 下一个可独立验收的增量
 
-1. 在现有持久模型预留上核对宿主确认的实际用量。验证重复与冲突凭据、估值偏差、重开、并发和失败时保留原预留，避免重复授予模型调用资格。
+1. 将跨进程租户名额接入实例准入。先验证本机多进程共享上限、正常释放、进程退出回收和满额时不领取待处理事件，不以名额回收推断业务动作已完成。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

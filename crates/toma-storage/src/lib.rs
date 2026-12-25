@@ -315,7 +315,7 @@ pub use tool_loop::{LoopChange, LoopPhase, LoopPlan, LoopReview, LoopState, Loop
 mod budget;
 pub use budget::{
     BudgetChange, BudgetKey, BudgetState, BudgetStore, MAX_MODEL_RESERVATIONS, ModelBudget,
-    ModelReservation, TokenRates,
+    ModelReservation, ModelUsage, TokenRates, UsageReview,
 };
 mod index;
 mod instance;
