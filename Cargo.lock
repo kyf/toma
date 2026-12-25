@@ -2226,6 +2226,7 @@ dependencies = [
  "toma",
  "toma-core",
  "toma-mock",
+ "toma-observability",
  "toma-storage",
  "toma-storage-memory",
 ]

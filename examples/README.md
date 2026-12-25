@@ -1,6 +1,6 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列十五个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列十六个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
@@ -11,6 +11,7 @@
 | [长期实例休眠与唤醒](sleeping-instance/README.md) | `cargo run --locked -p toma-storage-sqlite --example sleeping-instance` |
 | [分批处理工单事件](event-batch/README.md) | `cargo run --locked -p toma-storage-sqlite --example event-batch` |
 | [订单事件唤醒](event-worker/README.md) | `cargo run --locked -p toma-storage-sqlite --example event-worker` |
+| [脱敏审计归档与到期清理](audit-archive/README.md) | `cargo run --locked -p toma-storage-sqlite --example audit-archive` |
 | [模型预算与重启去重](model-budget/README.md) | `cargo run --locked -p toma-storage-sqlite --example model-budget` |
 | [有界多轮会话](chatbot/main.rs) | `cargo run --locked -p toma --example chatbot` |
 | [审批和重启后核对跟进单](sales-assistant/README.md) | `cargo run --locked -p toma-storage-sqlite --example sales-assistant` |

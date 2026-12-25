@@ -10,6 +10,8 @@ workspace = true
 [dependencies]
 toma-storage.workspace = true
 toma-core.workspace = true
+toma-observability.workspace = true
+serde_json.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
 rusqlite.workspace = true
@@ -17,7 +19,6 @@ rusqlite.workspace = true
 [dev-dependencies]
 toma-storage-memory.workspace = true
 tempfile.workspace = true
-serde_json.workspace = true
 toma.workspace = true
 toma-mock.workspace = true
 serde.workspace = true
@@ -49,3 +50,7 @@ path = "../../../examples/resumable-loop/main.rs"
 [[example]]
 name = "approved-loop"
 path = "../../../examples/approved-loop/main.rs"
+
+[[example]]
+name = "audit-archive"
+path = "../../../examples/audit-archive/main.rs"

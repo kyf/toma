@@ -281,7 +281,7 @@ let runtime = Runtime::new(Echo).audit(
 - 显式启用 audit 后，如果映射返回 None，Runtime 返回 Denied，不分派模型或工具，也不把该次运行归到其他主体。宿主需在身份接入处单独记录未映射请求。未配置 audit 时原有接入方式不变。
 - 第二个回调收到版本 1 的 AuditEvent。字段仅包含关联代号、步骤、序号、固定事件类型、状态和相关计量数值。工具名称、调用 ID、参数、模型内容、流式文本、错误原文和凭证均不进入该通道。Token 字段表示估算值及预留值。RunReport 的 Debug 也只显示运行编号、状态、步数和事件数。原始 RunReport、RunEvent 和 observe 回调仍属于受信边界。
 - 单批处理及事件消费者返回的 BatchDelivery.run_id 可与当前进程的审计记录关联。Ended 表示运行结束，休眠提交结果仍须检查 BatchItem.result 与持久状态。审计通道不覆盖单独的 WriteRun 存储事务。
-- 两个回调同步执行，需快速返回。对外写入请交给宿主控制的有界通道，明确满队列、持久化失败和访问控制策略。此接口不提供可靠归档、防篡改、删除或跨服务追踪。只在回调接收端记录白名单字段，避免额外打印原始对象。
+- 两个回调同步执行，需快速返回。对外写入请交给宿主控制的有界通道，明确满队列、持久化失败和访问控制策略。回调本身不保证投递。第 30 节介绍独立的 SQLite 归档与显式清理。防篡改和跨服务追踪尚未实现。只在回调接收端记录白名单字段，避免额外打印原始对象。
 
 参见 [SDK 审计测试](../../crates/toma/tests/audit.rs)与 [SQLite 消费者关联测试](../../integrations/storage/sqlite/tests/instances/batch.rs)。
 
@@ -511,3 +511,20 @@ let hint = queued.notification;
 ```
 
 返回 Ok 表示事件已经入库。提示丢失或管道满时，恢复后只需调用 `sender.request_scan()`。若入队本身返回错误，先按原实例键和事件 ID 核对状态。事件是否处理完成以持久记录为准。[完整测试](../../integrations/communication/local/tests/wake.rs)包含独立子进程提交和接收者离线两条路径。
+
+## 30. 独立保存审计事件并按期清理
+
+第 19 节中的同步回调只做有界入队。宿主在单独的异步消费者里使用下面的接口。先从已认证的任务映射取得 AuditContext、原运行 ID 和不可更改的保留截止时间。不要直接按请求或模型传入的代号开放查询或删除能力。
+
+```rust
+let archive = toma_storage_sqlite::SqliteAuditArchive::open(&audit_path).await?;
+let run = archive.run(context, run_id, retain_until_ms)?;
+run.append(record).await?;
+let first_page = run.page(0, 32).await?;
+```
+
+1. 审计使用独立文件和访问权限。每个 Run 从 Started 开始，按 sequence 递增提交。序号从零起，恢复执行后的第一步可以大于零。应为相同 Run 保证发送顺序。提交结果未知时可原样重试，遇到缺口先核对缺失事件，避免编造内容。业务快照提交与审计归档各自独立。
+2. 每页起点包含在结果中，条数为 1 至 64。续页使用末条的 sequence 加一。空页只能说明该位置暂时无记录。判断采集完整性还要核对终态、已知事件总数、队列丢失及持久化错误。
+3. 宿主单独授权清理，传入可信毫秒时间执行 `run.expire(now_ms).await?`。到期前会拒绝。到期后可清理已归档的完整或中断记录。成功删除返回 true，重复清理或尚未归档返回 false。保留期限是最早允许清理的时间，到期不会自动停止读取。宿主负责保存期限和需要处理的键，停止新收件并及时执行清理。
+
+[完整示例](../../examples/audit-archive/main.rs)使用有界通道并检查丢失。访问边界、容量与清理限制见 [SQLite 文档](../../integrations/storage/sqlite/README.md)。

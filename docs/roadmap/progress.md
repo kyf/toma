@@ -203,9 +203,15 @@
 - 修复工作区 Clippy 检出的弃用接口，改用 Tokio 管道接收器。离线用例在从未打开的 FIFO 上验证无读者，排除并行子进程可能短暂继承描述符的干扰。[七项测试](../../integrations/communication/local/tests/wake.rs)在 1、3、5、7 个测试线程间轮换，共 100 轮通过，覆盖子进程、重复提示、跨作用域、背压、离线恢复、非法端点及双连接争用。
 - Linux 上 `cargo test --locked -p toma-local --test wake` 与 `bash scripts/check.sh` 通过。工作区 236 项测试、十五个离线示例、CLI、静态检查与文档通过。依赖宿主隔离本机 FIFO，不提供跨主机传输或可靠消息投递。
 
+## 2026-12-26 · 独立 SQLite 审计归档与到期清理
+
+- [5d22eb8 的推送检查](https://github.com/kyf/toma/actions/runs/51864006900)通过。新增 [SqliteAuditArchive](../../integrations/storage/sqlite/src/audit.rs)，建表时拒绝混用业务快照库。每次读写核对完整审计代号与保留期限，按序追加、分页读取。显式清理保留最小运行键，防止迟到重试恢复已删除记录。
+- [八项专项测试](../../integrations/storage/sqlite/tests/audit.rs)在 1、3、5、7 个测试线程间轮换 100 轮通过，覆盖双连接、身份与期限替换、损坏记录、页边界、到期竞争和失败回滚。[真实回调示例](../../examples/audit-archive/README.md)在本地临时库重开后确认终态，到期清理后剩余 0 条。
+- `cargo test --locked -p toma-storage-sqlite --test audit` 和 `bash scripts/check.sh` 通过。工作区 244 项测试、十六个离线示例、CLI、文档和静态检查通过。宿主负责可靠收集、独立授权与触发清理。未提供物理擦除或防篡改。
+
 ## 下一个可独立验收的增量
 
-1. 为脱敏审计事件增加 SQLite 归档和保留机制。验证重开、身份绑定、幂等、分页与保留边界，保持观察回调非阻塞。
+1. 在现有持久模型预留上核对宿主确认的实际用量。验证重复与冲突凭据、估值偏差、重开、并发和失败时保留原预留，避免重复授予模型调用资格。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

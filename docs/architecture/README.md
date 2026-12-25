@@ -44,7 +44,7 @@ flowchart TD
 | coordination | Team、委派、移交、汇总与取消 | communication、core |
 | storage | 快照、事件、收发箱、[模型额度预留](../../crates/toma-storage/src/budget.rs)和版本比较 | core |
 | scheduler | [进程内事件唤醒](../../examples/event-worker/README.md)，[本机跨进程适配器](../../integrations/communication/local/README.md)驱动同一消费者，定时触发待实现 | core、storage |
-| observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，追踪、实际用量核对与持久审计待实现 | core |
+| observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，[独立 SQLite 归档](../../integrations/storage/sqlite/src/audit.rs)，追踪与实际用量核对待实现 | core |
 | eval | 场景集、回归断言和评估结果 | core，测试可使用 SDK |
 | macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |
 

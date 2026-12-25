@@ -1,4 +1,4 @@
-//! SQLite checkpoints. Hosts choose a private local database path, never model input.
+//! SQLite checkpoints and a separate audit archive. Hosts choose a private local database path, never model input.
 use async_trait::async_trait;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -12,26 +12,47 @@ use toma_storage::{
 use toma_storage::{LoopChange, LoopState, LoopStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 
+mod audit;
+pub use audit::{ArchivedRun, SqliteAuditArchive};
+
 #[derive(Clone)]
 pub struct SqliteStore(Arc<Mutex<Connection>>);
 
 impl SqliteStore {
     pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_database(path, false).await
+    }
+
+    async fn open_database(path: impl AsRef<Path>, audit_only: bool) -> Result<Self> {
         let path = path.as_ref().to_owned();
         if path.as_os_str().is_empty() || path == Path::new(":memory:") {
             return Err(Error::Config("expected a persistent database path".into()));
         }
         let conn = spawn_blocking(move || -> rusqlite::Result<Connection> {
-            let db = Connection::open_with_flags(
+            let mut db = Connection::open_with_flags(
                 path,
                 OpenFlags::SQLITE_OPEN_READ_WRITE
                     | OpenFlags::SQLITE_OPEN_CREATE
                     | OpenFlags::SQLITE_OPEN_NO_MUTEX,
             )?;
             db.busy_timeout(Duration::from_secs(3))?;
-            db.execute_batch(
-                "PRAGMA synchronous=FULL;
-                CREATE TABLE IF NOT EXISTS toma_write_runs_v1 (
+            db.execute_batch("PRAGMA synchronous=FULL;")?;
+            // Choose one role under the same write lock as schema creation.
+            // Opening an audit file must never grant access to business snapshots.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let mixed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table'
+                  AND name NOT GLOB 'sqlite_*' AND (lower(name) GLOB 'toma_audit_*') != ?1)",
+                [audit_only],
+                |row| row.get(0),
+            )?;
+            if mixed {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            tx.execute_batch(if audit_only {
+                audit::SCHEMA
+            } else {
+                "CREATE TABLE IF NOT EXISTS toma_write_runs_v1 (
                     run_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;
@@ -50,8 +71,9 @@ impl SqliteStore {
                 CREATE TABLE IF NOT EXISTS toma_loops_v1 (
                     run_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
-                ) WITHOUT ROWID;",
-            )?;
+                ) WITHOUT ROWID;"
+            })?;
+            tx.commit()?;
             Ok(db)
         })
         .await

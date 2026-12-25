@@ -1,12 +1,13 @@
 //! Text-free, versioned projections for an authorized audit sink.
 //! Always assign local surrogate IDs. Never encode credentials or raw user data as IDs.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 use toma_core::{ActionKind, Error, EventKind, Result, RunEvent, RunStatus};
 
 /// Opaque references assigned by the host. A producer identifies one process lifetime.
 /// A run is identified by (producer, run_id); sequence is local to that run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditContext {
     pub producer: NonZeroU64,
     pub tenant: NonZeroU64,
@@ -85,7 +86,8 @@ impl AuditContext {
 }
 
 /// A sanitized record, independent from sensitive run history and tool identifiers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AuditEvent {
     pub version: u8,
     pub context: AuditContext,
@@ -95,8 +97,8 @@ pub struct AuditEvent {
     pub kind: AuditKind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuditKind {
     Started,
     Proposed {

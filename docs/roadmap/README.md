@@ -13,7 +13,7 @@
 | 扩展 | Skill 按需发现与资源读取、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例、长期实例持久收件、进程内和本机 Unix 跨进程唤醒 | 持久发件与离线重投、委派、移交、订阅、Team 与 A2A |
-| 数据与治理 | 进程内状态、回调、脱敏运行审计、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 知识、长期记忆、追踪、计费、评估套件 |
+| 数据与治理 | 进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点 | 知识、长期记忆、追踪、计费、评估套件 |
 
 21 个核心包中，capability、memory、knowledge、workflow、coordination 和 eval 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
 
@@ -55,7 +55,8 @@
 - [x] [Token 与费用预留](../../crates/toma/tests/runtime/meter.rs)用宿主整数费率、输入估值与输出上限，验证单次运行和进程内共享余额、并发竞争与取消。
 - [x] [持久预留](../../examples/model-budget/README.md)由宿主绑定稳定 ID，内存和 SQLite 共享规则。独立连接竞争、进程退出重开、提交回执丢失与损坏记录均有测试。
 - [x] [本机跨进程唤醒](../../integrations/communication/local/README.md)采用 Unix FIFO 传递扫描提示。验证子进程提交、重复通知、隔离、背压和离线恢复。
-- [ ] 验证审计归档与保留、模型实际用量核对、跨进程配额回收。
+- [x] [脱敏审计归档与保留](../../examples/audit-archive/README.md)独立于业务快照。验证作用域代号、顺序、分页、竞争、到期清理和迟到重试。
+- [ ] 验证模型实际用量核对、跨进程配额回收。
 
 ## M3 · 领域扩展
 
