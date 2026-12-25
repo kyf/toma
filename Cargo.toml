@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/*",
+    "integrations/communication/local",
     "integrations/providers/mock",
     "integrations/providers/openai",
     "integrations/tools/mcp",

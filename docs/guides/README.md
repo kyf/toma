@@ -249,7 +249,7 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 1. 生产者使用 `pool.enqueue_event(&inbox, &key, revision, id, input).await?`。inbox 是受信宿主使用的 InstanceStore 包装，拒绝租户、主体或会话不同的键。只有入队提交成功才发送唤醒信号。多个生产者可以克隆同一个 inbox。通道只保存一个无正文的待扫描信号，多条事件仍各自保存在原实例中。
 2. 消费者由宿主持续等待 `worker.next_batch(&cancel).await?`。首次从头扫描，之后自动走完每一页。处理期间的新通知会在当前遍历结束后再从头扫描，避免遗漏游标之前的更新。Some 可能是空页，需继续等待。所有生产者释放且已触发的扫描完成后返回 None。逐项结果的含义见上一节。
 3. 在等待中取消会返回 Cancelled。批内取消会等待已领取事件收尾并返回带 cancelled 标志的报告。继续使用同一消费者时换新令牌。遇到持久化错误先核对原状态，不要在错误循环里连续重试。
-4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。跨进程通知、后台重试和全局配额尚未实现。
+4. 名额已满、暂时撤权、通过其他连接写入或入队提交结果不明时，唤醒信号可能无法让该事件立即执行。确认条件恢复后可调用 `inbox.request_scan()?`。消费者离线时该方法返回 Unavailable，已成功入队的写入仍然有效。重启后重新创建消费者即可扫描。同一主机的跨进程通知见第 29 节。后台重试和全局配额尚未实现。
 
 运行 `cargo test --locked -p toma-storage-sqlite --test instances worker` 查看[唤醒与中断测试](../../integrations/storage/sqlite/tests/instances/worker.rs)。
 
@@ -489,3 +489,25 @@ let next = pool.advance_loop(&store, &key, step.revision, &cancel).await?;
 - 开启审计时需要当前关联映射。事件穷尽匹配需处理 WriteStatusRequested。只有成功提交的状态才会出现在后续请求中。
 
 运行 `cargo run --locked -p toma-storage-sqlite --example approved-loop` 验证[完整示例](../../examples/approved-loop/README.md)。格式和升级要求见 [SQLite 说明](../../integrations/storage/sqlite/README.md)。
+
+## 29. 从同一主机的另一个进程唤醒实例
+
+两个进程分别打开同一个本地 SQLite 文件，加载一致的模板，独立校验当前权限。按[本机适配器说明](../../integrations/communication/local/README.md)为每个作用域准备独立的私有 FIFO。以下两段代码分别放在各自的进程中。
+
+接收端先注册管道，然后由宿主并发驱动两个 Future。一边循环等待 `receiver.receive_one().await?`，另一边从首次扫描开始持续等待第 18 节的 `worker.next_batch(&cancel).await?` 并处理每一项结果。
+
+```rust
+let (inbox, mut worker) = pool.event_worker(&store, scope, 8, 2)?;
+let receiver = toma_local::UnixWakeReceiver::open(&path, inbox)?;
+```
+
+收到有效字节时 receive_one 返回 true 并请求扫描，未知字节返回 false。等待接收可取消。停止时释放接收端和其他 inbox 句柄，让消费者排空已触发的扫描，或通过取消令牌停止并等待在途批次结束。不要中途丢弃正在执行的 next_batch。
+
+```rust
+let sender = toma_local::UnixWakeSender::new(scope, &path)?;
+let queued = sender.enqueue(&pool, &store, &key, revision, event_id, input).await?;
+let committed_revision = queued.state.revision();
+let hint = queued.notification;
+```
+
+返回 Ok 表示事件已经入库。提示丢失或管道满时，恢复后只需调用 `sender.request_scan()`。若入队本身返回错误，先按原实例键和事件 ID 核对状态。事件是否处理完成以持久记录为准。[完整测试](../../integrations/communication/local/tests/wake.rs)包含独立子进程提交和接收者离线两条路径。

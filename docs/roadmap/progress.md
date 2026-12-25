@@ -197,9 +197,15 @@
 - [六项状态回传测试](../../integrations/storage/sqlite/tests/loops/approval/share.rs)重复 40 轮通过，覆盖双连接争用、重开、未确认写入、撤权、审计、操作 ID 复用和损坏记录。新增[离线跟进单](../../examples/approved-loop/README.md)，审批后重开数据库，四个动作步骤、父修订号 12 完成交付。
 - `cargo test --locked -p toma-storage-sqlite --test loops` 的 45 项通过。`bash scripts/check.sh` 本地 229 项测试、十五个离线示例、CLI、文档与静态检查通过。业务系统仍要独立鉴权和去重，生产联调未验收。
 
+## 2026-12-26 · 本机跨进程事件唤醒
+
+- [f734b7f 的推送检查](https://github.com/kyf/toma/actions/runs/51488923324)通过。新增可选 [toma-local](../../integrations/communication/local/README.md)。发送端只在入队成功后尝试写入一个字节。消费者复用原有受权分页和原子领取。提示失败仍返回已提交的实例状态。
+- 修复工作区 Clippy 检出的弃用接口，改用 Tokio 管道接收器。离线用例在从未打开的 FIFO 上验证无读者，排除并行子进程可能短暂继承描述符的干扰。[七项测试](../../integrations/communication/local/tests/wake.rs)在 1、3、5、7 个测试线程间轮换，共 100 轮通过，覆盖子进程、重复提示、跨作用域、背压、离线恢复、非法端点及双连接争用。
+- Linux 上 `cargo test --locked -p toma-local --test wake` 与 `bash scripts/check.sh` 通过。工作区 236 项测试、十五个离线示例、CLI、静态检查与文档通过。依赖宿主隔离本机 FIFO，不提供跨主机传输或可靠消息投递。
+
 ## 下一个可独立验收的增量
 
-1. 在本机通信适配器实现跨进程事件唤醒。仅传无正文的扫描信号，复用受权分页与原子领取。验证子进程提交、跨作用域隔离、重复通知、通知失败和启动恢复。
+1. 为脱敏审计事件增加 SQLite 归档和保留机制。验证重开、身份绑定、幂等、分页与保留边界，保持观察回调非阻塞。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
