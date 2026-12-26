@@ -2235,6 +2235,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "toma-server"
+version = "0.1.0-dev"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toma",
+ "toma-mock",
+]
+
+[[package]]
 name = "toma-skill"
 version = "0.1.0-dev"
 dependencies = [

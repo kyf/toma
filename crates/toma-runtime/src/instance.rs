@@ -100,6 +100,7 @@ pub(super) struct Control<'a> {
     tree: Arc<Tree>,
     lineage: Vec<&'a AgentTemplate>,
     task: Option<toma_coordination::TaskSignal>,
+    access: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
 }
 
 impl Control<'_> {
@@ -112,6 +113,9 @@ impl Control<'_> {
                 return Err(Error::Denied);
             }
             parent = Some(&template.id);
+        }
+        if self.access.is_some_and(|allowed| !allowed()) {
+            return Err(Error::Denied);
         }
         self.check_time_and_cancellation()
     }
@@ -249,6 +253,7 @@ impl<'r> InstancePool<'r> {
                 tree,
                 lineage: Vec::new(),
                 task: None,
+                access: None,
             },
         )
     }
@@ -325,6 +330,12 @@ impl AgentInstance<'_> {
             .expect("instance has a template")
             .id
     }
+    /// End this instance, release its host permit and revalidate its lineage
+    /// before an adapter delivers a result. No new step is charged.
+    pub fn finish_use(mut self) -> Result<()> {
+        drop(self._permit.take());
+        self.control.check_active(&self.session.scope)
+    }
     pub fn remaining_steps(&self) -> u32 {
         self.control.tree.remaining.load(Ordering::Relaxed)
     }
@@ -339,8 +350,26 @@ impl AgentInstance<'_> {
                 tree: self.control.tree.clone(),
                 lineage: self.control.lineage.clone(),
                 task: self.control.task.clone(),
+                access: self.control.access,
             },
         )
+    }
+    /// Revalidate a request-specific host grant at the same action boundaries
+    /// as the template lineage. The grant cannot expand template permissions.
+    pub async fn send_authorized(
+        &mut self,
+        input: &str,
+        allowed: impl Fn() -> bool + Send + Sync,
+    ) -> RunReport {
+        let control = Control {
+            tree: self.control.tree.clone(),
+            lineage: self.control.lineage.clone(),
+            task: self.control.task.clone(),
+            access: Some(&allowed),
+        };
+        self.session
+            .send_inner(input, &control.tree.cancel, None, Some(&control))
+            .await
     }
     pub async fn send(&mut self, input: &str) -> RunReport {
         self.session

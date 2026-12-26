@@ -11,6 +11,7 @@ members = [
     "integrations/storage/sqlite",
     "integrations/sandbox/wasmtime",
     "apps/toma-cli",
+    "apps/toma-server",
 ]
 default-members = ["crates/toma", "apps/toma-cli"]
 
@@ -29,6 +30,7 @@ toma-observability = { path = "crates/toma-observability" }
 toma-storage = { path = "crates/toma-storage" }
 toma-storage-memory = { path = "integrations/storage/memory" }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+bytes = "1"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"

@@ -48,7 +48,7 @@ flowchart TD
 | eval | [有界场景集、业务断言与同集回归比较](../../examples/domain-eval/README.md) | core，测试可使用 SDK |
 | macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |
 
-`integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，Server 在同一内核上提供 HTTP/gRPC、身份认证及并发控制。管理平台后续独立演进。
+`integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，[Server](../../apps/toma-server/README.md) 在同一实例池上处理 HTTP 请求，宿主提供身份与导出授权。独立网络监听与 gRPC 待实现。管理平台后续独立演进。
 
 ## 模板定义与当前权限
 

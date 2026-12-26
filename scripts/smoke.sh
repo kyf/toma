@@ -9,6 +9,7 @@ check_example() {
     [[ "$output" == *"$expected"* ]] || { echo "Unexpected output for $name" >&2; exit 1; }
 }
 
+check_example toma-server http-server '{"output":"ticket-7","steps":2}'
 check_example toma hello-agent '"Hello, Toma"'
 check_example toma stream-agent 'accepted "Hello streaming Toma"'
 check_example toma custom-tool '"days_inactive":16'

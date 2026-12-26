@@ -49,6 +49,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | 入口 | 现在可以验证 | 当前限制 |
 | --- | --- | --- |
 | Rust SDK 与 TOML | 同一 AgentDefinition、[授权模板与父子实例](examples/multi-agent/README.md)、决策策略、多轮会话、上下文预算、[模型额度预留与用量核对](examples/model-budget/README.md)、流式预览、结构化结果校验、取消和[脱敏审计](crates/toma/tests/audit.rs)、[独立审计归档](examples/audit-archive/README.md) | 普通 Session 仅保存在内存 |
+| [Server HTTP 入口](apps/toma-server/README.md) | 宿主认证、显式导出、共享实例池与执行策略、并发限制和脱敏审计 | 在内存中验证请求与响应，网络监听及 gRPC 待实现 |
 | [固定工作流](examples/fixed-workflow/README.md) | 由代码指定执行顺序、布尔分支和共同校验，模型只能返回节点结果，支持[固定版本模板恢复](examples/pinned-workflow/README.md)、[写入审批](examples/write-workflow/README.md)和[交付前审批](examples/reviewed-workflow/README.md) | 每条路径至多一个模型节点，写入和人工审批需启用动作检查点 |
 | [长期实例](examples/sleeping-instance/README.md) | 固定身份、[声明式模板持久化](integrations/storage/sqlite/tests/templates.rs)、SQLite 休眠、轮次间唤醒、持久收件、事件去重与分页发现、[有界批处理](examples/event-batch/README.md)、[收件唤醒](examples/event-worker/README.md)、[本机跨进程提示与租户名额](integrations/communication/local/README.md)、授权核对后终结 | 运行中断后不自动接管 |
 | [多步执行恢复](examples/resumable-loop/README.md) | 默认 ToolLoop 和[固定流程](examples/resumable-workflow/README.md)逐动作保存，重开 SQLite 后从已确认动作继续或恢复交付 | 需显式启用，已领取但结果不明的动作不重放 |
