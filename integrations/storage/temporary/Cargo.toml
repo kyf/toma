@@ -1,0 +1,21 @@
+[package]
+name = "toma-storage-temporary"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "用于版本化工件的私有临时文件后端。"
+
+[lints]
+workspace = true
+
+[dependencies]
+toma.workspace = true
+tempfile.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+toma-mock.workspace = true
+
+[[example]]
+name = "coding-agent"
+path = "../../../examples/coding-agent/main.rs"

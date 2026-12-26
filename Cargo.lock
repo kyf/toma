@@ -1976,6 +1976,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "toma-communication",
@@ -2297,6 +2298,16 @@ dependencies = [
  "toma-observability",
  "toma-storage",
  "toma-storage-memory",
+]
+
+[[package]]
+name = "toma-storage-temporary"
+version = "0.1.0-dev"
+dependencies = [
+ "tempfile",
+ "tokio",
+ "toma",
+ "toma-mock",
 ]
 
 [[package]]

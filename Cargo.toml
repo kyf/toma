@@ -8,6 +8,7 @@ members = [
     "integrations/tools/mcp",
     "integrations/tools/http",
     "integrations/storage/memory",
+    "integrations/storage/temporary",
     "integrations/storage/sqlite",
     "integrations/sandbox/wasmtime",
     "apps/toma-cli",
@@ -30,6 +31,7 @@ toma-observability = { path = "crates/toma-observability" }
 toma-storage = { path = "crates/toma-storage" }
 toma-storage-memory = { path = "integrations/storage/memory" }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+sha2 = "0.10"
 bytes = "1"
 http = "1"
 http-body = "1"

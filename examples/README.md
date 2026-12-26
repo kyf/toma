@@ -31,6 +31,7 @@
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |
 | [MCP 工具调用](mcp-agent/main.rs) | `cargo run --locked -p toma-mcp --example mcp-agent` |
+| [编程助手的补丁交付](coding-agent/README.md) | `cargo run --locked -p toma-storage-temporary --example coding-agent` |
 | [隔离执行](sandbox-agent/main.rs) | `cargo run --locked -p toma-wasmtime --example sandbox-agent` |
 
 真实付费请求独立放在 [OpenAI 示例](../integrations/providers/openai/README.md)，不参与检查脚本。
@@ -39,4 +40,4 @@
 
 - 销售助手后续增加客户筛选、跟进建议和多步计划。
 - 教育助手已验证课程片段、版本引用与记忆纠正删除，后续补充长期身份、测评工具与定时唤醒。
-- [编程助手](coding-agent/README.md)将验证隔离工作区、团队审查和版本化交付物。
+- [编程助手](coding-agent/README.md)已验证私有临时文件与独立审查。后续补充真实隔离环境中的构建和测试证据。

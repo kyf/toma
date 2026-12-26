@@ -1,5 +1,7 @@
 //! Toma developer SDK. Use only the adapters you need.
 pub use async_trait::async_trait;
+mod artifact;
+pub use artifact::{Artifact, ArtifactAccess, ArtifactFile, ArtifactStorage, Workspace};
 pub use toma_communication as communication;
 pub use toma_context::{EvidenceRequest, PreparedEvidence};
 pub use toma_core::*;

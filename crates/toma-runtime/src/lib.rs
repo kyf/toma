@@ -51,7 +51,8 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.send_replace(true);
     }
-    async fn cancelled(&self) {
+    /// Wait for cancellation without consuming or resetting the signal.
+    pub async fn cancelled(&self) {
         let mut rx = self.0.subscribe();
         let _ = rx.wait_for(|cancelled| *cancelled).await;
     }
