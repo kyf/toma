@@ -4,6 +4,12 @@ use toma_core::{Action, Error, Reply, Result, Turn};
 pub trait Strategy: Send + Sync {
     fn decide(&self, history: &[Turn]) -> Result<Action>;
 
+    /// Final delivery requires an explicit, durable host decision.
+    /// The runtime rejects ordinary execution of such strategies.
+    fn requires_output_approval(&self) -> bool {
+        false
+    }
+
     /// A strategy can hide tool declarations from a model. History is unchanged.
     /// Runtime still checks the complete allowlist for every proposed tool call.
     fn offer_model_tools(&self) -> bool {

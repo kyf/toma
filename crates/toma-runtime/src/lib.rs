@@ -8,7 +8,7 @@ pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
     InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval, LoopReport,
-    QueuedEvent, QueuedPage, TemplateId, WakeReport,
+    QueuedEvent, QueuedPage, TemplateId, WakeReport, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
@@ -114,6 +114,7 @@ struct SegmentOptions<'a> {
 
 enum Progress {
     Yield(Turn),
+    AwaitingApproval(serde_json::Value),
     Complete(serde_json::Value),
 }
 
@@ -147,7 +148,7 @@ impl Journal<'_> {
     fn finish(mut self, output: Result<Progress>) -> Segment {
         let status = match &output {
             Ok(Progress::Complete(_)) => RunStatus::Completed,
-            Ok(Progress::Yield(_)) => RunStatus::Paused,
+            Ok(Progress::Yield(_) | Progress::AwaitingApproval(_)) => RunStatus::Paused,
             Err(Error::Cancelled) => RunStatus::Cancelled,
             Err(Error::Timeout) => RunStatus::TimedOut,
             Err(_) => RunStatus::Failed,
@@ -341,7 +342,7 @@ impl Runtime {
             events: segment.events,
             output: segment.output.and_then(|progress| match progress {
                 Progress::Complete(value) => Ok(value),
-                Progress::Yield(_) => Err(Error::InvalidTransition),
+                Progress::Yield(_) | Progress::AwaitingApproval(_) => Err(Error::InvalidTransition),
             }),
         }
     }
@@ -489,6 +490,10 @@ impl Runtime {
         {
             return Err(Error::Denied);
         }
+        let approval = agent.strategy().requires_output_approval();
+        if approval && journal.checkpoint.is_none() {
+            return Err(Error::Denied);
+        }
         let def = &agent.definition;
         let Prepared {
             model,
@@ -600,7 +605,11 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::Complete(validated.clone())
                     })?;
-                    return Ok(Progress::Complete(validated));
+                    return Ok(if approval {
+                        Progress::AwaitingApproval(validated)
+                    } else {
+                        Progress::Complete(validated)
+                    });
                 }
             }
             if journal.checkpoint.is_some() {

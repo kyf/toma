@@ -32,6 +32,8 @@ toma_templates_v1 保存默认 ToolLoop 的格式 1 声明或包含完整固定�
 
 toma_workflows_v1 使用完整 RunKey 定位格式 1 的动作记录，与模板及 ToolLoop 表独立。领取和结果提交各用一个短事务比较完整快照。工具调用和结果一同落库。单条记录限制 1 MiB，包含输入、绑定和工具数据。若提交失败，重读记录确认状态，禁止自动重发 InFlight。参见[恢复协议](../../../docs/architecture/workflow.md)和[进程退出测试](tests/workflows/recovery.rs)。
 
+使用末尾交付审批的流程从 WaitingApproval 起改为格式 2。待审记录额外预留 1 KiB 给审核人和决定。批准或拒绝比较整份旧状态后只提交一次，不改变步骤数。此前的普通流程保持格式 1。旧读取器拒绝新记录，启用前应升级相关读写方和审计事件消费方。参见[等待、竞争和重开测试](tests/workflows/approval.rs)。
+
 ## 默认 ToolLoop
 
 toma_loops_v1 以完整 RunKey 定位单个动作序列，格式 1 的检查点最多 1 MiB。创建、领取与结果提交各自使用短事务，比较完整旧状态，避免在旧定义或旧参数上领取。每次读取校验作用域、模板身份、修订号、历史顺序、调用 ID 与剩余预算。中断后先读实际状态，禁止重新领取 InFlight。表中可能保留明确的业务原文。参见[检查点协议](../../../docs/architecture/tool-loop.md)和[退出与重开测试](tests/loops.rs)。

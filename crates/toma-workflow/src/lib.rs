@@ -16,6 +16,9 @@ pub enum WorkflowInput {
 /// completion only after all required steps, including the common tail.
 #[derive(serde::Serialize)]
 pub enum WorkflowStep {
+    /// Hold the validated final output until the host approves this snapshot.
+    /// Allowed once, at the end of the outer sequence.
+    Approval,
     /// Accept a value only. A model tool request fails the workflow.
     Model,
     Tool {
@@ -62,8 +65,11 @@ impl Workflow {
         if matches!(steps.first(), Some(WorkflowStep::Branch { .. })) {
             return Err(Error::Config("branch requires a prior result".into()));
         }
-        let mut remaining = 128;
-        validate(&steps, 0, &mut remaining)?;
+        let (actions, mut remaining) = match steps.split_last() {
+            Some((WorkflowStep::Approval, actions)) => (actions, 127),
+            _ => (steps.as_slice(), 128),
+        };
+        validate(actions, 0, &mut remaining)?;
         Ok(Self { steps })
     }
 }
@@ -82,6 +88,9 @@ fn validate(steps: &[WorkflowStep], depth: usize, remaining: &mut usize) -> Resu
                     return Err(Error::Config("missing workflow tool".into()));
                 }
                 false
+            }
+            WorkflowStep::Approval => {
+                return Err(Error::Config("approval must end the outer workflow".into()));
             }
             WorkflowStep::Model => true,
             WorkflowStep::Branch {
@@ -106,6 +115,10 @@ fn validate(steps: &[WorkflowStep], depth: usize, remaining: &mut usize) -> Resu
 }
 
 impl Strategy for Workflow {
+    fn requires_output_approval(&self) -> bool {
+        matches!(self.steps.last(), Some(WorkflowStep::Approval))
+    }
+
     fn offer_model_tools(&self) -> bool {
         false
     }
@@ -149,6 +162,9 @@ impl Strategy for Workflow {
                     let arm = if condition { if_true } else { if_false };
                     pending.extend(arm.iter().rev());
                 }
+                // The runtime holds the result of Complete for host approval.
+                // A model response or history turn can never count as approval.
+                WorkflowStep::Approval => continue,
                 WorkflowStep::Model => match turns.next() {
                     None => return Ok(Action::CallModel),
                     Some(Turn::Assistant(Reply::Final(value))) => last = value,

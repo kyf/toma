@@ -1,4 +1,4 @@
-//! One host-driven ToolLoop action per claim. Never hold a database transaction
+//! One host-driven ToolLoop or fixed workflow action per claim. Never hold a database transaction
 //! across model/tool I/O. A lost acknowledgement never grants dispatch rights.
 use super::{AgentInstance, InstancePool, TemplateId, durable::now_ms};
 use crate::{Cancellation, Progress, SegmentOptions};
@@ -11,6 +11,7 @@ use toma_storage::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore, RunKey
 mod approval;
 mod workflow;
 pub use approval::LoopApproval;
+pub use workflow::WorkflowReport;
 
 /// Only committed metadata and a validated final result. Intermediate prompts,
 /// assistant replies and tool arguments stay in the trusted checkpoint.
@@ -199,6 +200,26 @@ impl AgentInstance<'_> {
         self.authorize_completion(key, cancel, expires, value)
     }
 
+    fn validate_saved_output(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        expires: u64,
+        raw: &Value,
+        saved: &Value,
+    ) -> Result<Value> {
+        self.authorize_completion(key, cancel, expires, raw)?;
+        // Revalidate the original candidate. A typed result can be a string
+        // that is not itself JSON and cannot be parsed a second time.
+        let prepared = self.pool.runtime.prepare(self.session.agent.definition())?;
+        let value = crate::output::validate(prepared.contract, key.scope(), raw.clone())?;
+        if saved != &value {
+            return Err(Error::InvalidOutput);
+        }
+        self.authorize_completion(key, cancel, expires, &value)?;
+        Ok(value)
+    }
+
     fn recover_output(
         &self,
         key: &RunKey,
@@ -217,22 +238,13 @@ impl AgentInstance<'_> {
                 checkpoint: Some(checkpoint),
             },
         );
-        let check = |value: &Value| self.authorize_completion(key, cancel, expires_at_ms, value);
         let result = (|| {
             if self.pool.runtime.audit.is_some() && journal.audit.is_none() {
                 return Err(Error::Denied);
             }
             journal.record(EventKind::OutputRecoveryRequested);
-            check(raw)?;
-            // Validate the original candidate. A typed result can be a string
-            // that is not itself JSON and cannot be parsed a second time.
-            let prepared = self.pool.runtime.prepare(self.session.agent.definition())?;
-            let value = crate::output::validate(prepared.contract, key.scope(), raw.clone())?;
-            if saved != &value {
-                return Err(Error::InvalidOutput);
-            }
-            check(&value)?;
-            Ok(Progress::Complete(value))
+            self.validate_saved_output(key, cancel, expires_at_ms, raw, saved)
+                .map(Progress::Complete)
         })();
         let Progress::Complete(value) = journal.finish(result).output? else {
             return Err(Error::InvalidTransition);
@@ -429,6 +441,7 @@ impl InstancePool<'_> {
                 }
             }
             Progress::Complete(value) => LoopChange::Complete(value),
+            Progress::AwaitingApproval(_) => return Err(Error::InvalidTransition),
         };
         let saved = store.change_loop(key, Some(&claim), change).await?;
         // A cancellation or a revoked binding during commit blocks delivery,

@@ -143,10 +143,10 @@ async fn process_exit_never_repeats_an_ambiguous_call_or_a_committed_answer() ->
 }
 
 #[derive(Default)]
-struct FaultStore {
+pub(super) struct FaultStore {
     inner: MemoryStore,
     after_claim: AtomicBool,
-    lost: AtomicUsize,
+    pub(super) lost: AtomicUsize,
 }
 
 #[async_trait]

@@ -312,7 +312,8 @@ mod template;
 pub use template::{TemplateBytes, TemplateId, TemplateStore};
 mod workflow;
 pub use workflow::{
-    WorkflowChange, WorkflowPhase, WorkflowPlan, WorkflowReview, WorkflowState, WorkflowStore,
+    WorkflowChange, WorkflowOutputReview, WorkflowPhase, WorkflowPlan, WorkflowReview,
+    WorkflowState, WorkflowStore,
 };
 mod tool_loop;
 pub use tool_loop::{LoopChange, LoopPhase, LoopPlan, LoopReview, LoopState, LoopStore};

@@ -295,7 +295,7 @@ impl<T: WriteTool> LoopApproval<'_, T> {
     }
 }
 
-fn status_for<T>(result: &Result<T>) -> RunStatus {
+pub(super) fn status_for<T>(result: &Result<T>) -> RunStatus {
     match result {
         Ok(_) => RunStatus::Paused,
         Err(Error::Cancelled) => RunStatus::Cancelled,

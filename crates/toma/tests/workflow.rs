@@ -355,3 +355,45 @@ async fn pinning_a_workflow_cannot_silently_restore_it_as_tool_loop() {
     let store = MemoryStore::default();
     assert!(matches!(template.pin(&store).await, Err(Error::Config(_))));
 }
+
+#[test]
+fn delivery_approval_must_follow_a_value_and_end_the_outer_sequence() {
+    use WorkflowStep::Approval;
+    for steps in [
+        vec![Approval],
+        vec![Approval, Model],
+        vec![Model, Approval, Approval],
+        vec![Model, Approval, tool(Previous)],
+        vec![
+            Model,
+            branch(vec![tool(Previous), Approval], vec![tool(Previous)]),
+        ],
+    ] {
+        assert!(matches!(Workflow::new(steps), Err(Error::Config(_))));
+    }
+    let mut too_many = (0..128).map(|_| tool(Previous)).collect::<Vec<_>>();
+    too_many.push(Approval);
+    assert!(matches!(Workflow::new(too_many), Err(Error::Config(_))));
+    assert!(
+        Workflow::new(vec![Model, Approval])
+            .unwrap()
+            .requires_output_approval()
+    );
+}
+
+#[tokio::test]
+async fn a_gated_workflow_cannot_run_unguarded_even_in_a_session() -> Result<()> {
+    let check = Check::default();
+    let rt = Runtime::new(Echo).tool(check.clone())?;
+    let agent = Agent::builder("desk")
+        .tool("check")
+        .strategy(Workflow::new(vec![tool(Previous), WorkflowStep::Approval])?)
+        .build()?;
+    let report = rt.run(&agent, &scope(), "secret").await;
+    assert_eq!(report.output, Err(Error::Denied));
+    assert_eq!(report.steps, 0);
+    let mut session = rt.session(&agent, scope(), 1)?;
+    assert_eq!(session.send("secret").await.output, Err(Error::Denied));
+    assert!(check.0.lock().unwrap().is_empty());
+    Ok(())
+}

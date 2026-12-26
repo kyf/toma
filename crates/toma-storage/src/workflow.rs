@@ -12,8 +12,20 @@ pub use crate::{LoopPlan as WorkflowPlan, LoopReview as WorkflowReview};
 pub enum WorkflowPhase {
     Ready,
     InFlight,
+    WaitingApproval,
+    Rejected,
     Completed,
     Interrupted,
+}
+
+/// Metadata for a host decision on the exact validated final output.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowOutputReview {
+    pub actor: String,
+    pub approved: bool,
+    pub reviewed_revision: u64,
+    pub reviewed_at_ms: u64,
 }
 
 /// Trusted store operations. Never accept these commands from model output.
@@ -38,6 +50,13 @@ pub enum WorkflowChange {
         next: ActionKind,
     },
     Complete(Value),
+    RequestApproval(Value),
+    ReviewOutput {
+        actor: String,
+        approved: bool,
+        reviewed_at_ms: u64,
+        expires_at_ms: u64,
+    },
     CloseInterrupted {
         actor: String,
         evidence: String,
@@ -68,6 +87,8 @@ struct Record {
     remaining: Option<ModelBudget>,
     output: Value,
     review: Option<WorkflowReview>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    output_review: Option<WorkflowOutputReview>,
 }
 
 impl WorkflowState {
@@ -105,6 +126,14 @@ impl WorkflowState {
         self.0.review.as_ref()
     }
 
+    /// Private candidate. Only a trusted host may inspect this before approval.
+    pub fn pending_output(&self) -> Option<&Value> {
+        (self.phase() == WorkflowPhase::WaitingApproval).then_some(&self.0.output)
+    }
+    pub fn output_review(&self) -> Option<&WorkflowOutputReview> {
+        self.0.output_review.as_ref()
+    }
+
     /// InFlight reports the ambiguous action for review, never for replay.
     pub fn next_action(&self) -> Option<ActionKind> {
         matches!(self.phase(), WorkflowPhase::Ready | WorkflowPhase::InFlight)
@@ -118,8 +147,7 @@ impl WorkflowState {
     fn validate(&self, key: &RunKey) -> Result<()> {
         let r = &self.0;
         r.plan.template.validate()?;
-        if r.format != 1
-            || !self.belongs_to(key)?
+        if !self.belongs_to(key)?
             || r.started_at_ms == 0
             || r.expires_at_ms <= r.started_at_ms
             || !(1..=10_000).contains(&r.max_steps)
@@ -132,10 +160,30 @@ impl WorkflowState {
             WorkflowPhase::InFlight | WorkflowPhase::Interrupted
         );
         let revision = 1 + 2 * u64::from(r.steps) + u64::from(claimed);
+        let decided = r.output_review.is_some();
+        let pending = r.phase == WorkflowPhase::WaitingApproval;
+        let has_output = r.phase == WorkflowPhase::Completed || pending;
         if (claimed && r.steps == r.max_steps)
-            || r.revision != revision + u64::from(r.phase == WorkflowPhase::Interrupted)
-            || (r.phase != WorkflowPhase::Completed && !r.output.is_null())
+            || r.format != 1 + u8::from(pending || decided)
+            || r.revision != revision + u64::from(r.phase == WorkflowPhase::Interrupted || decided)
+            || (!has_output && !r.output.is_null())
         {
+            return Err(Error::InvalidTransition);
+        }
+        if let Some(review) = &r.output_review {
+            let expected = if review.approved {
+                WorkflowPhase::Completed
+            } else {
+                WorkflowPhase::Rejected
+            };
+            if r.phase != expected
+                || !valid(&review.actor)
+                || review.reviewed_revision != revision
+                || !(r.started_at_ms..r.expires_at_ms).contains(&review.reviewed_at_ms)
+            {
+                return Err(Error::InvalidTransition);
+            }
+        } else if r.phase == WorkflowPhase::Rejected {
             return Err(Error::InvalidTransition);
         }
         if r.phase == WorkflowPhase::Interrupted {
@@ -190,7 +238,7 @@ impl WorkflowState {
             }
         }
         let actions = tools + u32::from(model);
-        let completed = r.phase == WorkflowPhase::Completed;
+        let completed = has_output || r.phase == WorkflowPhase::Rejected;
         if actions > 128
             || r.steps != actions + u32::from(completed)
             || completed && r.action != ActionKind::Complete
@@ -250,6 +298,7 @@ impl WorkflowState {
                 metered_input: None,
                 output: Value::Null,
                 review: None,
+                output_review: None,
             },
             (
                 Some(old),
@@ -270,6 +319,34 @@ impl WorkflowState {
                     expires_at_ms,
                     ..old.0.clone()
                 }
+            }
+            (
+                Some(old),
+                WorkflowChange::ReviewOutput {
+                    actor,
+                    approved,
+                    reviewed_at_ms,
+                    expires_at_ms,
+                },
+            ) if old.phase() == WorkflowPhase::WaitingApproval => {
+                if expires_at_ms > old.expires_at_ms() {
+                    return Err(Error::InvalidTransition);
+                }
+                let mut r = old.0.clone();
+                r.expires_at_ms = expires_at_ms;
+                r.output_review = Some(WorkflowOutputReview {
+                    actor,
+                    approved,
+                    reviewed_revision: old.revision(),
+                    reviewed_at_ms,
+                });
+                r.phase = if approved {
+                    WorkflowPhase::Completed
+                } else {
+                    r.output = Value::Null;
+                    WorkflowPhase::Rejected
+                };
+                r
             }
             (Some(old), change) if old.phase() == WorkflowPhase::InFlight => {
                 old.finish_claim(change)?
@@ -313,6 +390,12 @@ impl WorkflowState {
                 r.steps += 1;
                 r.phase = WorkflowPhase::Completed;
             }
+            WorkflowChange::RequestApproval(output) if r.action == ActionKind::Complete => {
+                r.output = output;
+                r.steps += 1;
+                r.format = 2;
+                r.phase = WorkflowPhase::WaitingApproval;
+            }
             WorkflowChange::CloseInterrupted {
                 actor,
                 evidence,
@@ -340,9 +423,18 @@ impl WorkflowState {
         Ok(r)
     }
 
+    fn encoded_limit(&self) -> usize {
+        // Leave room for a bounded actor, decision time and revision.
+        if self.phase() == WorkflowPhase::WaitingApproval {
+            MAX_CHECKPOINT_BYTES - 1024
+        } else {
+            MAX_CHECKPOINT_BYTES
+        }
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>> {
         let bytes = serde_json::to_vec(&self.0).map_err(|_| Error::InvalidInput)?;
-        if bytes.len() > MAX_CHECKPOINT_BYTES
+        if bytes.len() > self.encoded_limit()
             || serde_json::from_slice::<Record>(&bytes).as_ref().ok() != Some(&self.0)
         {
             return Err(Error::InvalidInput);
@@ -356,7 +448,9 @@ impl WorkflowState {
         }
         let state = Self(serde_json::from_slice(bytes).map_err(|_| Error::Storage)?);
         state.validate(key).map_err(|_| Error::Storage)?;
-        if serde_json::to_vec(&state.0).map_err(|_| Error::Storage)? != bytes {
+        if bytes.len() > state.encoded_limit()
+            || serde_json::to_vec(&state.0).map_err(|_| Error::Storage)? != bytes
+        {
             return Err(Error::Storage);
         }
         Ok(state)

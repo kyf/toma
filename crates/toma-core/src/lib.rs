@@ -163,8 +163,10 @@ pub enum EventKind {
         cost_units: u64,
     },
     ModelFinished,
-    /// A read-only validation of an already committed ToolLoop output.
+    /// A read-only validation of an already committed output.
     OutputRecoveryRequested,
+    /// Inspect a pending final output for a host decision, without exposing it.
+    OutputReviewRequested,
     /// Attempt to reserve a previously approved write, not proof of dispatch.
     WriteRequested,
     /// Read-only receipt reconciliation. Never authorizes a retry.

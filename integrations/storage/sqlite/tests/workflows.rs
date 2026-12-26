@@ -359,3 +359,6 @@ async fn a_model_cannot_turn_an_intermediate_reply_into_a_tool_request() -> Resu
 mod integrity;
 #[path = "workflows/recovery.rs"]
 mod recovery;
+
+#[path = "workflows/approval.rs"]
+mod approval;

@@ -1,12 +1,23 @@
 //! One fixed-workflow action per durable claim. A tool request and its
 //! correlated result are stored together, unlike the model-led ToolLoop.
 use super::{
-    AgentInstance, Cancellation, InstancePool, LoopReport, Progress, SegmentOptions, TemplateId,
-    now_ms,
+    AgentInstance, Cancellation, InstancePool, Progress, SegmentOptions, TemplateId, now_ms,
 };
+use crate::ApprovalDecision;
 use serde_json::Value;
 use toma_core::{Action, ActionKind, Error, EventKind, Reply, Result, Scope, Turn};
 use toma_storage::{RunKey, WorkflowChange, WorkflowPhase, WorkflowState, WorkflowStore};
+
+/// Committed workflow progress. WaitingApproval never discloses the candidate.
+pub struct WorkflowReport {
+    pub run_id: u64,
+    pub events: Vec<toma_core::RunEvent>,
+    pub revision: u64,
+    pub steps: u32,
+    pub phase: WorkflowPhase,
+    pub next_action: Option<ActionKind>,
+    pub output: Option<Value>,
+}
 
 struct BoundWorkflow<'a> {
     root: AgentInstance<'a>,
@@ -109,6 +120,14 @@ impl InstancePool<'_> {
         if root.execution_plan(store, true).await? != *state.plan() {
             return Err(Error::Denied);
         }
+        // A plain completion must not stand in for a reviewed result, even
+        // if the stored candidate, history and template are otherwise valid.
+        let gated = root.session.agent.strategy().requires_output_approval();
+        if (phase == WorkflowPhase::Completed && gated != state.output_review().is_some())
+            || (phase == WorkflowPhase::WaitingApproval && !gated)
+        {
+            return Err(Error::Storage);
+        }
         // Re-run the deterministic decision function, never a model or a tool.
         // This verifies every previous call, its arguments, branch and result ID.
         let action = root.session.agent.strategy().decide(state.history())?;
@@ -133,7 +152,7 @@ impl InstancePool<'_> {
         key: &RunKey,
         expected: u64,
         cancel: &Cancellation,
-    ) -> Result<LoopReport> {
+    ) -> Result<WorkflowReport> {
         let BoundWorkflow {
             root,
             state,
@@ -196,6 +215,9 @@ impl InstancePool<'_> {
                     next,
                 }
             }
+            Progress::AwaitingApproval(value) if matches!(action, Action::Complete(_)) => {
+                WorkflowChange::RequestApproval(value)
+            }
             Progress::Complete(value) if matches!(action, Action::Complete(_)) => {
                 WorkflowChange::Complete(value)
             }
@@ -207,7 +229,8 @@ impl InstancePool<'_> {
         } else {
             root.authorize(key, cancel, expires_at_ms)?;
         }
-        Ok(LoopReport {
+        Ok(WorkflowReport {
+            phase: saved.phase(),
             run_id: segment.id,
             events: segment.events,
             revision: saved.revision(),
@@ -215,6 +238,84 @@ impl InstancePool<'_> {
             next_action: saved.next_action(),
             output: saved.output().cloned(),
         })
+    }
+
+    /// Decide on the exact private candidate. The trusted callback must
+    /// authenticate and authorize the reviewer, returning Denied on failure.
+    /// No result is delivered here. Reload after a lost acknowledgement.
+    pub async fn review_workflow_output(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        reviewed: &WorkflowState,
+        reviewer: &Scope,
+        cancel: &Cancellation,
+        decide: impl FnOnce(&Scope, &RunKey, &Value) -> Result<ApprovalDecision>,
+    ) -> Result<u64> {
+        if reviewer.tenant != key.scope().tenant
+            || toma_storage::InstanceKey::validate_scope(reviewer).is_err()
+            || !reviewed.belongs_to(key)?
+        {
+            return Err(Error::Denied);
+        }
+        let BoundWorkflow {
+            root,
+            state,
+            action,
+            expires_at_ms,
+            ..
+        } = self
+            .bind_workflow(
+                store,
+                key,
+                reviewed.revision(),
+                WorkflowPhase::WaitingApproval,
+                cancel,
+            )
+            .await?;
+        if &state != reviewed {
+            return Err(Error::Conflict);
+        }
+        let Action::Complete(raw) = action else {
+            return Err(Error::Storage);
+        };
+        let candidate = state.pending_output().ok_or(Error::InvalidTransition)?;
+        let mut journal = self.runtime.open_journal(
+            root.session.agent,
+            key.scope(),
+            SegmentOptions {
+                previews: None,
+                control: Some(&root.control),
+                checkpoint: Some((&state).into()),
+            },
+        );
+        let check = || {
+            if self.runtime.audit.is_some() && journal.audit.is_none() {
+                return Err(Error::Denied);
+            }
+            journal.record(EventKind::OutputReviewRequested);
+            let value = root.validate_saved_output(key, cancel, expires_at_ms, &raw, candidate)?;
+            root.authorize_values(key, cancel, expires_at_ms, &raw, &value)?;
+            decide(reviewer, key, &value)
+        };
+        let result = check();
+        journal.record(EventKind::Ended(super::approval::status_for(&result)));
+        let decision = result?;
+        // The host or an observer can revoke authority during review.
+        root.authorize_values(key, cancel, expires_at_ms, &raw, candidate)?;
+        let saved = commit(
+            store,
+            key,
+            Some(&state),
+            WorkflowChange::ReviewOutput {
+                actor: reviewer.subject.clone(),
+                approved: decision == ApprovalDecision::Approve,
+                reviewed_at_ms: now_ms()?,
+                expires_at_ms,
+            },
+        )
+        .await?;
+        Ok(saved.revision())
     }
 
     /// Revalidate and read a committed result without reexecuting a node.
