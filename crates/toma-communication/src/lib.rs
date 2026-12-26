@@ -1,6 +1,11 @@
 //! In-process transport. Only trusted host code creates tenant routers and binds addresses.
+mod handoff;
+mod topic;
+pub use handoff::{LocalSession, SessionAction, SessionTurn};
+pub use topic::{LocalTopic, Publication, Subscription, TopicAction};
+
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
     sync::{
         Arc, Mutex,
@@ -70,6 +75,7 @@ impl Eq for Message {}
 struct State {
     tenant: String,
     senders: Mutex<HashMap<String, Endpoint>>,
+    sessions: Mutex<HashSet<String>>,
     next: AtomicU64,
 }
 #[derive(Clone)]
@@ -81,7 +87,48 @@ pub struct Mailbox {
     marker: Arc<()>,
 }
 
+#[derive(Clone)]
+struct Identity {
+    name: String,
+    marker: Arc<()>,
+}
+
+impl Identity {
+    fn matches(&self, endpoint: &Mailbox) -> bool {
+        Arc::ptr_eq(&self.marker, &endpoint.marker)
+    }
+}
+
 impl LocalRouter {
+    fn issue(&self) -> Result<u64> {
+        self.0
+            .next
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .map_err(|_| Error::Full)
+    }
+
+    fn identify(&self, endpoint: &Mailbox) -> Result<Identity> {
+        if !Arc::ptr_eq(&self.0, &endpoint.router.0) {
+            return Err(Error::Denied);
+        }
+        Ok(Identity {
+            name: endpoint.name.clone(),
+            marker: endpoint.marker.clone(),
+        })
+    }
+
+    fn live(&self, identity: &Identity) -> Result<()> {
+        let senders = self.0.senders.lock().map_err(|_| Error::Unavailable)?;
+        if senders
+            .get(&identity.name)
+            .is_some_and(|e| Arc::ptr_eq(&e.marker, &identity.marker))
+        {
+            Ok(())
+        } else {
+            Err(Error::Unavailable)
+        }
+    }
+
     pub fn new(tenant: &str) -> Result<Self> {
         if tenant.trim().is_empty() {
             return Err(Error::Config("empty tenant".into()));
@@ -89,6 +136,7 @@ impl LocalRouter {
         Ok(Self(Arc::new(State {
             tenant: tenant.into(),
             senders: Mutex::new(HashMap::new()),
+            sessions: Mutex::default(),
             next: AtomicU64::new(1),
         })))
     }
@@ -176,10 +224,7 @@ impl Mailbox {
             mpsc::error::TrySendError::Closed(_) => Error::Unavailable,
             mpsc::error::TrySendError::Full(_) => Error::Full,
         })?;
-        let id = state
-            .next
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| Error::Full)?;
+        let id = self.router.issue()?;
         if expires.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(Error::Timeout);
         }

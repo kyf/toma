@@ -40,8 +40,8 @@ flowchart TD
 | workflow | [固定节点、条件与共同后续步骤](../../examples/fixed-workflow/README.md)，[写入审批](../../examples/write-workflow/README.md)与[交付审批](../../examples/reviewed-workflow/README.md) | engine、core |
 | policy | 授权、拒绝、审批、改参后复审 | core |
 | sandbox | 隔离后端、资源上限与清理契约 | core |
-| communication | 地址、信封、Mailbox、Transport | core |
-| coordination | [团队委派、去重、汇总与取消](../../examples/team-delegation/README.md)，移交待实现 | communication、core |
+| communication | 地址、信封、Mailbox、[独占会话与主题订阅](../../examples/session-handoff/README.md)、Transport | core |
+| coordination | [团队委派、去重、汇总与取消](../../examples/team-delegation/README.md)，本地会话处理权由 communication 验证 | communication、core |
 | storage | 快照、事件、收发箱、[模型额度预留与宿主核对](../../crates/toma-storage/src/budget.rs)和版本比较 | core |
 | scheduler | [进程内事件唤醒](../../examples/event-worker/README.md)，[本机跨进程适配器](../../integrations/communication/local/README.md)驱动同一消费者，定时触发待实现 | core、storage |
 | observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，[独立 SQLite 归档](../../integrations/storage/sqlite/src/audit.rs)，跨服务追踪和供应商账单自动采集待实现 | core |
