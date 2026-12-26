@@ -25,6 +25,7 @@ pub use toma_sandbox::{
     Sandbox,
 };
 pub use toma_skill::{Skill, SkillCatalog};
+pub use toma_workflow::{Workflow, WorkflowInput, WorkflowStep};
 mod skill_reference;
 pub use skill_reference::SkillReference;
 pub use toma_storage as storage;

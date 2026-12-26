@@ -7,3 +7,8 @@ description = "定义具有固定步骤、条件和必经审批点的流程。"
 
 [lints]
 workspace = true
+
+[dependencies]
+toma-core.workspace = true
+toma-engine.workspace = true
+serde_json.workspace = true

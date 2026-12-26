@@ -3,6 +3,18 @@ use toma_core::{Action, Error, Reply, Result, Turn};
 
 pub trait Strategy: Send + Sync {
     fn decide(&self, history: &[Turn]) -> Result<Action>;
+
+    /// A strategy can hide tool declarations from a model. History is unchanged.
+    /// Runtime still checks the complete allowlist for every proposed tool call.
+    fn offer_model_tools(&self) -> bool {
+        true
+    }
+
+    /// Opt out when model text is an intermediate value. A strategy cannot
+    /// override stricter redaction required by output contracts or policies.
+    fn allow_text_previews(&self) -> bool {
+        true
+    }
 }
 
 pub struct ToolLoop;

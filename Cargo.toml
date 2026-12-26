@@ -48,6 +48,7 @@ toma = { path = "crates/toma" }
 toma-core = { path = "crates/toma-core" }
 toma-context = { path = "crates/toma-context" }
 toma-engine = { path = "crates/toma-engine" }
+toma-workflow = { path = "crates/toma-workflow" }
 toma-model = { path = "crates/toma-model" }
 toma-tool = { path = "crates/toma-tool" }
 toma-policy = { path = "crates/toma-policy" }

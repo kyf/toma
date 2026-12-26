@@ -1994,6 +1994,7 @@ dependencies = [
  "toma-storage",
  "toma-storage-memory",
  "toma-tool",
+ "toma-workflow",
 ]
 
 [[package]]
@@ -2281,6 +2282,11 @@ dependencies = [
 [[package]]
 name = "toma-workflow"
 version = "0.1.0-dev"
+dependencies = [
+ "serde_json",
+ "toma-core",
+ "toma-engine",
+]
 
 [[package]]
 name = "toml"

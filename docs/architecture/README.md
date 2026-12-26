@@ -37,7 +37,7 @@ flowchart TD
 | context | [多来源输入组装和授权复核](../../crates/toma-context/src/evidence.rs)、历史裁剪和请求预算 | model、memory、knowledge |
 | memory | [记忆读写授权、修订、过期与删除](../../crates/toma-memory/src/lib.rs) | core、storage |
 | knowledge | [按作用域和用途过滤、版本化片段与引用核验](../../crates/toma-knowledge/src/lib.rs) | core |
-| workflow | 固定节点、条件、人工关口 | engine、core |
+| workflow | [固定节点、条件与共同后续步骤](../../examples/fixed-workflow/README.md)，流程内人工关口待实现 | engine、core |
 | policy | 授权、拒绝、审批、改参后复审 | core |
 | sandbox | 隔离后端、资源上限与清理契约 | core |
 | communication | 地址、信封、Mailbox、Transport | core |

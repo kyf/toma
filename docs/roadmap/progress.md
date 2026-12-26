@@ -251,9 +251,15 @@
 - [六项服务端测试](../../integrations/tools/mcp/tests/server.rs)覆盖作用域替换、发现后撤权、交付前撤权、参数与版本错误、限额、策略失败、超长结果及脱敏。[离线示例](../../examples/mcp-agent/README.md)已从手写响应改为 Client 和 Server 往返，实际返回 pong。
 - `cargo test --locked -p toma-mcp` 的 28 项测试、`cargo run --locked -p toma-mcp --example mcp-agent` 和 `bash scripts/check.sh` 通过。工作区 291 项测试、十八个离线示例、CLI、静态检查与文档通过。当前只验证本仓库的进程内协议子集，未开放外部监听或部署通用 Server。
 
+## 2026-12-26 · 嵌入式固定工作流
+
+- [e5684fb 的推送检查](https://github.com/kyf/toma/actions/runs/51868119326)通过。新增 [Workflow](../../crates/toma-workflow/src/lib.rs) 策略，包含顺序执行、布尔分支与汇合后的必经步骤。模型只能给出节点结果，不能指定下一个工具、提前结束流程或通过流式预览交付中间文本。工具调用、取消、预算与最终交付仍由 Runtime 控制。
+- [11 项专项测试](../../crates/toma/tests/workflow.rs)连续执行 100 轮通过，包含伪造关联、跳步请求、权限回收、隔离不匹配、只写工具、预览、并发复用、步骤及上下文限制。用 `cargo test --locked -p toma --test workflow` 复验。[订单分流示例](../../examples/fixed-workflow/README.md)在两条分支分别用四步返回复核与常规处理建议，没有写入。
+- `cargo run --locked -p toma --example fixed-workflow` 和 `bash scripts/check.sh` 通过。工作区 302 项测试、十九个离线示例、CLI、静态检查及文档通过。首版为 Rust SDK 内存策略，每条路径至多一个模型节点。持久化、流程内审批和中断恢复尚未支持。
+
 ## 下一个可独立验收的增量
 
-1. 实现固定 Workflow 的首个受控执行路径。复用 Strategy 和 Runtime，验证顺序、条件分支、模型无法跳过必经节点、工具权限与预算，不自动执行需要审批的写入。
+1. 接入宿主固定目标的只读 HTTP 工具。先用离线传输样本和 Runtime 验证参数与响应契约、身份授权、请求和响应上限、重定向拒绝及错误脱敏。禁止模型选择地址、注入认证信息或绕过写入审批。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

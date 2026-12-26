@@ -490,8 +490,13 @@ impl Runtime {
             journal.check_wait(cancel, deadline)?;
             match action {
                 Action::CallModel => {
+                    let offered = if agent.strategy().offer_model_tools() {
+                        specs.as_slice()
+                    } else {
+                        &[]
+                    };
                     let (request, reservation) =
-                        model.request(def, scope, &instructions, &specs, &history, journal)?;
+                        model.request(def, scope, &instructions, offered, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
                         let quoted = reservation.output_cap();
@@ -520,7 +525,9 @@ impl Runtime {
                                 tx,
                                 journal.id,
                                 journal.step,
-                                contract.is_some() || !self.policies.is_empty(),
+                                contract.is_some()
+                                    || !self.policies.is_empty()
+                                    || !agent.strategy().allow_text_previews(),
                             )
                             .await?
                         }
