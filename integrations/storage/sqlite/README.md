@@ -28,11 +28,13 @@ toma_templates_v1 保存默认 ToolLoop 的格式 1 声明或包含完整固定�
 
 模板和实例通过名称及版本关联。已有休眠记录不会自动生成模板。为旧实例接入此能力时，先从可信来源登记原版本，禁止拿同名新定义代替。没有自动升级、删除或回退。参见[重开与冲突测试](tests/templates.rs)和[长期实例示例](../../../examples/sleeping-instance/README.md)。
 
-## 只读固定工作流
+## 固定工作流
 
 toma_workflows_v1 使用完整 RunKey 定位格式 1 的动作记录，与模板及 ToolLoop 表独立。领取和结果提交各用一个短事务比较完整快照。工具调用和结果一同落库。单条记录限制 1 MiB，包含输入、绑定和工具数据。若提交失败，重读记录确认状态，禁止自动重发 InFlight。参见[恢复协议](../../../docs/architecture/workflow.md)和[进程退出测试](tests/workflows/recovery.rs)。
 
 使用末尾交付审批的流程从 WaitingApproval 起改为格式 2。待审记录额外预留 1 KiB 给审核人和决定。批准或拒绝比较整份旧状态后只提交一次，不改变步骤数。此前的普通流程保持格式 1。旧读取器拒绝新记录，启用前应升级相关读写方和审计事件消费方。参见[等待、竞争和重开测试](tests/workflows/approval.rs)。
+
+首次写入申请将父记录升级到格式 3，内嵌私有 WriteRun 和后续归档，整个快照仍受 1 MiB 限制。等待写入审核时预留 4 KiB。后续交付审批也保持格式 3。旧版不识别新增 Write 动作及记录，应先升级所有读写方。普通流程与已有交付审批记录无需迁移。参见[写入与重启验证](tests/workflows/writes/recovery.rs)。
 
 ## 默认 ToolLoop
 

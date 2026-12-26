@@ -145,7 +145,7 @@ async fn process_exit_never_repeats_an_ambiguous_call_or_a_committed_answer() ->
 #[derive(Default)]
 pub(super) struct FaultStore {
     inner: MemoryStore,
-    after_claim: AtomicBool,
+    pub(super) after_claim: AtomicBool,
     pub(super) lost: AtomicUsize,
 }
 
@@ -171,7 +171,11 @@ impl WorkflowStore for FaultStore {
         change: WorkflowChange,
     ) -> Result<WorkflowState> {
         let state = self.inner.change_workflow(key, old, change).await?;
-        if state.phase() == WorkflowPhase::InFlight {
+        if state.phase() == WorkflowPhase::InFlight
+            || state
+                .pending_write()
+                .is_some_and(|w| w.phase() == RunPhase::Reconciling)
+        {
             self.after_claim.store(true, SeqCst);
         }
         if self.lost.load(SeqCst) as u64 == state.revision() {

@@ -8,7 +8,7 @@ pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
     InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval, LoopReport,
-    QueuedEvent, QueuedPage, TemplateId, WakeReport, WorkflowReport,
+    QueuedEvent, QueuedPage, TemplateId, WakeReport, WorkflowApproval, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
@@ -491,7 +491,7 @@ impl Runtime {
             return Err(Error::Denied);
         }
         let approval = agent.strategy().requires_output_approval();
-        if approval && journal.checkpoint.is_none() {
+        if (approval || agent.strategy().requires_checkpoint()) && journal.checkpoint.is_none() {
             return Err(Error::Denied);
         }
         let def = &agent.definition;
@@ -569,6 +569,7 @@ impl Runtime {
                     history.push(Turn::Assistant(reply));
                     journal.record(EventKind::ModelFinished);
                 }
+                Action::RequestWrite { .. } => return Err(Error::Denied),
                 Action::CallTool(call) => {
                     if !specs.iter().any(|s| s.name == call.name) {
                         return Err(Error::Denied);

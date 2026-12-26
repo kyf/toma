@@ -19,16 +19,16 @@ pub struct WorkflowReport {
     pub output: Option<Value>,
 }
 
-struct BoundWorkflow<'a> {
-    root: AgentInstance<'a>,
-    state: WorkflowState,
-    action: Action,
-    max_steps: u32,
-    expires_at_ms: u64,
+pub(super) struct BoundWorkflow<'a> {
+    pub(super) root: AgentInstance<'a>,
+    pub(super) state: WorkflowState,
+    pub(super) action: Action,
+    pub(super) max_steps: u32,
+    pub(super) expires_at_ms: u64,
 }
 
 // A late, mismatched or lost acknowledgement cannot confer dispatch rights.
-async fn commit(
+pub(super) async fn commit(
     store: &dyn WorkflowStore,
     key: &RunKey,
     old: Option<&WorkflowState>,
@@ -42,8 +42,40 @@ async fn commit(
     Ok(saved)
 }
 
+// Reconstruct the arguments from the trusted plan, never from the public
+// result. Demand one matching private record for every prior write.
+fn verified_action(
+    template: &super::super::AgentTemplate,
+    state: &WorkflowState,
+) -> Result<Action> {
+    let plan = template.workflow.as_ref().ok_or(Error::Denied)?;
+    let mut writes = state.settled_writes();
+    let action = plan.decide_checked(state.history(), |call, version| {
+        let (_, write) = writes.next().ok_or(Error::Storage)?;
+        let intent = write.intent();
+        if intent.call.name != call.name
+            || intent.call.arguments != call.arguments
+            || intent.tool_version != version
+        {
+            return Err(Error::Storage);
+        }
+        Ok(())
+    })?;
+    if writes.next().is_some() {
+        return Err(Error::Storage);
+    }
+    if let Some(write) = state.pending_write() {
+        let intent = write.intent();
+        if !matches!(&action, Action::RequestWrite {call,version} if call.name==intent.call.name && call.arguments==intent.call.arguments && version==&intent.tool_version)
+        {
+            return Err(Error::Storage);
+        }
+    }
+    Ok(action)
+}
+
 impl InstancePool<'_> {
-    /// Start an explicitly pinned, read-only workflow. No model or tool runs here.
+    /// Start an explicitly pinned workflow. No model or tool runs here.
     pub async fn create_workflow(
         &self,
         store: &dyn WorkflowStore,
@@ -86,7 +118,7 @@ impl InstancePool<'_> {
         .revision())
     }
 
-    async fn bind_workflow(
+    pub(super) async fn bind_workflow(
         &self,
         store: &dyn WorkflowStore,
         key: &RunKey,
@@ -114,7 +146,7 @@ impl InstancePool<'_> {
             state.max_steps(),
             state.expires_at_ms(),
             state.steps(),
-            phase == WorkflowPhase::Ready,
+            matches!(phase, WorkflowPhase::Ready | WorkflowPhase::WaitingWrite),
             cancel,
         )?;
         if root.execution_plan(store, true).await? != *state.plan() {
@@ -130,7 +162,7 @@ impl InstancePool<'_> {
         }
         // Re-run the deterministic decision function, never a model or a tool.
         // This verifies every previous call, its arguments, branch and result ID.
-        let action = root.session.agent.strategy().decide(state.history())?;
+        let action = verified_action(root.control.lineage.last().ok_or(Error::Denied)?, &state)?;
         if action.kind() != state.next_action().unwrap_or(ActionKind::Complete) {
             return Err(Error::Storage);
         }
@@ -393,7 +425,7 @@ impl InstancePool<'_> {
         if pinned.as_bytes() != manifest.bytes() {
             return Err(Error::Denied);
         }
-        if template.agent.strategy().decide(current.history())?.kind()
+        if verified_action(template, &current)?.kind()
             != current.next_action().ok_or(Error::Storage)?
         {
             return Err(Error::Storage);

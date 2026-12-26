@@ -18,7 +18,8 @@ pub use toma_runtime::{
     AuditContext, AuditEvent, AuditKind, BatchDelivery, BatchItem, BatchReport, BudgetAccount,
     Cancellation, EventInbox, EventWorker, InstanceCursor, InstanceLimits, InstancePool,
     InstanceQuota, LoopApproval, LoopReport, ModelBudget, Preview, QueuedEvent, QueuedPage,
-    Runtime, Session, TemplateId, TokenBudget, TokenRates, WakeReport, WorkflowReport, WriteRun,
+    Runtime, Session, TemplateId, TokenBudget, TokenRates, WakeReport, WorkflowApproval,
+    WorkflowReport, WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

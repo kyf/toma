@@ -371,7 +371,7 @@ let pool = pool.register(template)?;
 
 固定流程使用 `AgentTemplate::new(agent, version, allowed)?.with_workflow(plan)?`。首次显式调用 `pin`，重启后通过 `AgentTemplate::restore_workflow(&store, &id, expected_plan, accept, allowed).await?` 复核整份流程。模板内的固定参数也会写入存储。参见[重开数据库后处理工单](../../examples/pinned-workflow/README.md)。
 
-若需在只读固定流程内部保存进度，使用 `InstancePool::create_workflow` 创建记录，每次用 `advance_workflow` 推进一个动作。恢复时读取 `WorkflowStore::load_workflow`，仅对 Ready 使用读取到的修订号。Completed 可通过 `read_workflow_output` 重新验权交付。InFlight 必须停止自动重试，核对后才可终结。见[动作检查点](../architecture/workflow.md)和[重启示例](../../examples/resumable-workflow/README.md)。
+若需在固定流程内部保存进度，使用 `InstancePool::create_workflow` 创建记录，每次用 `advance_workflow` 推进一个动作。恢复时读取 `WorkflowStore::load_workflow`，仅对 Ready 的普通动作使用读取到的修订号。遇到 Write 或 WaitingWrite 时改用 `workflow_approval`。参见[审批后创建跟进单](../../examples/write-workflow/README.md)。Completed 可通过 `read_workflow_output` 重新验权交付。InFlight 必须停止自动重试，核对后才可终结。见[动作检查点](../architecture/workflow.md)和[重启示例](../../examples/resumable-workflow/README.md)。
 
 需要人工验收时在计划末尾加入 `WorkflowStep::Approval`。以 `WorkflowReport.phase` 判断是否等待决定，不能仅判断 next_action。审核接口要求原快照与认证后的审核人。拒绝将终止交付，批准后仍需重新验权读取。参考[重启后审核教学反馈](../../examples/reviewed-workflow/README.md)。
 

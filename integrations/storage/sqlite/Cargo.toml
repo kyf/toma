@@ -71,3 +71,7 @@ path = "../../../examples/resumable-workflow/main.rs"
 [[example]]
 name = "reviewed-workflow"
 path = "../../../examples/reviewed-workflow/main.rs"
+
+[[example]]
+name = "write-workflow"
+path = "../../../examples/write-workflow/main.rs"

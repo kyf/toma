@@ -25,6 +25,13 @@ pub enum WorkflowStep {
         name: String,
         input: WorkflowInput,
     },
+    /// A version-pinned proposal for a separately authorized WriteTool.
+    /// Only the terminal status may be passed to the remaining workflow.
+    Write {
+        name: String,
+        version: String,
+        input: WorkflowInput,
+    },
     /// Read a required top-level JSON boolean. No string coercion or defaults.
     Branch {
         field: String,
@@ -41,7 +48,26 @@ pub struct Workflow {
 }
 
 impl Workflow {
-    /// Inspect all tool references, including branches not taken by the current run.
+    /// All referenced write aliases, including both arms of every branch.
+    pub fn write_tools(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        let mut pending = self.steps.iter().collect::<Vec<_>>();
+        while let Some(step) = pending.pop() {
+            match step {
+                WorkflowStep::Write { name, .. } => names.push(name.as_str()),
+                WorkflowStep::Branch {
+                    if_true, if_false, ..
+                } => {
+                    pending.extend(if_true);
+                    pending.extend(if_false);
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
+    /// Inspect ordinary tool references, including unselected branches.
     pub fn tools_allowed(&self, allowed: impl Fn(&str) -> bool) -> bool {
         let mut pending = self.steps.iter().collect::<Vec<_>>();
         while let Some(step) = pending.pop() {
@@ -92,6 +118,19 @@ fn validate(steps: &[WorkflowStep], depth: usize, remaining: &mut usize) -> Resu
             WorkflowStep::Approval => {
                 return Err(Error::Config("approval must end the outer workflow".into()));
             }
+            WorkflowStep::Write {
+                name,
+                version,
+                input,
+            } => {
+                if [name, version].iter().any(|v| {
+                    v.trim().is_empty() || v.len() > 256 || v.chars().any(char::is_control)
+                }) || matches!(input, WorkflowInput::Fixed(v) if !v.is_object())
+                {
+                    return Err(Error::Config("invalid workflow write".into()));
+                }
+                false
+            }
             WorkflowStep::Model => true,
             WorkflowStep::Branch {
                 field,
@@ -119,6 +158,10 @@ impl Strategy for Workflow {
         matches!(self.steps.last(), Some(WorkflowStep::Approval))
     }
 
+    fn requires_checkpoint(&self) -> bool {
+        self.requires_output_approval() || !self.write_tools().is_empty()
+    }
+
     fn offer_model_tools(&self) -> bool {
         false
     }
@@ -128,6 +171,18 @@ impl Strategy for Workflow {
     }
 
     fn decide(&self, history: &[Turn]) -> Result<Action> {
+        self.decide_checked(history, |_, _| Ok(()))
+    }
+}
+
+impl Workflow {
+    /// Validate each historical write against the private receipt ledger.
+    /// The public transcript carries neither the arguments nor the receipt.
+    pub fn decide_checked(
+        &self,
+        history: &[Turn],
+        mut verify: impl FnMut(&ToolCall, &str) -> Result<()>,
+    ) -> Result<Action> {
         let start = history
             .iter()
             .rposition(|turn| matches!(turn, Turn::User(_)))
@@ -170,6 +225,47 @@ impl Strategy for Workflow {
                     Some(Turn::Assistant(Reply::Final(value))) => last = value,
                     _ => return Err(Error::Protocol),
                 },
+                WorkflowStep::Write {
+                    name,
+                    version,
+                    input,
+                } => {
+                    calls += 1;
+                    let arguments = match input {
+                        WorkflowInput::Previous => last,
+                        WorkflowInput::Fixed(value) => value,
+                    };
+                    if !arguments.is_object() {
+                        return Err(Error::InvalidInput);
+                    }
+                    let call = ToolCall {
+                        id: format!("wf-write-{calls}"),
+                        name: name.clone(),
+                        arguments: arguments.clone(),
+                    };
+                    let Some(turn) = turns.next() else {
+                        return Ok(Action::RequestWrite {
+                            call,
+                            version: version.clone(),
+                        });
+                    };
+                    let Turn::Assistant(Reply::Call(public)) = turn else {
+                        return Err(Error::Protocol);
+                    };
+                    if public.id != call.id
+                        || public.name != call.name
+                        || public.arguments != serde_json::json!({})
+                    {
+                        return Err(Error::Protocol);
+                    }
+                    verify(&call, version)?;
+                    match turns.next() {
+                        Some(Turn::ToolResult { call_id, output }) if call_id == &call.id => {
+                            last = output
+                        }
+                        _ => return Err(Error::Protocol),
+                    }
+                }
                 WorkflowStep::Tool { name, input } => {
                     calls += 1;
                     let id = format!("wf-{calls}");

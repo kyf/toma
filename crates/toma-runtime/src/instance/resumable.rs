@@ -10,7 +10,7 @@ use toma_storage::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore, RunKey
 
 mod approval;
 mod workflow;
-pub use approval::LoopApproval;
+pub use approval::{LoopApproval, WorkflowApproval};
 pub use workflow::WorkflowReport;
 
 /// Only committed metadata and a validated final result. Intermediate prompts,
@@ -260,6 +260,9 @@ impl AgentInstance<'_> {
     }
 
     fn preflight_action(&self, key: &RunKey, action: &Action) -> Result<()> {
+        if matches!(action, Action::RequestWrite { .. }) {
+            return Err(Error::Denied);
+        }
         if let Action::CallTool(call) = action {
             let def = self.session.agent.definition();
             if !def.tools.contains(&call.name) && !def.isolated_tools.contains(&call.name) {

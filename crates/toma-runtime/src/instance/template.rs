@@ -33,6 +33,13 @@ impl AgentTemplate {
         }) {
             return Err(Error::Denied);
         }
+        if workflow
+            .write_tools()
+            .iter()
+            .any(|name| !def.write_tools.iter().any(|t| t == name))
+        {
+            return Err(Error::Denied);
+        }
         let plan = Arc::new(workflow);
         self.agent.strategy = Some(plan.clone());
         self.workflow = Some(plan);
@@ -59,10 +66,19 @@ impl AgentTemplate {
     }
 
     pub(super) fn workflow_manifest(&self) -> Result<TemplateBytes> {
-        if self.workflow.is_none() || !self.agent.definition().write_tools.is_empty() {
-            return Err(Error::Config(
-                "expected an explicitly bound read-only workflow".into(),
-            ));
+        let workflow = self
+            .workflow
+            .as_ref()
+            .ok_or_else(|| Error::Config("expected an explicitly bound workflow".into()))?;
+        let names = workflow.write_tools();
+        if self
+            .agent
+            .definition()
+            .write_tools
+            .iter()
+            .any(|t| !names.contains(&t.as_str()))
+        {
+            return Err(Error::Config("undeclared workflow write node".into()));
         }
         self.pinned_bytes()
     }

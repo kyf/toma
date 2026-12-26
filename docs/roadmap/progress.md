@@ -281,9 +281,15 @@
 - `advance_workflow` 现在返回带 phase 的 WorkflowReport。使用显式返回类型的调用方需同步调整。等待审批与决定使用格式 2，普通流程保持格式 1。增加 OutputReviewRequested 元数据审计事件。普通 run 和 Session 拒绝缺少持久检查点的审批流程。
 - `cargo test --locked -p toma --test workflow` 的 13 项和 `cargo test --locked -p toma-storage-sqlite --test workflows` 的 24 项通过。后者轮换线程数连续 30 轮通过，包含[审核与交付测试](../../integrations/storage/sqlite/tests/workflows/approval.rs)，覆盖分支汇合、空值、并发决定、撤权、过期、候选替换、回执丢失和脱敏审计。`bash scripts/check.sh` 通过，工作区 345 项测试、二十三个离线示例、CLI、静态检查及文档均通过。当前审批只涉及交付，不授予业务写入权限。
 
+## 2026-12-27 · 固定工作流写入与凭证核对
+
+- [48f897a 的推送检查](https://github.com/kyf/toma/actions/runs/51924054516)通过。[固定流程写入](../architecture/workflow.md)显式绑定工具、版本与强类型参数，和 ToolLoop 共用 WriteRun 审批、独占执行及查证逻辑。审核与执行分离，普通动作不能分派写工具。回传只允许归档后生成的状态对象，可按 completed 选择分支。写入审批与交付审批独立。
+- [写入用例](../../integrations/storage/sqlite/tests/workflows/writes.rs)覆盖多节点、参数漂移、权限变化、重复操作、拒绝、撤回、脱敏及终结。双连接竞争仅成功一次。[子进程退出和丢失回执](../../integrations/storage/sqlite/tests/workflows/writes/recovery.rs)验证批准后、独立业务记录已落盘和凭证已保存后的重启。36 项工作流测试轮换 1、3、5、7 个线程连续通过 30 轮。
+- `cargo test --locked -p toma-storage-sqlite --test workflows`、[跟进单示例](../../examples/write-workflow/README.md)及 `bash scripts/check.sh` 通过。工作区 357 项测试、24 个离线示例、CLI、静态检查及文档通过。新增 Write 动作与检查点格式 3，旧读写方需要升级。业务端幂等和凭证使用本地替身验证。
+
 ## 下一个可独立验收的增量
 
-1. 为固定工作流接入独立的写入审批节点，复用已验证的 WriteRun 约束。先验收显式写入提案、参数与工具版本绑定、审批和撤回、重启后核对及普通动作无法分派写工具，再推进独占执行与凭证核对。
+1. 建立销售、教育、编程三类离线回归评估基线。记录可重复判定的业务结果、安全阻断项和可比的样本版本，避免把未采集的模型费用当作零。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

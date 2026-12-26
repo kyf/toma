@@ -279,6 +279,7 @@ impl LoopState {
             || r.reviewed_at_ms < self.0.started_at_ms
             || r.template != self.0.plan.template
             || !(1..=self.0.max_steps).contains(&r.step)
+            || r.action == ActionKind::Write
             || (r.step % 2 == 1) != (r.action == ActionKind::Model)
             || extra > ((r.step - 1) / 2) * 3
             || r.claimed_revision != 2 * u64::from(r.step) + u64::from(extra)

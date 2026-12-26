@@ -7,7 +7,7 @@
 - `InstancePool::create_workflow` 只创建单次输入的 Ready 记录。重复创建返回 Conflict。普通 run、Session 和长期实例 wake 不会自动生成动作检查点。
 - `advance_workflow` 接收上次确认的修订号。模型、工具、最终验收各占一个步骤，布尔分支只决定路径。每条路径最多经过一个模型节点。模型只返回值，不能指定动作。工具调用由计划生成，请求及同一调用编号的结果一次提交。与[默认 ToolLoop](tool-loop.md)分别保存，不能混用。
 - 返回的 WorkflowReport 包含本次片段的运行编号、事件、阶段和已提交进度。中间动作的 output 为 None，成功的 JSON 空值为 Some(Value::Null)。事件早于检查点提交产生，不能凭 ToolFinished 或 Ended 确认提交。
-- 宿主负责校验工具的只读语义和数据访问权限。检查点拒绝声明写工具的模板。需要审批写入时使用[已支持审批的 ToolLoop](../../examples/approved-loop/README.md)。不能把写操作伪装成普通工具。
+- 宿主负责校验普通工具的只读语义和数据访问权限。写工具只通过显式 Write 节点提案和独立的审批入口分派。
 
 ## 重启或回执丢失
 
@@ -15,7 +15,8 @@
 
 | 状态 | 可执行的操作 |
 | --- | --- |
-| Ready | 当前宿主重新验权并领取下一动作。过期修订号返回 Conflict |
+| Ready | 查看 next_action。Write 只能通过 workflow_approval 提交，其他动作使用 advance_workflow。旧修订号返回 Conflict |
+| WaitingWrite | 根据 pending_write 的子阶段审核、撤回、执行、查凭证或回传状态。禁止普通推进 |
 | InFlight | 等待在途工作者完成，或停止工作者并核对外部记录。不能重新领取 |
 | WaitingApproval | 取得当前审核人的明确决定后调用 `review_workflow_output`。不能继续执行或读取最终结果 |
 | Rejected | 拒绝交付的终态，不接受新决定或后续动作 |
@@ -25,6 +26,26 @@
 [存储转换](../../crates/toma-storage/src/workflow.rs)在同一个锁或事务内比较完整旧快照。创建修订号为 1，每次领取和提交各增加 1。两个连接竞争同一动作时，只有收到与预期完全相同的领取回执的一方可以分派。模型和工具运行时不持有数据库事务。领取之后发生断电、取消、执行失败或结果超限，都可能留下 InFlight。无法由这个状态判断外部动作是否已执行。超时不会释放执行权。
 
 宿主确认原工作者停止、外部影响和额度预留已核对后，可以调用 `close_interrupted_workflow`。传入原快照、同租户审核人和最长 256 字节的证据引用。当前模板和原始计划必须一致。宿主回调检查审核资格和证据。终结会保留领取位置与核对信息，移除当前记录中的输入、历史和运行绑定。终结不会回滚外部操作或退款，备份和日志仍需独立治理。
+
+## 业务写入审批
+
+`WorkflowStep::Write { name, version, input }` 显式指定名称、版本和参数来源。固定参数必须是 JSON 对象，Previous 在执行时也必须产生对象。模板的 write_tool 声明须覆盖所有分支，动作检查点还会拒绝流程未引用的写权限。带写入节点的计划要求持久检查点，普通 run 和 Session 在分派前拒绝。实现见[写入适配器](../../crates/toma-runtime/src/instance/resumable/approval.rs)和[销售示例](../../examples/write-workflow/README.md)。
+
+每次操作都先按原键读取完整快照，使用 `workflow_approval` 将当前运行、快照和强类型 WriteTool 绑定一次。与 [ToolLoop 写入](tool-loop.md)复用 WriteRun 的审核、独占执行和查证逻辑。工作流和审批子记录在同一事务内提交。独立 RunStore 无法取出子记录。
+
+| 位置 | 入口 | 结果 |
+| --- | --- | --- |
+| Ready 且下一步为 Write | submit | 严格核对计划参数、工具版本、宿主操作编号和时限，进入 WaitingWrite |
+| WaitingApproval 子阶段 | decide 或 withdraw | 审核通过、拒绝、到期或撤回。此处不调用业务系统 |
+| Approved | resume 或 withdraw | 先原子转到 Reconciling，只有获得准确提交回执的一方可首次写入。领取前可撤回 |
+| Reconciling | resume | 只读查询已有凭证。查不到时继续保留，不重新写入 |
+| Completed、Rejected、Cancelled、Expired 子阶段 | share_status | 宿主明确授权后归档该写入，在下一步从 Ready 继续 |
+
+- 每次子记录转换和状态回传各增加一个父修订号。只在状态回传时计一个工作流步骤。新实例池只能收紧步骤上限和期限。审批等待占用总期限，过期不自动核销。外部服务须独立执行幂等检查。无法确认时保留原键核对。
+- 策略会检查 RequestWrite 提案、以流程调用编号标识的 CallTool 和以业务操作编号标识的 CallTool。宿主按当前作用域核对工具权限与审核人资格。多个写节点不能在同一流程中重复使用同一工具和操作编号。
+- 回传只生成 `{"completed":true,"status":"completed"}` 或对应的失败终态。可用 completed 选择后续分支。调用记录保留工具名称与流程编号，参数用空对象替代。凭证、审核人、业务操作编号和写入参数留在私有记录。之前的用户消息和工具结果仍可能含相同数据，宿主应独立审核模型可见的历史。
+- 宿主通过 `settled_writes()` 查看已归档的私有凭证。后续动作中断并经核对终结时会删除当前快照的历史和写入明细，应事先保存必要业务凭证。终结和最终交付审批都不能撤销写入。
+- [专项测试](../../integrations/storage/sqlite/tests/workflows/writes.rs)覆盖身份、版本、策略、参数、撤回、分支及多次操作。[中断测试](../../integrations/storage/sqlite/tests/workflows/writes/recovery.rs)覆盖双连接竞争、领取后撤权、回执丢失和进程退出。
 
 ## 交付前的人工审批
 

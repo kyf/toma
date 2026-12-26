@@ -107,6 +107,11 @@ pub enum Turn {
 pub enum Action {
     CallModel,
     CallTool(ToolCall),
+    /// A host-defined proposal. Never dispatch via the ordinary tool registry.
+    RequestWrite {
+        call: ToolCall,
+        version: String,
+    },
     Complete(Value),
 }
 
@@ -114,6 +119,7 @@ pub enum Action {
 pub enum ActionKind {
     Model,
     Tool,
+    Write,
     Complete,
 }
 impl Action {
@@ -121,6 +127,7 @@ impl Action {
         match self {
             Self::CallModel => ActionKind::Model,
             Self::CallTool(_) => ActionKind::Tool,
+            Self::RequestWrite { .. } => ActionKind::Write,
             Self::Complete(_) => ActionKind::Complete,
         }
     }

@@ -362,3 +362,6 @@ mod recovery;
 
 #[path = "workflows/approval.rs"]
 mod approval;
+
+#[path = "workflows/writes.rs"]
+mod writes;

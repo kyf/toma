@@ -1,5 +1,6 @@
 //! Fixed workflows count a tool call and its result as ONE action. The
 //! ToolLoop log counts two separate actions and cannot be used for this.
+mod write;
 use crate::{MAX_CHECKPOINT_BYTES, ModelBudget, RunKey, TemplateStore, valid};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -12,6 +13,7 @@ pub use crate::{LoopPlan as WorkflowPlan, LoopReview as WorkflowReview};
 pub enum WorkflowPhase {
     Ready,
     InFlight,
+    WaitingWrite,
     WaitingApproval,
     Rejected,
     Completed,
@@ -48,6 +50,16 @@ pub enum WorkflowChange {
         turn: Turn,
         metered_input: Option<u64>,
         next: ActionKind,
+    },
+    Write {
+        transition: crate::Transition,
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
+    ShareWriteStatus {
+        next: ActionKind,
+        max_steps: u32,
+        expires_at_ms: u64,
     },
     Complete(Value),
     RequestApproval(Value),
@@ -89,6 +101,10 @@ struct Record {
     review: Option<WorkflowReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_review: Option<WorkflowOutputReview>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    writes: Vec<write::Entry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    removed_offset: Option<u32>,
 }
 
 impl WorkflowState {
@@ -136,12 +152,25 @@ impl WorkflowState {
 
     /// InFlight reports the ambiguous action for review, never for replay.
     pub fn next_action(&self) -> Option<ActionKind> {
-        matches!(self.phase(), WorkflowPhase::Ready | WorkflowPhase::InFlight)
-            .then_some(self.0.action)
+        matches!(
+            self.phase(),
+            WorkflowPhase::Ready | WorkflowPhase::InFlight | WorkflowPhase::WaitingWrite
+        )
+        .then_some(self.0.action)
     }
     /// Stored result only. For current authorization use InstancePool::read_workflow_output.
     pub fn output(&self) -> Option<&Value> {
         (self.phase() == WorkflowPhase::Completed).then_some(&self.0.output)
+    }
+
+    fn expected_format(&self) -> u8 {
+        if !self.0.writes.is_empty() || self.0.removed_offset.is_some() {
+            3
+        } else if self.phase() == WorkflowPhase::WaitingApproval || self.output_review().is_some() {
+            2
+        } else {
+            1
+        }
     }
 
     fn validate(&self, key: &RunKey) -> Result<()> {
@@ -159,12 +188,13 @@ impl WorkflowState {
             r.phase,
             WorkflowPhase::InFlight | WorkflowPhase::Interrupted
         );
-        let revision = 1 + 2 * u64::from(r.steps) + u64::from(claimed);
+        let revision =
+            1 + 2 * u64::from(r.steps) + u64::from(claimed) + self.validate_writes(key)?;
         let decided = r.output_review.is_some();
         let pending = r.phase == WorkflowPhase::WaitingApproval;
         let has_output = r.phase == WorkflowPhase::Completed || pending;
         if (claimed && r.steps == r.max_steps)
-            || r.format != 1 + u8::from(pending || decided)
+            || r.format != self.expected_format()
             || r.revision != revision + u64::from(r.phase == WorkflowPhase::Interrupted || decided)
             || (!has_output && !r.output.is_null())
         {
@@ -222,24 +252,28 @@ impl WorkflowState {
         }
         let mut tools = 0u32;
         let mut model = false;
+        let mut writes = 0;
         while let Some(turn) = turns.next() {
             match turn {
                 Turn::Assistant(Reply::Final(_)) if !model => model = true,
                 Turn::Assistant(Reply::Call(call)) => {
                     tools += 1;
-                    if call.name.trim().is_empty()
-                        || call.id != format!("wf-{tools}")
-                        || !matches!(turns.next(),Some(Turn::ToolResult{call_id,..}) if *call_id==call.id)
-                    {
+                    let Some(Turn::ToolResult { call_id, output }) = turns.next() else {
+                        return Err(Error::Protocol);
+                    };
+                    if call.name.trim().is_empty() || *call_id != call.id {
                         return Err(Error::Protocol);
                     }
+                    self.validate_call(tools + u32::from(model), tools, call, output)?;
+                    writes += usize::from(call.id.starts_with("wf-write-"));
                 }
                 _ => return Err(Error::Protocol),
             }
         }
         let actions = tools + u32::from(model);
         let completed = has_output || r.phase == WorkflowPhase::Rejected;
-        if actions > 128
+        if writes != self.settled_writes().count()
+            || actions > 128
             || r.steps != actions + u32::from(completed)
             || completed && r.action != ActionKind::Complete
             || r.action == ActionKind::Complete && actions == 0
@@ -299,6 +333,8 @@ impl WorkflowState {
                 output: Value::Null,
                 review: None,
                 output_review: None,
+                writes: Vec::new(),
+                removed_offset: None,
             },
             (
                 Some(old),
@@ -306,7 +342,7 @@ impl WorkflowState {
                     max_steps,
                     expires_at_ms,
                 },
-            ) if old.phase() == WorkflowPhase::Ready => {
+            ) if old.phase() == WorkflowPhase::Ready && old.0.action != ActionKind::Write => {
                 if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
                     return Err(Error::InvalidTransition);
                 }
@@ -348,13 +384,46 @@ impl WorkflowState {
                 };
                 r
             }
+            (
+                Some(old),
+                WorkflowChange::Write {
+                    transition,
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) => old.update_write(key, transition, max_steps, expires_at_ms)?,
+            (
+                Some(old),
+                WorkflowChange::ShareWriteStatus {
+                    next,
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) if old.phase() == WorkflowPhase::WaitingWrite => {
+                if old.steps() >= max_steps {
+                    return Err(Error::StepLimit);
+                }
+                if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
+                    return Err(Error::InvalidTransition);
+                }
+                Record {
+                    history: old.history_with_write_status()?,
+                    steps: old.steps() + 1,
+                    max_steps,
+                    expires_at_ms,
+                    phase: WorkflowPhase::Ready,
+                    action: next,
+                    ..old.0.clone()
+                }
+            }
             (Some(old), change) if old.phase() == WorkflowPhase::InFlight => {
                 old.finish_claim(change)?
             }
             _ => return Err(Error::InvalidTransition),
         };
         next.revision += 1;
-        let state = Self(next);
+        let mut state = Self(next);
+        state.0.format = state.expected_format();
         state.validate(key)?;
         Ok(state)
     }
@@ -393,7 +462,6 @@ impl WorkflowState {
             WorkflowChange::RequestApproval(output) if r.action == ActionKind::Complete => {
                 r.output = output;
                 r.steps += 1;
-                r.format = 2;
                 r.phase = WorkflowPhase::WaitingApproval;
             }
             WorkflowChange::CloseInterrupted {
@@ -416,6 +484,10 @@ impl WorkflowState {
                 r.plan.budget = None;
                 r.remaining = None;
                 r.metered_input = None;
+                if !r.writes.is_empty() {
+                    r.removed_offset = Some((r.revision - 2 - 2 * u64::from(r.steps)) as u32);
+                    r.writes.clear();
+                }
                 r.history.clear();
             }
             _ => return Err(Error::InvalidTransition),
@@ -425,7 +497,13 @@ impl WorkflowState {
 
     fn encoded_limit(&self) -> usize {
         // Leave room for a bounded actor, decision time and revision.
-        if self.phase() == WorkflowPhase::WaitingApproval {
+        if self.phase() == WorkflowPhase::WaitingWrite
+            && self
+                .pending_write()
+                .is_some_and(|w| w.phase() == crate::RunPhase::WaitingApproval)
+        {
+            MAX_CHECKPOINT_BYTES - 4096
+        } else if self.phase() == WorkflowPhase::WaitingApproval {
             MAX_CHECKPOINT_BYTES - 1024
         } else {
             MAX_CHECKPOINT_BYTES

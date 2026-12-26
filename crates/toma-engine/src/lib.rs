@@ -10,6 +10,11 @@ pub trait Strategy: Send + Sync {
         false
     }
 
+    /// Stateful approvals require an explicit durable host entry point.
+    fn requires_checkpoint(&self) -> bool {
+        self.requires_output_approval()
+    }
+
     /// A strategy can hide tool declarations from a model. History is unchanged.
     /// Runtime still checks the complete allowlist for every proposed tool call.
     fn offer_model_tools(&self) -> bool {
