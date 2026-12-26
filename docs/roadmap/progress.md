@@ -287,9 +287,15 @@
 - [写入用例](../../integrations/storage/sqlite/tests/workflows/writes.rs)覆盖多节点、参数漂移、权限变化、重复操作、拒绝、撤回、脱敏及终结。双连接竞争仅成功一次。[子进程退出和丢失回执](../../integrations/storage/sqlite/tests/workflows/writes/recovery.rs)验证批准后、独立业务记录已落盘和凭证已保存后的重启。36 项工作流测试轮换 1、3、5、7 个线程连续通过 30 轮。
 - `cargo test --locked -p toma-storage-sqlite --test workflows`、[跟进单示例](../../examples/write-workflow/README.md)及 `bash scripts/check.sh` 通过。工作区 357 项测试、24 个离线示例、CLI、静态检查及文档通过。新增 Write 动作与检查点格式 3，旧读写方需要升级。业务端幂等和凭证使用本地替身验证。
 
+## 2026-12-27 · 三领域离线评估基线
+
+- [7857cf5 的推送检查](https://github.com/kyf/toma/actions/runs/51972447452)通过。SDK 新增 [toma::eval](../../crates/toma-eval/src/lib.rs)，按数据集版本和样本 ID 比较业务断言，独立标出退步、改善、越权成功和重复写入。未采集的模型消耗保持未知。
+- [六个离线样本](../../examples/domain-eval/README.md)覆盖审批与越权拒绝、当前及过期引用、无导入的 WASM 交付与 fuel 超限。二进制独立运行 20 轮，每轮 6 项通过，9 个步骤，越权成功和重复写入均为 0。耗时单独记录，仅作本机观察。
+- `cargo test --locked -p toma-eval` 的 5 项、`cargo run --locked -p toma-wasmtime --example domain-eval` 与 `bash scripts/check.sh` 通过。工作区 362 项测试、25 个离线示例、CLI、静态检查和文档通过。尚未使用真实业务数据、付费模型和文件工作区。
+
 ## 下一个可独立验收的增量
 
-1. 建立销售、教育、编程三类离线回归评估基线。记录可重复判定的业务结果、安全阻断项和可比的样本版本，避免把未采集的模型费用当作零。
+1. 补齐本地 Team 的任务委派、关联和取消。复用真实父子实例的授权、祖先链和步骤额度，验证竞争、超时、迟到结果、重复任务、跨作用域及撤权。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

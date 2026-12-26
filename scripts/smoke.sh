@@ -32,6 +32,7 @@ check_example toma-storage-sqlite model-budget $'reserved=2 tokens_left=0 cost_l
 check_example toma-storage-sqlite sales-assistant $'WaitingApproval\nCompleted order-1\nCompleted order-1'
 check_example toma-http http-lookup $'sales {"state":"shipped"}\nguest denied'
 check_example toma-mcp mcp-agent '"pong"'
+check_example toma-wasmtime domain-eval 'domains-v1 passed=6/6'
 check_example toma-wasmtime sandbox-agent '42'
 result="$(cargo run --locked --quiet -p toma-cli -- run examples/hello-agent/agent.toml hello)"
 [[ "$result" == '"hello"' ]]

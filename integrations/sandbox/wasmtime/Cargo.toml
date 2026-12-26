@@ -18,6 +18,12 @@ wasmtime = { version = "52", default-features = false, features = ["cranelift", 
 [dev-dependencies]
 toma.workspace = true
 toma-mock.workspace = true
+toma-storage-memory.workspace = true
+serde.workspace = true
+
+[[example]]
+name = "domain-eval"
+path = "../../../examples/domain-eval/main.rs"
 
 [[example]]
 name = "sandbox-agent"

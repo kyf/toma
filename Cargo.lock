@@ -1982,6 +1982,7 @@ dependencies = [
  "toma-context",
  "toma-core",
  "toma-engine",
+ "toma-eval",
  "toma-knowledge",
  "toma-macros",
  "toma-memory",
@@ -2052,6 +2053,10 @@ dependencies = [
 [[package]]
 name = "toma-eval"
 version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "toma-core",
+]
 
 [[package]]
 name = "toma-http"
@@ -2290,12 +2295,14 @@ name = "toma-wasmtime"
 version = "0.1.0-dev"
 dependencies = [
  "async-trait",
+ "serde",
  "serde_json",
  "tokio",
  "toma",
  "toma-core",
  "toma-mock",
  "toma-sandbox",
+ "toma-storage-memory",
  "wasmtime",
 ]
 

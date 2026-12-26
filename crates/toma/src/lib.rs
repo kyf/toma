@@ -4,6 +4,7 @@ pub use toma_communication as communication;
 pub use toma_context::{EvidenceRequest, PreparedEvidence};
 pub use toma_core::*;
 pub use toma_engine::{Strategy, ToolLoop};
+pub use toma_eval as eval;
 pub use toma_knowledge::{Citation, KnowledgeBase, Passage, Retrieval};
 pub use toma_macros::tool;
 pub use toma_memory::{

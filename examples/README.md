@@ -1,6 +1,6 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列二十四个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列二十五个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
@@ -24,6 +24,7 @@
 | [课程记忆纠正和删除](lesson-memory/README.md) | `cargo run --locked -p toma-storage-sqlite --example lesson-memory` |
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
+| [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |
 | [MCP 工具调用](mcp-agent/main.rs) | `cargo run --locked -p toma-mcp --example mcp-agent` |
