@@ -55,7 +55,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | [长期记忆](examples/lesson-memory/README.md) | 宿主审核、来源和版本、按修订号纠正、到期隐藏与删除 | 独立于会话，不自动学习或注入模型 |
 | [知识检索](examples/lesson-evidence/README.md) | 先鉴权后排序，[组合知识与记忆](crates/toma/tests/evidence.rs)，按版本核对引用并交付原文 | 有界进程内词项检索，不验证生成文本的事实性 |
 | [模型](integrations/providers/openai/README.md) | Mock 和 Chat Completions 请求、返回值及调用关联 | 离线协议测试，无真实付费调用，单次单工具 |
-| [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页、输入输出校验、按需技能目录和受审的版本化参考资料 | HTTP 使用离线样本验证，技能不自动执行脚本 |
+| [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页、输入输出校验、[嵌入式 MCP 显式导出](examples/mcp-agent/README.md)、按需技能目录和受审的版本化参考资料 | HTTP 使用离线样本验证，技能不自动执行脚本 |
 | [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存 | [进程监管](integrations/sandbox/process/README.md)已用模拟后端验证，未提供通用脚本容器 |
 | [本地通信](integrations/communication/local/README.md) | 有界邮箱、请求回复、关联 ID | 进程内传输，尚无跨服务交付保障 |
 

@@ -1,10 +1,10 @@
-# MCP Client 工具子集
+# MCP 工具子集
 
 目标协议版本为 [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)。实现 tools/list 分页、命名空间、tools/call、请求 ID 关联、完整结果和 isError 判断。请求带协议元数据。名称采用 `服务名__工具名`，当前限制字母、数字、连字符和下划线，全名至多 64 字节。发现限制为 32 页、1024 项。
 
 [示例](../../../examples/mcp-agent/main.rs)使用本地 Transport 实现。Http 只接受可信宿主预先配置的 HTTPS 端点。拒绝重定向和 URL 内嵌身份。宿主须限定目标地址及允许发送的数据，不向模型开放 URL 配置。发现时离线编译 inputSchema 和可选的 outputSchema。接受 JSON Schema 2020-12 或省略方言，支持文档内引用，禁止联网和文件检索。正则采用线性匹配引擎，不接受需要回溯的扩展语法。无效输入在发送 tools/call 前返回 InvalidInput。声明了输出契约时会校验 structuredContent。响应顶层 _meta 不进入模型结果。服务端仍需独立鉴权和业务校验。
 
-尚未覆盖早期握手、OAuth、input_required、列表订阅或 MCP Server。当前适配器不自动授予远端权限，也不隔离远端服务。离线验证参见[协议测试](tests/protocol.rs)。
+尚未覆盖早期握手、OAuth、input_required、列表订阅或服务端网络监听。当前适配器不自动授予远端权限，也不隔离远端服务。离线验证参见[协议测试](tests/protocol.rs)。
 
 ## Streamable HTTP
 
@@ -33,3 +33,15 @@ let agent = toma::Agent::builder("sales").isolated_tool("crm__count").build()?;
 ```
 
 只向模型展示宿主固定的描述。运行时核对隔离绑定和策略，输入通过本地校验后才启动新作业。每次在新管道上查询工具列表，名称和输入、输出 Schema 必须与宿主配置一致。即使 Schema 语义等价但 JSON 值不同也拒绝。只有匹配后才发送 tools/call。随后校验业务回复并回收作业。工具列表、日志和原始会话身份不传入模型。清理结果未知时不交付业务回复，也不自动重放。真实隔离仍由宿主后端提供，内存测试不能替代平台验证。
+
+## 进程内 MCP Server
+
+[Server](src/server.rs)提供与本仓库 Client 自测互通的 2026-07-28 工具子集。只处理宿主交付的 JSON 值，不开放端口、不启用 HTTP 或 stdio 服务，不提供身份认证。版本和范围仅对应本仓库的离线样本，尚未做外部一致性验证。
+
+- 初始目录为空。宿主为每个别名显式提供描述、Runtime 与 Agent。只公开别名、描述和固定输入输出 Schema。别名最多 61 字节，命名空间与双下划线拼接后总长最多 64 字节。最多 64 项，单页按别名升序返回。不公开内部工具列表、指令或运行历史。
+- 只接受带无符号整数 ID 的单条 JSON-RPC 2.0 请求，params._meta 中的 io.modelcontextprotocol/protocolVersion 必须等于 VERSION。tools/list 没有游标。tools/call 接受名称和仅包含 input 的参数对象，输入为非空白文本，最多 64 KiB。未知方法返回 -32601，非法参数、未授权别名和未知别名返回 -32602。外层格式错误、超限或缺少合法作用域直接返回 Rust 错误。
+- 成功结果通过 structuredContent.output 返回执行结果，同时保留文本内容。错误、撤权和超出编码字节上限的业务结果仅返回固定失败信息与 isError。紧凑 JSON 请求与响应上限均为 1 MiB。宿主仍须在反序列化前限制原始帧大小和深度。
+- 作用域来自经过认证的宿主参数，任何元数据都不能切换身份。导出授权在发现、调用、运行时动作与交付时检查。原 Runtime 规则、沙盒绑定、步数和输出契约继续生效。显式含 write_tools 的定义被拒绝。普通 Rust 工具仍是受信代码，导出前应审查全部依赖、读取权限和副作用。
+- 新增的 Server::client 绑定单个 Scope，拒绝其他身份调用其发现的工具。原 Client::new 仍由外部 Transport 管理凭证。两者都不能把一次发现当作持续授权。请求 ID 只关联回复，不做业务去重。调用发生后丢失回执或撤权不代表操作已经撤回，不能据此自动重发。
+
+运行 `cargo test --locked -p toma-mcp --test server` 验证[服务端边界](tests/server.rs)，运行 `cargo run --locked -p toma-mcp --example mcp-agent` 验证[真实客户端与本地服务端往返](../../../examples/mcp-agent/main.rs)。

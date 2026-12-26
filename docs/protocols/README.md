@@ -7,7 +7,7 @@
 | 边界 | 约定 | 验收反例 |
 | --- | --- | --- |
 | 原生 Rust | 强类型输入输出，注册时生成 Schema，运行前反序列化，业务服务用 Scope 鉴权 | 不允许模型提供身份覆盖宿主 |
-| [MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | Client 先接入 tools/list、tools/call，按服务限定命名空间，处理分页和变化。stdio 与 Streamable HTTP 分开实现。Server 后续只导出白名单 | 连接失败、协议版本不兼容、重复定义、isError 或错误关联 ID 不得当作成功 |
+| [MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | Client 先接入 tools/list、tools/call，按服务限定命名空间，处理分页和变化。stdio 与 Streamable HTTP 分开实现。[嵌入式 MCP Server](../../integrations/tools/mcp/README.md) 仅导出显式选择的 Agent，调用身份由宿主提供 | 连接失败、协议版本不兼容、重复定义、isError 或错误关联 ID 不得当作成功 |
 | [Agent Skills](https://agentskills.io/specification) | 先索引名称描述，再按需加载 SKILL.md 正文，最后读取 references、assets、scripts。外部目录固定版本并校验路径 | allowed-tools 不可自行授权，拒绝目录穿越，脚本独立经过策略和沙盒 |
 | [A2A](https://a2a-protocol.org/latest/specification/) | Adapter 转换 Agent Card、Message、Task、Artifact，支持发现、状态、取消和流式更新 | 对端声明身份不能替代端点认证，禁止透传内部凭证 |
 

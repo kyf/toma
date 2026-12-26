@@ -1,5 +1,7 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
+mod server;
+pub use server::Server;
 mod isolated;
 mod stdio;
 pub use isolated::IsolatedTool;
@@ -97,6 +99,7 @@ fn compile_schema(value: &Value) -> Result<jsonschema::Validator> {
 
 pub struct Client {
     transport: Box<dyn Transport>,
+    bound_scope: Option<Scope>,
     namespace: String,
     next: AtomicU64,
 }
@@ -107,11 +110,19 @@ fn valid_name(s: &str) -> bool {
 }
 impl Client {
     pub fn new(namespace: &str, transport: impl Transport + 'static) -> Result<Arc<Self>> {
+        Self::build(namespace, transport, None)
+    }
+    fn build(
+        namespace: &str,
+        transport: impl Transport + 'static,
+        bound_scope: Option<Scope>,
+    ) -> Result<Arc<Self>> {
         if !valid_name(namespace) {
             return Err(Error::Config("MCP namespace".into()));
         }
         Ok(Arc::new(Self {
             transport: Box::new(transport),
+            bound_scope,
             namespace: namespace.into(),
             next: AtomicU64::new(1),
         }))
@@ -192,7 +203,10 @@ impl DynTool for RemoteTool {
     fn spec(&self) -> Result<ToolSpec> {
         Ok(self.spec.clone())
     }
-    async fn call(&self, _scope: &Scope, args: Value) -> Result<Value> {
+    async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
+        if self.client.bound_scope.as_ref().is_some_and(|s| s != scope) {
+            return Err(Error::Denied);
+        }
         self.invoke(args).await
     }
 }

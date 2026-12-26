@@ -245,9 +245,15 @@
 - [五项 SDK 测试](../../crates/toma/tests/skill_reference.rs)覆盖文件与路径边界、版本替换、审批拒绝、跨作用域、撤权和未经授权的工具请求。[技能示例](../../examples/skill-agent/main.rs)验证模型输入带引用，系统指令不包含资料正文，工具列表为空。
 - `cargo test --locked -p toma --test skill_reference`、`cargo run --locked -p toma --example skill-agent` 和 `bash scripts/check.sh` 通过。工作区 285 项测试、十八个离线示例、CLI、文档与静态检查通过。依赖宿主保护只读目录、核实版本与信任来源。
 
+## 2026-12-26 · MCP Server 显式导出与进程内往返
+
+- [dec2a53 的推送检查](https://github.com/kyf/toma/actions/runs/51867652086)通过。新增[嵌入式 MCP Server](../../integrations/tools/mcp/src/server.rs) 的 tools/list、tools/call 子集。只公开宿主选择的 Agent 别名和说明，调用绑定受信身份，复用 Runtime 策略与输出校验。撤权后不交付结果。显式含 write_tools 的定义不接受导出。
+- [六项服务端测试](../../integrations/tools/mcp/tests/server.rs)覆盖作用域替换、发现后撤权、交付前撤权、参数与版本错误、限额、策略失败、超长结果及脱敏。[离线示例](../../examples/mcp-agent/README.md)已从手写响应改为 Client 和 Server 往返，实际返回 pong。
+- `cargo test --locked -p toma-mcp` 的 28 项测试、`cargo run --locked -p toma-mcp --example mcp-agent` 和 `bash scripts/check.sh` 通过。工作区 291 项测试、十八个离线示例、CLI、静态检查与文档通过。当前只验证本仓库的进程内协议子集，未开放外部监听或部署通用 Server。
+
 ## 下一个可独立验收的增量
 
-1. 在 MCP 适配器增加显式导出的嵌入式服务端。复用 Runtime 策略与能力检查，验证已认证作用域、撤权、错误脱敏及与本仓库 Client 的离线往返。
+1. 实现固定 Workflow 的首个受控执行路径。复用 Strategy 和 Runtime，验证顺序、条件分支、模型无法跳过必经节点、工具权限与预算，不自动执行需要审批的写入。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

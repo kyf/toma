@@ -1,24 +1,8 @@
-use serde_json::{Value, json};
-use toma::{Action, Agent, Error, Result, Runtime, Scope, Strategy, ToolCall, Turn, async_trait};
-use toma_mcp::{Client, Transport};
-use toma_mock::Echo;
-
-struct LocalFixture;
-#[async_trait]
-impl Transport for LocalFixture {
-    async fn exchange(&self, request: Value) -> Result<Value> {
-        let result = match request["method"].as_str() {
-            Some("tools/list") => {
-                json!({"resultType":"complete","tools":[{"name":"ping","inputSchema":{"type":"object"}}]})
-            }
-            Some("tools/call") if request["params"]["name"] == "ping" => {
-                json!({"resultType":"complete","content":[{"type":"text","text":"pong"}]})
-            }
-            _ => return Err(Error::Protocol),
-        };
-        Ok(json!({"jsonrpc":"2.0","id":request["id"],"result":result}))
-    }
-}
+use serde_json::json;
+use std::sync::Arc;
+use toma::{Action, Agent, Error, Reply, Result, Runtime, Scope, Strategy, ToolCall, Turn};
+use toma_mcp::Server;
+use toma_mock::{Echo, Scripted};
 
 struct Ping;
 impl Strategy for Ping {
@@ -27,7 +11,7 @@ impl Strategy for Ping {
             Some(Turn::User(_)) => Ok(Action::CallTool(ToolCall {
                 id: "p".into(),
                 name: "local__ping".into(),
-                arguments: json!({}),
+                arguments: json!({"input":"ping"}),
             })),
             Some(Turn::ToolResult { output, .. }) => {
                 Ok(Action::Complete(output["content"][0]["text"].clone()))
@@ -39,13 +23,22 @@ impl Strategy for Ping {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
-    let client = Client::new("local", LocalFixture)?;
+    let scope = Scope::new("demo", "user", "s")?;
+    let expected = scope.clone();
+    let server = Arc::new(
+        Server::new(move |who, name| who == &expected && name == "ping").export(
+            "ping",
+            "Reply to a ping",
+            Runtime::new(Scripted(vec![Reply::Final(json!("pong"))])),
+            Agent::builder("responder").build()?,
+        )?,
+    );
+    let client = server.client("local", scope.clone())?;
     let tool = client.discover().await?.pop().ok_or(Error::Protocol)?;
     let agent = Agent::builder("ping")
         .tool("local__ping")
         .strategy(Ping)
         .build()?;
-    let scope = Scope::new("demo", "user", "s")?;
     let report = Runtime::new(Echo)
         .tool(tool)?
         .run(&agent, &scope, "ping")

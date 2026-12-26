@@ -12,6 +12,7 @@ workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 jsonschema.workspace = true
 toma-core.workspace = true
+toma-runtime.workspace = true
 toma-sandbox.workspace = true
 toma-tool.workspace = true
 async-trait.workspace = true

@@ -10,7 +10,7 @@
 | 运行 | 临时 Run、默认 ToolLoop 逐动作恢复与最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、步骤上限、超时、取消、元数据事件、带背压的流式预览、Linux 同机跨进程实例配额 | 完整多步恢复、跨主机配额 |
 | 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、输出上限 | 真实服务联调、多模态、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、工具 ID 对应、WriteTool 申请与审批、循环内挂起、审批、独占写入、凭证核对与状态回传 | 批量审批 |
-| 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 子集 | 脚本、真实服务联调、MCP Server |
+| 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出 | 脚本、真实服务联调、服务端网络传输 |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、地址复用隔离、受控子实例、长期实例持久收件、进程内和本机 Unix 跨进程唤醒 | 持久发件与离线重投、委派、移交、订阅、Team 与 A2A |
 | 数据与治理 | 进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop 和长期实例的内存与 SQLite 检查点、授权知识片段与版本引用、宿主审核的持久事实记忆 | 外部知识索引、多类型记忆管理、追踪、计费、评估套件 |
@@ -65,7 +65,8 @@
 - [x] [经审核的事实记忆](../../examples/lesson-memory/README.md)支持内存和 SQLite。验证纠正、撤权、到期、删除和过期请求拒绝。
 - [x] [多来源上下文裁剪](../../crates/toma/tests/evidence.rs)优先保留问题，再按 JSON 字节数选择知识和记忆，验证交付前变更与引用边界。
 - [x] [Skill 参考资料接入](../../examples/skill-agent/README.md)经宿主审查后作为授权知识片段使用，验证版本、引用、目录边界和权限隔离。
-- [ ] 实现 Workflow。提供 MCP Server 显式导出、HTTP 工具和可选模型适配器。
+- [x] [嵌入式 MCP Server](../../integrations/tools/mcp/tests/server.rs)显式导出 Agent，验证作用域、参数、策略、撤权、错误脱敏和本仓库客户端往返。
+- [ ] 实现 Workflow、HTTP 工具和可选模型适配器。
 - [ ] 使用销售、教育、编程场景验证。证据包括引用来源、审批清单、评分结果、隔离工作区与交付物。建立评估基线。
 
 ## M4 · 团队协作

@@ -649,3 +649,22 @@ let hits = knowledge.search(&scope, "support", "pending", 1, 256)?;
 - 登记许可和使用许可分别检查。KnowledgeBase 仍须在检索及交付时核对当前权限。可用第 35 节的 EvidenceRequest 控制字节上限。资料作为数据处理，既不拼入系统指令，也不执行脚本或额外开放工具。宿主须检查原文本身是否包含私密信息或不受信指令。
 
 运行 `cargo run --locked -p toma --example skill-agent` 查看[完整示例](../../examples/skill-agent/main.rs)。运行 `cargo test --locked -p toma --test skill_reference` 验证[未授权工具、撤权、内容替换与资源边界](../../crates/toma/tests/skill_reference.rs)。
+
+## 37. 通过嵌入式 MCP 显式导出一个 Agent
+
+需要让另一个受信调用方按工具协议使用某个 Agent 时，先审查其模型、工具和输出范围，准备专用 Runtime。以下代码假定宿主已经认证 scope，并提供持续检查当前身份与公开别名的 authorize 回调。
+
+```rust
+let server = std::sync::Arc::new(
+    toma_mcp::Server::new(authorize)
+        .export("lookup", "Look up an authorized ticket", runtime, agent)?,
+);
+let client = server.client("support", scope.clone())?;
+let available = client.discover().await?;
+```
+
+1. 列表按权限过滤。调用方仍须显式选择 support__lookup，核对输入输出 Schema，注册并配置 Agent 的工具白名单。不要跨主体复用已发现的工具目录。服务端不自动公开 Runtime 中的任何其他工具。
+2. 服务端授权回调接收 Scope 和公开别名，必须快速且可重复调用。每次调用执行独立的 Runtime::run，保留原策略检查。服务端没有自动继承调用方的实例名额、共享预算、父任务或取消树。应在两端分别配置资源限制，避免相互递归导出。
+3. Server::handle 仅供受信宿主在独立认证和限制输入帧后使用。当前未提供外部监听、OAuth、可靠重试或通用 Toma Server 部署。状态不明时不要根据请求 ID 重新执行副作用。
+
+参见[离线往返示例](../../examples/mcp-agent/README.md)和[协议限制](../../integrations/tools/mcp/README.md)。
