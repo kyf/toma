@@ -39,7 +39,7 @@ fn final_candidate(state: &LoopState) -> Result<&Value> {
 impl AgentInstance<'_> {
     async fn loop_plan(&self, store: &dyn LoopStore) -> Result<LoopPlan> {
         let template = self.control.lineage.last().ok_or(Error::Denied)?;
-        let manifest = template.manifest()?;
+        let manifest = template.loop_manifest()?;
         if store.load_template(&template.id).await?.as_ref() != Some(&manifest) {
             return Err(Error::Denied);
         }
@@ -406,7 +406,8 @@ impl InstancePool<'_> {
         let id = &reviewed.plan().template;
         let template = self.templates.get(id).ok_or(Error::Denied)?;
         let allowed = || (template.allowed)(key.scope(), None);
-        if !allowed() || store.load_template(id).await?.as_ref() != Some(&template.manifest()?) {
+        if !allowed() || store.load_template(id).await?.as_ref() != Some(&template.loop_manifest()?)
+        {
             return Err(Error::Denied);
         }
         let current = store.load_loop(key).await?.ok_or(Error::Denied)?;

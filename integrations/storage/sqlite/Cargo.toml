@@ -59,3 +59,7 @@ path = "../../../examples/audit-archive/main.rs"
 [[example]]
 name = "lesson-memory"
 path = "../../../examples/lesson-memory/main.rs"
+
+[[example]]
+name = "pinned-workflow"
+path = "../../../examples/pinned-workflow/main.rs"

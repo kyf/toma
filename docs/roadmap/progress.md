@@ -263,9 +263,15 @@
 - [11 项离线测试](../../integrations/tools/http/tests/lookup.rs)连续 40 轮通过。覆盖参数、租户与身份、固定请求、跨块 UTF-8、分块超限、断流、撤权、响应关联、超时、错误脱敏及写入与隔离边界。[示例](../../examples/http-lookup/README.md)只向有权主体返回订单状态。
 - `cargo test --locked -p toma-http`、`cargo run --locked -p toma-http --example http-lookup` 与 `bash scripts/check.sh` 通过。工作区 313 项测试、二十个离线示例、CLI、静态检查及文档通过。验证使用内存传输，真实 TLS 和业务服务未联调。宿主须确认端点的只读语义和网络范围。
 
+## 2026-12-26 · 固定 Workflow 的模板版本与恢复
+
+- [3ebb501 的推送检查](https://github.com/kyf/toma/actions/runs/51919738034)通过。[AgentTemplate](../../crates/toma-runtime/src/instance/template.rs) 通过 with_workflow 显式绑定受信流程，核对所有分支的工具权限。格式 2 保存完整计划，恢复时由宿主提供期望流程，重新编码逐字节比对后才验收定义、子模板和当前权限。保留格式 1 与普通自定义策略的原行为。
+- [六项工作流模板测试](../../integrations/storage/sqlite/tests/templates/workflow.rs)连续 30 轮通过。覆盖内存与 SQLite、分支变更、错误版本、超限、损坏、只写工具、重开后重新授权，以及误用 ToolLoop 检查点的拒绝。[工单示例](../../examples/pinned-workflow/README.md)重开 SQLite 后按原计划处理排队事件，消耗全部三个动作步骤。
+- `cargo test --locked -p toma-storage-sqlite --test templates` 的 13 项、`cargo run --locked -p toma-storage-sqlite --example pinned-workflow` 与 `bash scripts/check.sh` 通过。工作区 319 项测试、二十一个离线示例、CLI、静态检查及文档通过。这里只恢复模板与轮次间状态，不能恢复执行到一半的工作流。
+
 ## 下一个可独立验收的增量
 
-1. 为固定 Workflow 提供显式版本绑定和持久化模板验收。核对重启后流程一致、错误版本和普通 ToolLoop 混用均被拒绝，保留任意自定义策略的默认拒绝。
+1. 为固定 Workflow 设计并实现独立的逐动作检查点。先验证纯查询流程的步骤领取、工具调用与结果关联、崩溃后不重放、重启后权限及剩余预算复核，保留 ToolLoop 原有格式和审批边界。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

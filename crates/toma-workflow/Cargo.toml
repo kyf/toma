@@ -11,4 +11,5 @@ workspace = true
 [dependencies]
 toma-core.workspace = true
 toma-engine.workspace = true
+serde.workspace = true
 serde_json.workspace = true

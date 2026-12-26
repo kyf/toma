@@ -15,6 +15,7 @@ toma-storage.workspace = true
 toma-scheduler.workspace = true
 toma-observability.workspace = true
 toma-engine.workspace = true
+toma-workflow.workspace = true
 toma-tool.workspace = true
 toma-model.workspace = true
 toma-policy.workspace = true

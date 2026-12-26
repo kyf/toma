@@ -2200,6 +2200,7 @@ dependencies = [
  "toma-skill",
  "toma-storage",
  "toma-tool",
+ "toma-workflow",
  "toml",
 ]
 
@@ -2302,6 +2303,7 @@ dependencies = [
 name = "toma-workflow"
 version = "0.1.0-dev"
 dependencies = [
+ "serde",
  "serde_json",
  "toma-core",
  "toma-engine",

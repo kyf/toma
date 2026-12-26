@@ -33,6 +33,7 @@ pub struct AgentTemplate {
     agent: Agent,
     allowed: Box<Authorizer>,
     children: HashSet<TemplateId>,
+    workflow: Option<Arc<toma_workflow::Workflow>>,
 }
 
 impl AgentTemplate {
@@ -47,6 +48,7 @@ impl AgentTemplate {
             agent,
             allowed: Box::new(allowed),
             children: HashSet::new(),
+            workflow: None,
         })
     }
     pub fn allow_child(mut self, name: &str, version: &str) -> Result<Self> {

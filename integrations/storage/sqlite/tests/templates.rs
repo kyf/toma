@@ -397,3 +397,6 @@ async fn well_formed_records_still_require_current_host_approval_of_all_fields_a
     }
     Ok(())
 }
+
+#[path = "templates/workflow.rs"]
+mod workflow;

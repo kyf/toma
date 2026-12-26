@@ -369,6 +369,8 @@ let pool = pool.register(template)?;
 - 模板包含指令原文，禁止放入密钥与客户数据。使用 `strategy(...)` 显式绑定的 Rust 策略无法从声明恢复，pin 返回 Config。模型、工具、沙盒、策略、授权回调和账户需要宿主单独配置。存储中的能力名不会自动安装或授权实现。
 - 普通 `InstancePool::register` 仍可用于仅在内存组装的模板。需要版本保护的应用应从首次注册起显式 pin，在每次重启后通过 restore 装载已批准版本。
 
+固定流程使用 `AgentTemplate::new(agent, version, allowed)?.with_workflow(plan)?`。首次显式调用 `pin`，重启后通过 `AgentTemplate::restore_workflow(&store, &id, expected_plan, accept, allowed).await?` 复核整份流程。模板内的固定参数也会写入存储。参见[重开数据库后处理工单](../../examples/pinned-workflow/README.md)。
+
 运行 `cargo test --locked -p toma-storage-sqlite --test templates` 复现[模板契约、并发登记和撤权测试](../../integrations/storage/sqlite/tests/templates.rs)。
 
 ## 23. 在模型回复和工具执行之间暂停

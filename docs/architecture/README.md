@@ -28,7 +28,7 @@ flowchart TD
 | --- | --- | --- |
 | toma | Builder、强类型入口、统一导出 | runtime 和各公共接口 |
 | core | 基础契约、错误、事件、标识 | 基础序列化等通用库 |
-| runtime | 运行状态机、检查、动作调度、[实例名额准入](../../crates/toma-runtime/src/instance.rs) | engine 和能力接口 |
+| runtime | 运行状态机、检查、动作调度、[实例名额准入](../../crates/toma-runtime/src/instance.rs) | engine、workflow 和能力接口 |
 | engine | 决策策略、单轮或多步推理 | core |
 | model | 请求、响应、流、能力协商 | core |
 | capability | 目录、来源、去重、可见性 | tool、skill、core |
@@ -55,6 +55,8 @@ flowchart TD
 [TemplateStore](../../crates/toma-storage/src/template.rs)使用名称和版本在一份宿主目录中定位不可变声明。内存与 SQLite 只负责有界字节的原子登记和按键读取。[Runtime](../../crates/toma-runtime/src/instance/template.rs)负责格式、完整字段、身份及子模板清单检查。持久化模板和长期实例快照各自独立，前者包含业务指令和能力别名，后者按作用域记录实例身份、历史和模板引用。
 
 恢复模板时，宿主先验收定义和可委派的子模板，再绑定当前的实例授权函数。实例创建和动作执行仍检查当前主体与祖先授权。工具、模型实现、密钥和函数闭包不从存储加载。宿主必须固定这些外部绑定的版本，并在更新后重新验收。[长期实例示例](../../examples/sleeping-instance/README.md)演示如何在重建运行时后继续处理收件。
+
+[工作流模板](../../examples/pinned-workflow/README.md)使用独立的格式 2 记录完整计划。宿主提供受信流程，Runtime 用它和验证过的定义重新编码，比对存储字节后才调用宿主验收函数。默认 ToolLoop 仍使用格式 1。两种模板不能相互恢复，只有默认 ToolLoop 可创建逐动作检查点。
 
 ## 模型请求与额度
 

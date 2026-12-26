@@ -4,6 +4,7 @@ use toma_core::{Action, Error, Reply, Result, ToolCall, Turn};
 use toma_engine::Strategy;
 
 /// Tool arguments are data, never a tool name or an authorization decision.
+#[derive(serde::Serialize)]
 pub enum WorkflowInput {
     /// The last completed step's value, or the user's string at the start.
     Previous,
@@ -13,6 +14,7 @@ pub enum WorkflowInput {
 
 /// Both arms rejoin the enclosing sequence. The last value is proposed for
 /// completion only after all required steps, including the common tail.
+#[derive(serde::Serialize)]
 pub enum WorkflowStep {
     /// Accept a value only. A model tool request fails the workflow.
     Model,
@@ -30,11 +32,30 @@ pub enum WorkflowStep {
 
 /// An immutable strategy shared by independent runs. Progress is derived from
 /// the current exchange, never from a shared program counter or a model directive.
+#[derive(serde::Serialize)]
 pub struct Workflow {
     steps: Vec<WorkflowStep>,
 }
 
 impl Workflow {
+    /// Inspect all tool references, including branches not taken by the current run.
+    pub fn tools_allowed(&self, allowed: impl Fn(&str) -> bool) -> bool {
+        let mut pending = self.steps.iter().collect::<Vec<_>>();
+        while let Some(step) = pending.pop() {
+            match step {
+                WorkflowStep::Tool { name, .. } if !allowed(name) => return false,
+                WorkflowStep::Branch {
+                    if_true, if_false, ..
+                } => {
+                    pending.extend(if_true);
+                    pending.extend(if_false);
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// At most 128 nodes in total, eight nested branches and one model per
     /// path. This preserves the runtime's current whole-exchange budget format.
     pub fn new(steps: Vec<WorkflowStep>) -> Result<Self> {
