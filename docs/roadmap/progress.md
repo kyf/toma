@@ -257,9 +257,15 @@
 - [11 项专项测试](../../crates/toma/tests/workflow.rs)连续执行 100 轮通过，包含伪造关联、跳步请求、权限回收、隔离不匹配、只写工具、预览、并发复用、步骤及上下文限制。用 `cargo test --locked -p toma --test workflow` 复验。[订单分流示例](../../examples/fixed-workflow/README.md)在两条分支分别用四步返回复核与常规处理建议，没有写入。
 - `cargo run --locked -p toma --example fixed-workflow` 和 `bash scripts/check.sh` 通过。工作区 302 项测试、十九个离线示例、CLI、静态检查及文档通过。首版为 Rust SDK 内存策略，每条路径至多一个模型节点。持久化、流程内审批和中断恢复尚未支持。
 
+## 2026-12-26 · 固定地址的只读 HTTP 工具
+
+- [35161c6 的推送检查](https://github.com/kyf/toma/actions/runs/51918582716)通过。新增可选 [toma-http](../../integrations/tools/http/README.md)，按记录授权后向宿主指定的 HTTPS 接口查询。只允许单一 id 参数，拒绝跳转、错误类型和过大响应。宿主检查记录归属并明确筛选交付字段，交付前重新检查权限。
+- [11 项离线测试](../../integrations/tools/http/tests/lookup.rs)连续 40 轮通过。覆盖参数、租户与身份、固定请求、跨块 UTF-8、分块超限、断流、撤权、响应关联、超时、错误脱敏及写入与隔离边界。[示例](../../examples/http-lookup/README.md)只向有权主体返回订单状态。
+- `cargo test --locked -p toma-http`、`cargo run --locked -p toma-http --example http-lookup` 与 `bash scripts/check.sh` 通过。工作区 313 项测试、二十个离线示例、CLI、静态检查及文档通过。验证使用内存传输，真实 TLS 和业务服务未联调。宿主须确认端点的只读语义和网络范围。
+
 ## 下一个可独立验收的增量
 
-1. 接入宿主固定目标的只读 HTTP 工具。先用离线传输样本和 Runtime 验证参数与响应契约、身份授权、请求和响应上限、重定向拒绝及错误脱敏。禁止模型选择地址、注入认证信息或绕过写入审批。
+1. 为固定 Workflow 提供显式版本绑定和持久化模板验收。核对重启后流程一致、错误版本和普通 ToolLoop 混用均被拒绝，保留任意自定义策略的默认拒绝。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

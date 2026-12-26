@@ -2054,6 +2054,25 @@ name = "toma-eval"
 version = "0.1.0-dev"
 
 [[package]]
+name = "toma-http"
+version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "http",
+ "http-body",
+ "http-body-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toma",
+ "toma-core",
+ "toma-mock",
+ "toma-tool",
+]
+
+[[package]]
 name = "toma-knowledge"
 version = "0.1.0-dev"
 dependencies = [

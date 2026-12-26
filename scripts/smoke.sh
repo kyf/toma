@@ -26,6 +26,7 @@ check_example toma-storage-sqlite event-worker 'processed=1 status=Completed rev
 check_example toma-storage-sqlite audit-archive 'complete=true expired=true remaining=0'
 check_example toma-storage-sqlite model-budget $'reserved=2 tokens_left=0 cost_left=0\nactual_tokens=8 actual_cost=28 overdrawn=true'
 check_example toma-storage-sqlite sales-assistant $'WaitingApproval\nCompleted order-1\nCompleted order-1'
+check_example toma-http http-lookup $'sales {"state":"shipped"}\nguest denied'
 check_example toma-mcp mcp-agent '"pong"'
 check_example toma-wasmtime sandbox-agent '42'
 result="$(cargo run --locked --quiet -p toma-cli -- run examples/hello-agent/agent.toml hello)"
