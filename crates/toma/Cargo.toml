@@ -49,6 +49,10 @@ name = "skill-agent"
 path = "../../examples/skill-agent/main.rs"
 
 [[example]]
+name = "team-delegation"
+path = "../../examples/team-delegation/main.rs"
+
+[[example]]
 name = "multi-agent"
 path = "../../examples/multi-agent/main.rs"
 

@@ -6,9 +6,10 @@ mod meter;
 use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
-    AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, EventWorker,
-    InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval, LoopReport,
-    QueuedEvent, QueuedPage, TemplateId, WakeReport, WorkflowApproval, WorkflowReport,
+    AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, DelegatedResult,
+    EventWorker, InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval,
+    LoopReport, QueuedEvent, QueuedPage, TaskStatus, Team, TemplateId, WakeReport,
+    WorkflowApproval, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
@@ -164,6 +165,9 @@ impl Journal<'_> {
     }
 
     fn check_wait(&self, cancel: &Cancellation, deadline: tokio::time::Instant) -> Result<()> {
+        if let Some(control) = self.control {
+            control.check_task()?;
+        }
         if cancel.is_cancelled() || self.previews.is_some_and(Sender::is_closed) {
             return Err(Error::Cancelled);
         }
@@ -398,6 +402,12 @@ impl Runtime {
             tokio::select! {
                 biased;
                 _=cancel.cancelled()=>Err(Error::Cancelled),
+                _=async {
+                    match control {
+                        Some(control) => control.task_cancelled().await,
+                        None => std::future::pending().await,
+                    }
+                }=>Err(Error::Cancelled),
                 _=stream::disconnected(previews)=>Err(Error::Cancelled),
                 _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
                 result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,

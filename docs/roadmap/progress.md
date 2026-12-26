@@ -293,9 +293,15 @@
 - [六个离线样本](../../examples/domain-eval/README.md)覆盖审批与越权拒绝、当前及过期引用、无导入的 WASM 交付与 fuel 超限。二进制独立运行 20 轮，每轮 6 项通过，9 个步骤，越权成功和重复写入均为 0。耗时单独记录，仅作本机观察。
 - `cargo test --locked -p toma-eval` 的 5 项、`cargo run --locked -p toma-wasmtime --example domain-eval` 与 `bash scripts/check.sh` 通过。工作区 362 项测试、25 个离线示例、CLI、静态检查和文档通过。尚未使用真实业务数据、付费模型和文件工作区。
 
+## 2026-12-27 · 管理实例与本地 Team
+
+- [8478dfa 的推送检查](https://github.com/kyf/toma/actions/runs/51973305039)通过。管理实例通过 [into_team](../../crates/toma-runtime/src/instance/team.rs) 绑定一个有界任务表。运行时使用原模板和父子授权执行，按任务 ID 关联结果。验收、取消、过期与中断不会释放原 ID，退出后回收并发名额。
+- [11 项 Team 测试](../../crates/toma/tests/team.rs)单独通过，再以 1、3、5、7 个测试线程轮换运行 30 轮。双线程同时委派只调用一次模型，覆盖父子取消、撤权、超时、迟到回调、跨租户拒绝与已预留额度不重复消费。
+- [双成员汇总](../../examples/team-delegation/README.md)和 `bash scripts/check.sh` 通过。工作区 373 项测试、26 个示例、CLI、静态检查和文档通过。团队账本只在进程内有效，不提供跨进程幂等。
+
 ## 下一个可独立验收的增量
 
-1. 补齐本地 Team 的任务委派、关联和取消。复用真实父子实例的授权、祖先链和步骤额度，验证竞争、超时、迟到结果、重复任务、跨作用域及撤权。
+1. 实现进程内双向确认移交与主题发布订阅。验证单一处理权、地址重绑、过期、竞争、订阅积压、退订和授权回收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

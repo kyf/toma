@@ -4,6 +4,8 @@ mod discovery;
 mod durable;
 mod resumable;
 pub use resumable::{LoopApproval, LoopReport, WorkflowApproval, WorkflowReport};
+mod team;
+pub use team::{DelegatedResult, TaskStatus, Team};
 mod template;
 mod worker;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
@@ -97,23 +99,29 @@ struct Tree {
 pub(super) struct Control<'a> {
     tree: Arc<Tree>,
     lineage: Vec<&'a AgentTemplate>,
+    task: Option<toma_coordination::TaskSignal>,
 }
 
 impl Control<'_> {
     /// Revalidate an already charged action without reserving a second step.
     pub(super) fn check_active(&self, scope: &Scope) -> Result<()> {
-        if self.tree.cancel.is_cancelled() {
-            return Err(Error::Cancelled);
-        }
-        if Instant::now() >= self.tree.deadline {
-            return Err(Error::Timeout);
-        }
+        self.check_time_and_cancellation()?;
         let mut parent = None;
         for template in &self.lineage {
             if !(template.allowed)(scope, parent) {
                 return Err(Error::Denied);
             }
             parent = Some(&template.id);
+        }
+        self.check_time_and_cancellation()
+    }
+    fn check_time_and_cancellation(&self) -> Result<()> {
+        self.check_task()?;
+        if self.tree.cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if Instant::now() >= self.tree.deadline {
+            return Err(Error::Timeout);
         }
         Ok(())
     }
@@ -133,7 +141,18 @@ impl Control<'_> {
         Ok(())
     }
     pub(super) fn deadline(&self) -> Instant {
-        self.tree.deadline
+        self.task
+            .as_ref()
+            .map_or(self.tree.deadline, |t| self.tree.deadline.min(t.deadline()))
+    }
+    pub(super) fn check_task(&self) -> Result<()> {
+        self.task.as_ref().map_or(Ok(()), |task| task.check())
+    }
+    pub(super) async fn task_cancelled(&self) {
+        match &self.task {
+            Some(task) => task.cancelled().await,
+            None => std::future::pending().await,
+        }
     }
 }
 
@@ -229,6 +248,7 @@ impl<'r> InstancePool<'r> {
             Control {
                 tree,
                 lineage: Vec::new(),
+                task: None,
             },
         )
     }
@@ -318,6 +338,7 @@ impl AgentInstance<'_> {
             Control {
                 tree: self.control.tree.clone(),
                 lineage: self.control.lineage.clone(),
+                task: self.control.task.clone(),
             },
         )
     }

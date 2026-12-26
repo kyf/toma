@@ -5,5 +5,9 @@ edition.workspace = true
 publish.workspace = true
 description = "协调团队、委派、移交和根任务预算。"
 
+[dependencies]
+toma-core.workspace = true
+tokio.workspace = true
+
 [lints]
 workspace = true

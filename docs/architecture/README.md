@@ -37,11 +37,11 @@ flowchart TD
 | context | [多来源输入组装和授权复核](../../crates/toma-context/src/evidence.rs)、历史裁剪和请求预算 | model、memory、knowledge |
 | memory | [记忆读写授权、修订、过期与删除](../../crates/toma-memory/src/lib.rs) | core、storage |
 | knowledge | [按作用域和用途过滤、版本化片段与引用核验](../../crates/toma-knowledge/src/lib.rs) | core |
-| workflow | [固定节点、条件与共同后续步骤](../../examples/fixed-workflow/README.md)，流程内人工关口待实现 | engine、core |
+| workflow | [固定节点、条件与共同后续步骤](../../examples/fixed-workflow/README.md)，[写入审批](../../examples/write-workflow/README.md)与[交付审批](../../examples/reviewed-workflow/README.md) | engine、core |
 | policy | 授权、拒绝、审批、改参后复审 | core |
 | sandbox | 隔离后端、资源上限与清理契约 | core |
 | communication | 地址、信封、Mailbox、Transport | core |
-| coordination | Team、委派、移交、汇总与取消 | communication、core |
+| coordination | [团队委派、去重、汇总与取消](../../examples/team-delegation/README.md)，移交待实现 | communication、core |
 | storage | 快照、事件、收发箱、[模型额度预留与宿主核对](../../crates/toma-storage/src/budget.rs)和版本比较 | core |
 | scheduler | [进程内事件唤醒](../../examples/event-worker/README.md)，[本机跨进程适配器](../../integrations/communication/local/README.md)驱动同一消费者，定时触发待实现 | core、storage |
 | observability | [运行事件脱敏与关联](../../crates/toma-observability/src/audit.rs)，[独立 SQLite 归档](../../integrations/storage/sqlite/src/audit.rs)，跨服务追踪和供应商账单自动采集待实现 | core |

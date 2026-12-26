@@ -2033,6 +2033,10 @@ dependencies = [
 [[package]]
 name = "toma-coordination"
 version = "0.1.0-dev"
+dependencies = [
+ "tokio",
+ "toma-core",
+]
 
 [[package]]
 name = "toma-core"
@@ -2195,6 +2199,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "toma-context",
+ "toma-coordination",
  "toma-core",
  "toma-engine",
  "toma-model",
