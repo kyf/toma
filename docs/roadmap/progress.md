@@ -269,9 +269,15 @@
 - [六项工作流模板测试](../../integrations/storage/sqlite/tests/templates/workflow.rs)连续 30 轮通过。覆盖内存与 SQLite、分支变更、错误版本、超限、损坏、只写工具、重开后重新授权，以及误用 ToolLoop 检查点的拒绝。[工单示例](../../examples/pinned-workflow/README.md)重开 SQLite 后按原计划处理排队事件，消耗全部三个动作步骤。
 - `cargo test --locked -p toma-storage-sqlite --test templates` 的 13 项、`cargo run --locked -p toma-storage-sqlite --example pinned-workflow` 与 `bash scripts/check.sh` 通过。工作区 319 项测试、二十一个离线示例、CLI、静态检查及文档通过。这里只恢复模板与轮次间状态，不能恢复执行到一半的工作流。
 
+## 2026-12-26 · 只读固定流程逐动作恢复
+
+- [630235b 的推送检查](https://github.com/kyf/toma/actions/runs/51920345941)通过。新增[独立检查点协议](../architecture/workflow.md)，在内存与 SQLite 比较完整旧快照并先领取再分派。工具调用及结果占一个动作，重启按原计划核对分支、参数、权限、预算和沙盒绑定。已完成的结果经当前策略和输出契约验收后可重新交付。保留 ToolLoop 原有格式。
+- [17 项专项测试](../../integrations/storage/sqlite/tests/workflows.rs)在 1、3、5、7 个测试线程间轮换，连续 30 轮通过。双连接争用只调用一次。四处子进程退出覆盖创建、工具完成但未提交、结果已提交和交付前中断。补测发现复核时相同前缀不能证明整份计划一致，已改为核对原绑定的完整模板。未知结果只能核对后终结，不能自动重放。
+- `cargo test --locked -p toma-storage-sqlite --test workflows`、[重启示例](../../examples/resumable-workflow/README.md)和 `bash scripts/check.sh` 通过。工作区 336 项测试、二十二个离线示例、CLI、静态检查与文档通过。此增量只接收只读模板，未增加写入权限。
+
 ## 下一个可独立验收的增量
 
-1. 为固定 Workflow 设计并实现独立的逐动作检查点。先验证纯查询流程的步骤领取、工具调用与结果关联、崩溃后不重放、重启后权限及剩余预算复核，保留 ToolLoop 原有格式和审批边界。
+1. 为只读 Workflow 增加显式人工验收节点，先验证最终候选的挂起、绑定原快照的审核、撤权与重启、拒绝后禁止交付。业务写入继续使用既有写入审批协议。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

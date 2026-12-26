@@ -16,4 +16,4 @@
 
 默认 ToolLoop 使用格式 1，固定 Workflow 使用格式 2，二者的恢复入口不能互换。普通 `strategy(...)` 仍用于内存执行。固定参数会原样持久化，禁止写入密钥或客户数据。
 
-本例恢复了轮次间的实例与待处理事件。正在执行的 Workflow 暂不支持逐动作恢复，不能通过 ToolLoop 检查点接管。若运行中断，遵循原有的[长期实例处理约定](../sleeping-instance/README.md)。[模板专项测试](../../integrations/storage/sqlite/tests/templates/workflow.rs)覆盖重新授权、版本冲突、损坏记录和混用拒绝。
+本例恢复了轮次间的实例与待处理事件。需要在单次输入的动作之间暂停，使用[只读固定流程的动作检查点](../resumable-workflow/README.md)。本例的事件唤醒不会自动开启它，若运行中断，遵循原有的[长期实例处理约定](../sleeping-instance/README.md)。[模板专项测试](../../integrations/storage/sqlite/tests/templates/workflow.rs)覆盖重新授权、版本冲突、损坏记录和混用拒绝。

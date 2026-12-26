@@ -50,10 +50,19 @@ impl AgentTemplate {
         store.pin_template(&self.id, bytes).await
     }
 
-    /// The action checkpoint format currently understands only ToolLoop.
+    /// Only the default strategy can bind a ToolLoop checkpoint.
     pub(super) fn loop_manifest(&self) -> Result<TemplateBytes> {
         if self.agent.strategy.is_some() {
             return Err(Error::Config("action checkpoints require ToolLoop".into()));
+        }
+        self.pinned_bytes()
+    }
+
+    pub(super) fn workflow_manifest(&self) -> Result<TemplateBytes> {
+        if self.workflow.is_none() || !self.agent.definition().write_tools.is_empty() {
+            return Err(Error::Config(
+                "expected an explicitly bound read-only workflow".into(),
+            ));
         }
         self.pinned_bytes()
     }

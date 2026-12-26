@@ -1,0 +1,318 @@
+//! One fixed-workflow action per durable claim. A tool request and its
+//! correlated result are stored together, unlike the model-led ToolLoop.
+use super::{
+    AgentInstance, Cancellation, InstancePool, LoopReport, Progress, SegmentOptions, TemplateId,
+    now_ms,
+};
+use serde_json::Value;
+use toma_core::{Action, ActionKind, Error, EventKind, Reply, Result, Scope, Turn};
+use toma_storage::{RunKey, WorkflowChange, WorkflowPhase, WorkflowState, WorkflowStore};
+
+struct BoundWorkflow<'a> {
+    root: AgentInstance<'a>,
+    state: WorkflowState,
+    action: Action,
+    max_steps: u32,
+    expires_at_ms: u64,
+}
+
+// A late, mismatched or lost acknowledgement cannot confer dispatch rights.
+async fn commit(
+    store: &dyn WorkflowStore,
+    key: &RunKey,
+    old: Option<&WorkflowState>,
+    change: WorkflowChange,
+) -> Result<WorkflowState> {
+    let expected = WorkflowState::advance(key, old, old, change.clone())?;
+    let saved = store.change_workflow(key, old, change).await?;
+    if saved != expected {
+        return Err(Error::Storage);
+    }
+    Ok(saved)
+}
+
+impl InstancePool<'_> {
+    /// Start an explicitly pinned, read-only workflow. No model or tool runs here.
+    pub async fn create_workflow(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        template: &TemplateId,
+        input: &str,
+        cancel: &Cancellation,
+    ) -> Result<u64> {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        if input.len() > toma_storage::MAX_CHECKPOINT_BYTES {
+            return Err(Error::InvalidInput);
+        }
+        let started_at_ms = now_ms()?;
+        let root = self.spawn(key.scope().clone(), &template.name, &template.version)?;
+        let (max_steps, expires_at_ms) = root.limits_at(started_at_ms)?;
+        let plan = root.execution_plan(store, true).await?;
+        let first = root
+            .session
+            .agent
+            .strategy()
+            .decide(&[Turn::User(input.into())])?
+            .kind();
+        root.authorize(key, cancel, expires_at_ms)?;
+        Ok(commit(
+            store,
+            key,
+            None,
+            WorkflowChange::Create {
+                plan,
+                input: input.into(),
+                first,
+                started_at_ms,
+                expires_at_ms,
+                max_steps,
+            },
+        )
+        .await?
+        .revision())
+    }
+
+    async fn bind_workflow(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        expected: u64,
+        phase: WorkflowPhase,
+        cancel: &Cancellation,
+    ) -> Result<BoundWorkflow<'_>> {
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        let state = store.load_workflow(key).await?.ok_or(Error::Denied)?;
+        if !state.belongs_to(key)? {
+            return Err(Error::Denied);
+        }
+        let id = &state.plan().template;
+        let mut root = self.spawn(key.scope().clone(), &id.name, &id.version)?;
+        if state.revision() != expected {
+            return Err(Error::Conflict);
+        }
+        if state.phase() != phase {
+            return Err(Error::InvalidTransition);
+        }
+        let (max_steps, expires_at_ms) = root.restore_limits(
+            state.started_at_ms(),
+            state.max_steps(),
+            state.expires_at_ms(),
+            state.steps(),
+            phase == WorkflowPhase::Ready,
+            cancel,
+        )?;
+        if root.execution_plan(store, true).await? != *state.plan() {
+            return Err(Error::Denied);
+        }
+        // Re-run the deterministic decision function, never a model or a tool.
+        // This verifies every previous call, its arguments, branch and result ID.
+        let action = root.session.agent.strategy().decide(state.history())?;
+        if action.kind() != state.next_action().unwrap_or(ActionKind::Complete) {
+            return Err(Error::Storage);
+        }
+        root.authorize(key, cancel, expires_at_ms)?;
+        Ok(BoundWorkflow {
+            root,
+            state,
+            action,
+            max_steps,
+            expires_at_ms,
+        })
+    }
+
+    /// Execute a single action at an acknowledged Ready revision. Reload after
+    /// errors. An InFlight action is ambiguous and must never be retried.
+    pub async fn advance_workflow(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        expected: u64,
+        cancel: &Cancellation,
+    ) -> Result<LoopReport> {
+        let BoundWorkflow {
+            root,
+            state,
+            action,
+            max_steps,
+            expires_at_ms,
+        } = self
+            .bind_workflow(store, key, expected, WorkflowPhase::Ready, cancel)
+            .await?;
+        root.preflight_action(key, &action)?;
+        root.authorize(key, cancel, expires_at_ms)?;
+        let claim = commit(
+            store,
+            key,
+            Some(&state),
+            WorkflowChange::Claim {
+                max_steps,
+                expires_at_ms,
+            },
+        )
+        .await?;
+        root.authorize(key, cancel, expires_at_ms)?;
+        let segment = self
+            .runtime
+            .run_segment(
+                root.session.agent,
+                key.scope(),
+                state.history().to_vec(),
+                cancel,
+                SegmentOptions {
+                    previews: None,
+                    control: Some(&root.control),
+                    checkpoint: Some((&state).into()),
+                },
+            )
+            .await;
+        let change = match segment.output? {
+            Progress::Yield(turn) => {
+                let mut history = state.history().to_vec();
+                let call = match (&action, &turn) {
+                    (Action::CallModel, Turn::Assistant(Reply::Final(_))) => None,
+                    (Action::CallTool(call), Turn::ToolResult { call_id, .. })
+                        if call.id == *call_id =>
+                    {
+                        history.push(Turn::Assistant(Reply::Call(call.clone())));
+                        Some(call.clone())
+                    }
+                    _ => return Err(Error::Protocol),
+                };
+                history.push(turn.clone());
+                let next = root.session.agent.strategy().decide(&history)?.kind();
+                let metered_input = segment.events.iter().find_map(|e| match e.kind {
+                    EventKind::ModelReserved { input, .. } => Some(input),
+                    _ => None,
+                });
+                WorkflowChange::Append {
+                    call,
+                    turn,
+                    metered_input,
+                    next,
+                }
+            }
+            Progress::Complete(value) if matches!(action, Action::Complete(_)) => {
+                WorkflowChange::Complete(value)
+            }
+            _ => return Err(Error::Protocol),
+        };
+        let saved = commit(store, key, Some(&claim), change).await?;
+        if let (Action::Complete(raw), Some(value)) = (&action, saved.output()) {
+            root.authorize_values(key, cancel, expires_at_ms, raw, value)?;
+        } else {
+            root.authorize(key, cancel, expires_at_ms)?;
+        }
+        Ok(LoopReport {
+            run_id: segment.id,
+            events: segment.events,
+            revision: saved.revision(),
+            steps: saved.steps(),
+            next_action: saved.next_action(),
+            output: saved.output().cloned(),
+        })
+    }
+
+    /// Revalidate and read a committed result without reexecuting a node.
+    pub async fn read_workflow_output(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        expected: u64,
+        cancel: &Cancellation,
+    ) -> Result<Value> {
+        let BoundWorkflow {
+            root,
+            state,
+            action,
+            expires_at_ms,
+            ..
+        } = self
+            .bind_workflow(store, key, expected, WorkflowPhase::Completed, cancel)
+            .await?;
+        let Action::Complete(raw) = action else {
+            return Err(Error::Storage);
+        };
+        root.recover_output(
+            key,
+            cancel,
+            expires_at_ms,
+            (&state).into(),
+            &raw,
+            state.output().ok_or(Error::InvalidTransition)?,
+        )
+    }
+
+    /// Terminal review only, after the host has stopped the worker and checked
+    /// any external effects. Expiry never grants a retry or an implicit refund.
+    pub async fn close_interrupted_workflow(
+        &self,
+        store: &dyn WorkflowStore,
+        key: &RunKey,
+        reviewed: &WorkflowState,
+        reviewer: &Scope,
+        evidence: &str,
+        confirm_stopped_and_reconciled: impl FnOnce(&Scope, &RunKey, &WorkflowState, &str) -> bool,
+    ) -> Result<WorkflowState> {
+        if reviewer.tenant != key.scope().tenant
+            || toma_storage::InstanceKey::validate_scope(reviewer).is_err()
+            || !reviewed.belongs_to(key)?
+        {
+            return Err(Error::Denied);
+        }
+        if evidence.trim().is_empty()
+            || evidence.len() > 256
+            || evidence.chars().any(char::is_control)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let id = &reviewed.plan().template;
+        let template = self.templates.get(id).ok_or(Error::Denied)?;
+        let allowed = || (template.allowed)(key.scope(), None);
+        let manifest = template.workflow_manifest()?;
+        if !allowed() || store.load_template(id).await?.as_ref() != Some(&manifest) {
+            return Err(Error::Denied);
+        }
+        let current = store.load_workflow(key).await?.ok_or(Error::Denied)?;
+        if &current != reviewed {
+            return Err(Error::Conflict);
+        }
+        if current.phase() != WorkflowPhase::InFlight {
+            return Err(Error::InvalidTransition);
+        }
+        // The reviewed run must have been created for this exact template,
+        // even if today's workflow has the same prefix. Closing an abandoned
+        // claim does not require the old provider or credentials to be live.
+        let (pinned, _): (String, serde::de::IgnoredAny) =
+            serde_json::from_str(&current.plan().bindings).map_err(|_| Error::Storage)?;
+        if pinned.as_bytes() != manifest.bytes() {
+            return Err(Error::Denied);
+        }
+        if template.agent.strategy().decide(current.history())?.kind()
+            != current.next_action().ok_or(Error::Storage)?
+        {
+            return Err(Error::Storage);
+        }
+        if !allowed()
+            || !confirm_stopped_and_reconciled(reviewer, key, &current, evidence)
+            || !allowed()
+        {
+            return Err(Error::Denied);
+        }
+        commit(
+            store,
+            key,
+            Some(&current),
+            WorkflowChange::CloseInterrupted {
+                actor: reviewer.subject.clone(),
+                evidence: evidence.into(),
+                reviewed_at_ms: now_ms()?,
+            },
+        )
+        .await
+    }
+}

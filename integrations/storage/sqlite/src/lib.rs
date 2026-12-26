@@ -12,6 +12,7 @@ use toma_storage::{
 };
 use toma_storage::{LoopChange, LoopState, LoopStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
+use toma_storage::{WorkflowChange, WorkflowState, WorkflowStore};
 
 mod audit;
 pub use audit::{ArchivedRun, SqliteAuditArchive};
@@ -71,6 +72,10 @@ impl SqliteStore {
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS toma_facts_v1 (
                     fact_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_workflows_v1 (
+                    run_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS toma_loops_v1 (
@@ -153,6 +158,7 @@ enum Table {
     Instances,
     Budgets,
     Loops,
+    Workflows,
 }
 impl Table {
     fn read(self, conn: &Connection, key: &str) -> Result<Option<Vec<u8>>> {
@@ -161,6 +167,10 @@ impl Table {
             Self::Facts => {
                 "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
                 FROM toma_facts_v1 WHERE fact_key=?1"
+            }
+            Self::Workflows => {
+                "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
+                FROM toma_workflows_v1 WHERE run_key=?1"
             }
             Self::Loops => {
                 "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
@@ -204,6 +214,10 @@ impl Table {
             Self::Facts => {
                 "INSERT INTO toma_facts_v1 (fact_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(fact_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
+            Self::Workflows => {
+                "INSERT INTO toma_workflows_v1 (run_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
             }
             Self::Loops => {
                 "INSERT INTO toma_loops_v1 (run_key,checkpoint) VALUES (?1,?2)
@@ -258,6 +272,39 @@ impl LoopStore for SqliteStore {
             Table::Loops.change(db, &key.encoded()?, |bytes| {
                 let current = bytes.map(|b| LoopState::decode(&key, b)).transpose()?;
                 let next = LoopState::advance(&key, current.as_ref(), expected.as_ref(), change)?;
+                let bytes = next.encode()?;
+                Ok((next, bytes))
+            })
+        })
+        .await
+    }
+}
+
+#[async_trait]
+impl WorkflowStore for SqliteStore {
+    async fn load_workflow(&self, key: &RunKey) -> Result<Option<WorkflowState>> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Workflows
+                .read(db, &key.encoded()?)?
+                .map(|b| WorkflowState::decode(&key, &b))
+                .transpose()
+        })
+        .await
+    }
+    async fn change_workflow(
+        &self,
+        key: &RunKey,
+        expected: Option<&WorkflowState>,
+        change: WorkflowChange,
+    ) -> Result<WorkflowState> {
+        let key = key.clone();
+        let expected = expected.cloned();
+        self.access(move |db| {
+            Table::Workflows.change(db, &key.encoded()?, |bytes| {
+                let current = bytes.map(|b| WorkflowState::decode(&key, b)).transpose()?;
+                let next =
+                    WorkflowState::advance(&key, current.as_ref(), expected.as_ref(), change)?;
                 let bytes = next.encode()?;
                 Ok((next, bytes))
             })

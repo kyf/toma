@@ -9,6 +9,7 @@ use toma_core::{Action, ActionKind, Error, EventKind, Reply, Result, RunEvent, T
 use toma_storage::{LoopChange, LoopPhase, LoopPlan, LoopState, LoopStore, RunKey};
 
 mod approval;
+mod workflow;
 pub use approval::LoopApproval;
 
 /// Only committed metadata and a validated final result. Intermediate prompts,
@@ -38,8 +39,20 @@ fn final_candidate(state: &LoopState) -> Result<&Value> {
 
 impl AgentInstance<'_> {
     async fn loop_plan(&self, store: &dyn LoopStore) -> Result<LoopPlan> {
+        self.execution_plan(store, false).await
+    }
+
+    async fn execution_plan(
+        &self,
+        store: &dyn toma_storage::TemplateStore,
+        workflow: bool,
+    ) -> Result<LoopPlan> {
         let template = self.control.lineage.last().ok_or(Error::Denied)?;
-        let manifest = template.loop_manifest()?;
+        let manifest = if workflow {
+            template.workflow_manifest()?
+        } else {
+            template.loop_manifest()?
+        };
         if store.load_template(&template.id).await?.as_ref() != Some(&manifest) {
             return Err(Error::Denied);
         }
@@ -51,13 +64,15 @@ impl AgentInstance<'_> {
         let prices = model.stored_prices()?;
         if def.run_budget.is_some() && prices.is_none()
             || def.token_budget.is_some() && counter.is_none()
-            || !prepared.specs.is_empty() && !model.provider.capabilities().tool_calling
+            || !workflow
+                && !prepared.specs.is_empty()
+                && !model.provider.capabilities().tool_calling
         {
             return Err(Error::UnsupportedModel);
         }
         // Capabilities and schemas can drift even with an unchanged template ID.
         // Backend code, credentials and live authorization are always host-owned.
-        let bindings = serde_json::to_string(&(
+        let details = (
             def,
             prepared.instructions,
             prepared.specs,
@@ -65,7 +80,15 @@ impl AgentInstance<'_> {
             model.provider.max_output_tokens(),
             runtime.audit.is_some(),
             runtime.policies.len(),
-        ))
+        );
+        let bindings = if workflow {
+            // Include the exact plan as well as resolved host capabilities.
+            let plan = std::str::from_utf8(manifest.bytes()).map_err(|_| Error::Storage)?;
+            serde_json::to_string(&(plan, details))
+        } else {
+            // Keep the original ToolLoop wire representation.
+            serde_json::to_string(&details)
+        }
         .map_err(|_| Error::InvalidInput)?;
         Ok(LoopPlan {
             template: template.id.clone(),
@@ -88,6 +111,34 @@ impl AgentInstance<'_> {
             return Err(Error::Timeout);
         }
         Ok((max, started.checked_add(lifetime).ok_or(Error::Timeout)?))
+    }
+
+    fn restore_limits(
+        &mut self,
+        started: u64,
+        previous_max: u32,
+        previous_expiry: u64,
+        steps: u32,
+        needs_step: bool,
+        cancel: &Cancellation,
+    ) -> Result<(u32, u64)> {
+        let (max, expires) = self.limits_at(started)?;
+        let max_steps = max.min(previous_max);
+        let expires_at_ms = expires.min(previous_expiry);
+        if needs_step && steps >= max_steps {
+            return Err(Error::StepLimit);
+        }
+        let now = now_ms()?;
+        if now < started || now >= expires_at_ms {
+            return Err(Error::Timeout);
+        }
+        let tree = Arc::get_mut(&mut self.control.tree).ok_or(Error::Unavailable)?;
+        tree.deadline = tree
+            .deadline
+            .min(Instant::now() + Duration::from_millis(expires_at_ms - now));
+        tree.remaining = max_steps.saturating_sub(steps).into();
+        tree.cancel = cancel.clone();
+        Ok((max_steps, expires_at_ms))
     }
 
     fn authorize(&self, key: &RunKey, cancel: &Cancellation, expires: u64) -> Result<()> {
@@ -131,15 +182,73 @@ impl AgentInstance<'_> {
     ) -> Result<()> {
         let value = state.output().ok_or(Error::InvalidTransition)?;
         let raw = final_candidate(state)?;
+        self.authorize_values(key, cancel, expires, raw, value)
+    }
+
+    fn authorize_values(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        expires: u64,
+        raw: &Value,
+        value: &Value,
+    ) -> Result<()> {
         if raw != value {
             self.authorize_completion(key, cancel, expires, raw)?;
         }
         self.authorize_completion(key, cancel, expires, value)
     }
 
+    fn recover_output(
+        &self,
+        key: &RunKey,
+        cancel: &Cancellation,
+        expires_at_ms: u64,
+        checkpoint: crate::Checkpoint,
+        raw: &Value,
+        saved: &Value,
+    ) -> Result<Value> {
+        let mut journal = self.pool.runtime.open_journal(
+            self.session.agent,
+            key.scope(),
+            SegmentOptions {
+                previews: None,
+                control: Some(&self.control),
+                checkpoint: Some(checkpoint),
+            },
+        );
+        let check = |value: &Value| self.authorize_completion(key, cancel, expires_at_ms, value);
+        let result = (|| {
+            if self.pool.runtime.audit.is_some() && journal.audit.is_none() {
+                return Err(Error::Denied);
+            }
+            journal.record(EventKind::OutputRecoveryRequested);
+            check(raw)?;
+            // Validate the original candidate. A typed result can be a string
+            // that is not itself JSON and cannot be parsed a second time.
+            let prepared = self.pool.runtime.prepare(self.session.agent.definition())?;
+            let value = crate::output::validate(prepared.contract, key.scope(), raw.clone())?;
+            if saved != &value {
+                return Err(Error::InvalidOutput);
+            }
+            check(&value)?;
+            Ok(Progress::Complete(value))
+        })();
+        let Progress::Complete(value) = journal.finish(result).output? else {
+            return Err(Error::InvalidTransition);
+        };
+        // An observer or audit sink may revoke access even on Ended.
+        self.authorize_values(key, cancel, expires_at_ms, raw, &value)?;
+        Ok(value)
+    }
+
     fn preflight(&self, key: &RunKey, state: &LoopState) -> Result<()> {
         let action = self.session.agent.strategy().decide(state.history())?;
-        if let Action::CallTool(call) = &action {
+        self.preflight_action(key, &action)
+    }
+
+    fn preflight_action(&self, key: &RunKey, action: &Action) -> Result<()> {
+        if let Action::CallTool(call) = action {
             let def = self.session.agent.definition();
             if !def.tools.contains(&call.name) && !def.isolated_tools.contains(&call.name) {
                 return Err(Error::Denied);
@@ -150,7 +259,7 @@ impl AgentInstance<'_> {
             .runtime
             .policies
             .iter()
-            .all(|p| p.allows(key.scope(), &action))
+            .all(|p| p.allows(key.scope(), action))
         {
             return Err(Error::Denied);
         }
@@ -216,22 +325,14 @@ impl InstancePool<'_> {
         if old.phase() != phase {
             return Err(Error::InvalidTransition);
         }
-        let (max, expires) = root.limits_at(old.started_at_ms())?;
-        let max_steps = max.min(old.max_steps());
-        let expires_at_ms = expires.min(old.expires_at_ms());
-        if phase == LoopPhase::Ready && old.steps() >= max_steps {
-            return Err(Error::StepLimit);
-        }
-        let now = now_ms()?;
-        if now < old.started_at_ms() || now >= expires_at_ms {
-            return Err(Error::Timeout);
-        }
-        let tree = Arc::get_mut(&mut root.control.tree).ok_or(Error::Unavailable)?;
-        tree.deadline = tree
-            .deadline
-            .min(Instant::now() + Duration::from_millis(expires_at_ms - now));
-        tree.remaining = max_steps.saturating_sub(old.steps()).into();
-        tree.cancel = cancel.clone();
+        let (max_steps, expires_at_ms) = root.restore_limits(
+            old.started_at_ms(),
+            old.max_steps(),
+            old.expires_at_ms(),
+            old.steps(),
+            phase == LoopPhase::Ready,
+            cancel,
+        )?;
         if root.loop_plan(store).await? != *old.plan() {
             return Err(Error::Denied);
         }
@@ -262,39 +363,14 @@ impl InstancePool<'_> {
         } = self
             .bind_loop(store, key, expected, LoopPhase::Completed, cancel)
             .await?;
-        let mut journal = self.runtime.open_journal(
-            root.session.agent,
-            key.scope(),
-            SegmentOptions {
-                previews: None,
-                control: Some(&root.control),
-                checkpoint: Some(&state),
-            },
-        );
-        let check = |value: &Value| root.authorize_completion(key, cancel, expires_at_ms, value);
-        let result = (|| {
-            if self.runtime.audit.is_some() && journal.audit.is_none() {
-                return Err(Error::Denied);
-            }
-            journal.record(EventKind::OutputRecoveryRequested);
-            let raw = final_candidate(&state)?;
-            check(raw)?;
-            // Validate the original candidate. A typed result can be a string
-            // that is not itself JSON and cannot be parsed a second time.
-            let prepared = self.runtime.prepare(root.session.agent.definition())?;
-            let value = crate::output::validate(prepared.contract, key.scope(), raw.clone())?;
-            if state.output() != Some(&value) {
-                return Err(Error::InvalidOutput);
-            }
-            check(&value)?;
-            Ok(Progress::Complete(value))
-        })();
-        let Progress::Complete(value) = journal.finish(result).output? else {
-            return Err(Error::InvalidTransition);
-        };
-        // An observer or audit sink may revoke access even on Ended.
-        root.authorize_delivery(key, cancel, expires_at_ms, &state)?;
-        Ok(value)
+        root.recover_output(
+            key,
+            cancel,
+            expires_at_ms,
+            (&state).into(),
+            final_candidate(&state)?,
+            state.output().ok_or(Error::InvalidTransition)?,
+        )
     }
 
     /// Execute exactly one action at the supplied revision. On error inspect
@@ -337,7 +413,7 @@ impl InstancePool<'_> {
                 SegmentOptions {
                     previews: None,
                     control: Some(&root.control),
-                    checkpoint: Some(&old),
+                    checkpoint: Some((&old).into()),
                 },
             )
             .await;

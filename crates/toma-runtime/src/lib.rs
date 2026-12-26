@@ -77,10 +77,39 @@ struct Audit {
     emit: Box<Emit>,
 }
 
+// Both checkpoint protocols supply immutable accounting data. The engine
+// never needs to infer workflow step counts from the number of history turns.
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    steps: u32,
+    remaining: Option<ModelBudget>,
+    output_cap: Option<u32>,
+}
+
+impl From<&toma_storage::LoopState> for Checkpoint {
+    fn from(state: &toma_storage::LoopState) -> Self {
+        Self {
+            steps: state.steps(),
+            remaining: state.remaining_budget(),
+            output_cap: state.plan().prices.map(|(_, cap)| cap),
+        }
+    }
+}
+
+impl From<&toma_storage::WorkflowState> for Checkpoint {
+    fn from(state: &toma_storage::WorkflowState) -> Self {
+        Self {
+            steps: state.steps(),
+            remaining: state.remaining_budget(),
+            output_cap: state.plan().prices.map(|(_, cap)| cap),
+        }
+    }
+}
+
 struct SegmentOptions<'a> {
     previews: Option<&'a Sender<Preview>>,
     control: Option<&'a instance::Control<'a>>,
-    checkpoint: Option<&'a toma_storage::LoopState>,
+    checkpoint: Option<Checkpoint>,
 }
 
 enum Progress {
@@ -108,7 +137,7 @@ struct Journal<'a> {
     step: u32,
     events: Vec<RunEvent>,
     remaining: Option<ModelBudget>,
-    checkpoint: Option<&'a toma_storage::LoopState>,
+    checkpoint: Option<Checkpoint>,
     observer: &'a Observer,
     audit: Option<(AuditContext, &'a Emit)>,
     previews: Option<&'a Sender<Preview>>,
@@ -335,11 +364,9 @@ impl Runtime {
             .and_then(|a| (a.resolve)(scope, id).map(|context| (context, a.emit.as_ref())));
         let mut journal = Journal {
             id,
-            step: checkpoint.map_or(0, |state| state.steps()),
+            step: checkpoint.map_or(0, |state| state.steps),
             events: vec![],
-            remaining: checkpoint.map_or(agent.definition.run_budget, |state| {
-                state.remaining_budget()
-            }),
+            remaining: checkpoint.map_or(agent.definition.run_budget, |state| state.remaining),
             checkpoint,
             observer: &*self.observer,
             audit,
@@ -500,9 +527,10 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
                         let quoted = reservation.output_cap();
-                        if journal.checkpoint.is_some_and(|state| {
-                            state.plan().prices.map(|(_, cap)| cap) != Some(quoted)
-                        }) || model.provider.max_output_tokens().map(|v| v.get()) != Some(quoted)
+                        if journal
+                            .checkpoint
+                            .is_some_and(|state| state.output_cap != Some(quoted))
+                            || model.provider.max_output_tokens().map(|v| v.get()) != Some(quoted)
                         {
                             return Err(Error::UnsupportedModel);
                         }

@@ -124,7 +124,7 @@ impl<T: WriteTool> ApprovalSlot<'_, T> {
             SegmentOptions {
                 previews: None,
                 control: Some(&root.control),
-                checkpoint: Some(&self.bound.state),
+                checkpoint: Some((&self.bound.state).into()),
             },
         );
         journal.step += 1;

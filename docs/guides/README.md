@@ -371,6 +371,8 @@ let pool = pool.register(template)?;
 
 固定流程使用 `AgentTemplate::new(agent, version, allowed)?.with_workflow(plan)?`。首次显式调用 `pin`，重启后通过 `AgentTemplate::restore_workflow(&store, &id, expected_plan, accept, allowed).await?` 复核整份流程。模板内的固定参数也会写入存储。参见[重开数据库后处理工单](../../examples/pinned-workflow/README.md)。
 
+若需在只读固定流程内部保存进度，使用 `InstancePool::create_workflow` 创建记录，每次用 `advance_workflow` 推进一个动作。恢复时读取 `WorkflowStore::load_workflow`，仅对 Ready 使用读取到的修订号。Completed 可通过 `read_workflow_output` 重新验权交付。InFlight 必须停止自动重试，核对后才可终结。见[动作检查点](../architecture/workflow.md)和[重启示例](../../examples/resumable-workflow/README.md)。
+
 运行 `cargo test --locked -p toma-storage-sqlite --test templates` 复现[模板契约、并发登记和撤权测试](../../integrations/storage/sqlite/tests/templates.rs)。
 
 ## 23. 在模型回复和工具执行之间暂停

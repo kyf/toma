@@ -19,6 +19,7 @@ check_example toma lesson-evidence 'Evaporation turns liquid into gas. [physics/
 check_example toma multi-agent 'worker -> coordinator: ticket-42'
 check_example toma-storage-sqlite lesson-memory 'corrected=2 deleted=3 stale_rejected=true'
 check_example toma-storage-sqlite pinned-workflow '"verified ticket-7" steps=3 remaining=0'
+check_example toma-storage-sqlite resumable-workflow 'resumed=3 steps=3 revision=7 answer="verified ticket-7"'
 check_example toma-storage-sqlite sleeping-instance '"second" Sleeping pairs=2 steps=2'
 check_example toma-storage-sqlite resumable-loop 'steps=4 revision=9 result="resolved"'
 check_example toma-storage-sqlite approved-loop $'Approved\nsteps=4 revision=12 answer="Follow-up created"'

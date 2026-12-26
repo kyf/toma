@@ -1,0 +1,387 @@
+//! Fixed workflows count a tool call and its result as ONE action. The
+//! ToolLoop log counts two separate actions and cannot be used for this.
+use crate::{MAX_CHECKPOINT_BYTES, ModelBudget, RunKey, TemplateStore, valid};
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use toma_core::{ActionKind, Error, Reply, Result, ToolCall, Turn};
+
+pub use crate::{LoopPlan as WorkflowPlan, LoopReview as WorkflowReview};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkflowPhase {
+    Ready,
+    InFlight,
+    Completed,
+    Interrupted,
+}
+
+/// Trusted store operations. Never accept these commands from model output.
+#[derive(Clone)]
+pub enum WorkflowChange {
+    Create {
+        plan: WorkflowPlan,
+        input: String,
+        first: ActionKind,
+        started_at_ms: u64,
+        expires_at_ms: u64,
+        max_steps: u32,
+    },
+    Claim {
+        max_steps: u32,
+        expires_at_ms: u64,
+    },
+    Append {
+        call: Option<ToolCall>,
+        turn: Turn,
+        metered_input: Option<u64>,
+        next: ActionKind,
+    },
+    Complete(Value),
+    CloseInterrupted {
+        actor: String,
+        evidence: String,
+        reviewed_at_ms: u64,
+    },
+}
+
+/// Private checkpoint, including the original user input and typed arguments.
+/// A trusted host rechecks the workflow and policy before any dispatch or delivery.
+#[derive(Clone, PartialEq)]
+pub struct WorkflowState(Record);
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    format: u8,
+    key: String,
+    plan: WorkflowPlan,
+    started_at_ms: u64,
+    expires_at_ms: u64,
+    max_steps: u32,
+    revision: u64,
+    phase: WorkflowPhase,
+    steps: u32,
+    action: ActionKind,
+    history: Vec<Turn>,
+    metered_input: Option<u64>,
+    remaining: Option<ModelBudget>,
+    output: Value,
+    review: Option<WorkflowReview>,
+}
+
+impl WorkflowState {
+    pub fn belongs_to(&self, key: &RunKey) -> Result<bool> {
+        Ok(self.0.key == key.encoded()?)
+    }
+    pub fn plan(&self) -> &WorkflowPlan {
+        &self.0.plan
+    }
+    pub fn revision(&self) -> u64 {
+        self.0.revision
+    }
+    pub fn phase(&self) -> WorkflowPhase {
+        self.0.phase
+    }
+    pub fn started_at_ms(&self) -> u64 {
+        self.0.started_at_ms
+    }
+    pub fn expires_at_ms(&self) -> u64 {
+        self.0.expires_at_ms
+    }
+    pub fn max_steps(&self) -> u32 {
+        self.0.max_steps
+    }
+    pub fn steps(&self) -> u32 {
+        self.0.steps
+    }
+    pub fn remaining_budget(&self) -> Option<ModelBudget> {
+        self.0.remaining
+    }
+    pub fn history(&self) -> &[Turn] {
+        &self.0.history
+    }
+    pub fn interruption_review(&self) -> Option<&WorkflowReview> {
+        self.0.review.as_ref()
+    }
+
+    /// InFlight reports the ambiguous action for review, never for replay.
+    pub fn next_action(&self) -> Option<ActionKind> {
+        matches!(self.phase(), WorkflowPhase::Ready | WorkflowPhase::InFlight)
+            .then_some(self.0.action)
+    }
+    /// Stored result only. For current authorization use InstancePool::read_workflow_output.
+    pub fn output(&self) -> Option<&Value> {
+        (self.phase() == WorkflowPhase::Completed).then_some(&self.0.output)
+    }
+
+    fn validate(&self, key: &RunKey) -> Result<()> {
+        let r = &self.0;
+        r.plan.template.validate()?;
+        if r.format != 1
+            || !self.belongs_to(key)?
+            || r.started_at_ms == 0
+            || r.expires_at_ms <= r.started_at_ms
+            || !(1..=10_000).contains(&r.max_steps)
+            || r.steps > r.max_steps
+        {
+            return Err(Error::InvalidInput);
+        }
+        let claimed = matches!(
+            r.phase,
+            WorkflowPhase::InFlight | WorkflowPhase::Interrupted
+        );
+        let revision = 1 + 2 * u64::from(r.steps) + u64::from(claimed);
+        if (claimed && r.steps == r.max_steps)
+            || r.revision != revision + u64::from(r.phase == WorkflowPhase::Interrupted)
+            || (r.phase != WorkflowPhase::Completed && !r.output.is_null())
+        {
+            return Err(Error::InvalidTransition);
+        }
+        if r.phase == WorkflowPhase::Interrupted {
+            let review = r.review.as_ref().ok_or(Error::InvalidTransition)?;
+            if !valid(&review.actor)
+                || !valid(&review.evidence)
+                || review.reviewed_at_ms < r.started_at_ms
+                || review.claimed_revision != revision
+                || review.step != r.steps + 1
+                || review.action != r.action
+                || review.template != r.plan.template
+                || !r.history.is_empty()
+                || !r.plan.bindings.is_empty()
+                || r.plan.budget.is_some()
+                || r.plan.prices.is_some()
+                || r.remaining.is_some()
+                || r.metered_input.is_some()
+            {
+                return Err(Error::InvalidTransition);
+            }
+            return Ok(());
+        }
+        if r.review.is_some()
+            || r.plan.bindings.is_empty()
+            || r.plan.budget.is_some() && r.plan.prices.is_none()
+            || matches!(r.plan.prices, Some((_, 0)))
+        {
+            return Err(Error::InvalidTransition);
+        }
+
+        // Check the structural log here. Only Runtime can check the exact
+        // host plan, including arguments and the arm selected by each result.
+        let mut turns = r.history.iter();
+        if !matches!(turns.next(), Some(Turn::User(_))) {
+            return Err(Error::Protocol);
+        }
+        let mut tools = 0u32;
+        let mut model = false;
+        while let Some(turn) = turns.next() {
+            match turn {
+                Turn::Assistant(Reply::Final(_)) if !model => model = true,
+                Turn::Assistant(Reply::Call(call)) => {
+                    tools += 1;
+                    if call.name.trim().is_empty()
+                        || call.id != format!("wf-{tools}")
+                        || !matches!(turns.next(),Some(Turn::ToolResult{call_id,..}) if *call_id==call.id)
+                    {
+                        return Err(Error::Protocol);
+                    }
+                }
+                _ => return Err(Error::Protocol),
+            }
+        }
+        let actions = tools + u32::from(model);
+        let completed = r.phase == WorkflowPhase::Completed;
+        if actions > 128
+            || r.steps != actions + u32::from(completed)
+            || completed && r.action != ActionKind::Complete
+            || r.action == ActionKind::Complete && actions == 0
+            || r.action == ActionKind::Model && model
+        {
+            return Err(Error::InvalidTransition);
+        }
+        let balance = if model {
+            debit(&r.plan, r.metered_input)?
+        } else {
+            if r.metered_input.is_some() {
+                return Err(Error::InvalidTransition);
+            }
+            r.plan.budget
+        };
+        if balance != r.remaining {
+            return Err(Error::InvalidTransition);
+        }
+        Ok(())
+    }
+
+    /// Compare the entire authorized snapshot under the store's write lock.
+    pub fn advance(
+        key: &RunKey,
+        current: Option<&Self>,
+        expected: Option<&Self>,
+        change: WorkflowChange,
+    ) -> Result<Self> {
+        if current != expected {
+            return Err(Error::Conflict);
+        }
+        let mut next = match (current, change) {
+            (
+                None,
+                WorkflowChange::Create {
+                    plan,
+                    input,
+                    first,
+                    started_at_ms,
+                    expires_at_ms,
+                    max_steps,
+                },
+            ) => Record {
+                format: 1,
+                key: key.encoded()?,
+                remaining: plan.budget,
+                plan,
+                started_at_ms,
+                expires_at_ms,
+                max_steps,
+                revision: 0,
+                phase: WorkflowPhase::Ready,
+                steps: 0,
+                action: first,
+                history: vec![Turn::User(input)],
+                metered_input: None,
+                output: Value::Null,
+                review: None,
+            },
+            (
+                Some(old),
+                WorkflowChange::Claim {
+                    max_steps,
+                    expires_at_ms,
+                },
+            ) if old.phase() == WorkflowPhase::Ready => {
+                if max_steps > old.max_steps() || expires_at_ms > old.expires_at_ms() {
+                    return Err(Error::InvalidTransition);
+                }
+                if old.steps() >= max_steps {
+                    return Err(Error::StepLimit);
+                }
+                Record {
+                    phase: WorkflowPhase::InFlight,
+                    max_steps,
+                    expires_at_ms,
+                    ..old.0.clone()
+                }
+            }
+            (Some(old), change) if old.phase() == WorkflowPhase::InFlight => {
+                old.finish_claim(change)?
+            }
+            _ => return Err(Error::InvalidTransition),
+        };
+        next.revision += 1;
+        let state = Self(next);
+        state.validate(key)?;
+        Ok(state)
+    }
+
+    fn finish_claim(&self, change: WorkflowChange) -> Result<Record> {
+        let mut r = self.0.clone();
+        match change {
+            WorkflowChange::Append {
+                call,
+                turn,
+                metered_input,
+                next,
+            } => {
+                match (r.action, call, &turn) {
+                    (ActionKind::Model, None, Turn::Assistant(Reply::Final(_))) => {
+                        r.remaining = debit(&r.plan, metered_input)?;
+                        r.metered_input = metered_input;
+                    }
+                    (ActionKind::Tool, Some(call), Turn::ToolResult { call_id, .. })
+                        if call.id == *call_id && metered_input.is_none() =>
+                    {
+                        r.history.push(Turn::Assistant(Reply::Call(call)));
+                    }
+                    _ => return Err(Error::Protocol),
+                }
+                r.history.push(turn);
+                r.action = next;
+                r.steps += 1;
+                r.phase = WorkflowPhase::Ready;
+            }
+            WorkflowChange::Complete(output) if r.action == ActionKind::Complete => {
+                r.output = output;
+                r.steps += 1;
+                r.phase = WorkflowPhase::Completed;
+            }
+            WorkflowChange::CloseInterrupted {
+                actor,
+                evidence,
+                reviewed_at_ms,
+            } => {
+                r.review = Some(WorkflowReview {
+                    actor,
+                    evidence,
+                    reviewed_at_ms,
+                    claimed_revision: r.revision,
+                    step: r.steps + 1,
+                    action: r.action,
+                    template: r.plan.template.clone(),
+                });
+                r.phase = WorkflowPhase::Interrupted;
+                r.plan.bindings.clear();
+                r.plan.prices = None;
+                r.plan.budget = None;
+                r.remaining = None;
+                r.metered_input = None;
+                r.history.clear();
+            }
+            _ => return Err(Error::InvalidTransition),
+        }
+        Ok(r)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        let bytes = serde_json::to_vec(&self.0).map_err(|_| Error::InvalidInput)?;
+        if bytes.len() > MAX_CHECKPOINT_BYTES
+            || serde_json::from_slice::<Record>(&bytes).as_ref().ok() != Some(&self.0)
+        {
+            return Err(Error::InvalidInput);
+        }
+        Ok(bytes)
+    }
+
+    pub fn decode(key: &RunKey, bytes: &[u8]) -> Result<Self> {
+        if bytes.len() > MAX_CHECKPOINT_BYTES {
+            return Err(Error::Storage);
+        }
+        let state = Self(serde_json::from_slice(bytes).map_err(|_| Error::Storage)?);
+        state.validate(key).map_err(|_| Error::Storage)?;
+        if serde_json::to_vec(&state.0).map_err(|_| Error::Storage)? != bytes {
+            return Err(Error::Storage);
+        }
+        Ok(state)
+    }
+}
+
+fn debit(plan: &WorkflowPlan, input: Option<u64>) -> Result<Option<ModelBudget>> {
+    match (plan.prices, input) {
+        (None, None) => Ok(plan.budget),
+        (Some((rates, cap)), Some(count)) => {
+            let amount = rates.quote(count, cap)?;
+            plan.budget.map(|b| b.after(amount)).transpose()
+        }
+        _ => Err(Error::InvalidTransition),
+    }
+}
+
+/// A trusted host registry. Only an acknowledged claim authorizes dispatch.
+#[async_trait]
+pub trait WorkflowStore: TemplateStore {
+    async fn load_workflow(&self, key: &RunKey) -> Result<Option<WorkflowState>>;
+    async fn change_workflow(
+        &self,
+        key: &RunKey,
+        expected: Option<&WorkflowState>,
+        change: WorkflowChange,
+    ) -> Result<WorkflowState>;
+}
