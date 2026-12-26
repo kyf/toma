@@ -4,6 +4,10 @@ members = [
     "crates/*",
     "integrations/communication/local",
     "integrations/providers/mock",
+    "integrations/providers/text",
+    "integrations/providers/ollama",
+    "integrations/providers/anthropic",
+    "integrations/providers/gemini",
     "integrations/providers/openai",
     "integrations/tools/mcp",
     "integrations/tools/http",
@@ -25,6 +29,7 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+toma-text-transport = { path = "integrations/providers/text" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 toma-scheduler = { path = "crates/toma-scheduler" }
 toma-observability = { path = "crates/toma-observability" }

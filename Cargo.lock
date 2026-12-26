@@ -2000,6 +2000,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "toma-anthropic"
+version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "serde_json",
+ "toma-core",
+ "toma-model",
+ "toma-text-transport",
+]
+
+[[package]]
 name = "toma-capability"
 version = "0.1.0-dev"
 
@@ -2061,6 +2073,18 @@ version = "0.1.0-dev"
 dependencies = [
  "serde",
  "toma-core",
+]
+
+[[package]]
+name = "toma-gemini"
+version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "serde_json",
+ "toma-core",
+ "toma-model",
+ "toma-text-transport",
 ]
 
 [[package]]
@@ -2167,6 +2191,18 @@ version = "0.1.0-dev"
 dependencies = [
  "serde",
  "toma-core",
+]
+
+[[package]]
+name = "toma-ollama"
+version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "reqwest",
+ "serde_json",
+ "toma-core",
+ "toma-model",
+ "toma-text-transport",
 ]
 
 [[package]]
@@ -2308,6 +2344,18 @@ dependencies = [
  "tokio",
  "toma",
  "toma-mock",
+]
+
+[[package]]
+name = "toma-text-transport"
+version = "0.1.0-dev"
+dependencies = [
+ "http",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "toma-core",
+ "toma-model",
 ]
 
 [[package]]
