@@ -10,6 +10,7 @@ check_example() {
 }
 
 check_example toma-server http-server '{"output":"ticket-7","steps":2}'
+python3 examples/local-server/run.py
 check_example toma-server http-loopback 'loopback=2 denied=401 run=200 stopped=true'
 check_example toma-server http-trace 'linked=true distinct_runs=true public_trace_header=false'
 check_example toma-server http-write-recovery $'{"phase":"Completed"}\n{"phase":"Completed"}\norders=1'

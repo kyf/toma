@@ -18,6 +18,7 @@ members = [
     "integrations/sandbox/wasmtime",
     "apps/toma-cli",
     "apps/toma-server",
+    "apps/toma-local-server",
 ]
 default-members = ["crates/toma", "apps/toma-cli"]
 
@@ -45,6 +46,7 @@ http-body-util = "0.1"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 toma-http1 = { path = "integrations/communication/http1" }
+toma-server = { path = "apps/toma-server" }
 jsonschema = { version = "0.67", default-features = false }
 cap-std = "4"
 tempfile = "3"
