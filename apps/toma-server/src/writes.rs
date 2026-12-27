@@ -1,5 +1,5 @@
 //! Optional recovery route. Only the host can resolve an operation to a RunKey.
-use super::{Admission, HttpResult, Server, respond, status, valid_alias};
+use super::{Admission, HttpResult, Server, TraceRoute, respond, status, trace, valid_alias};
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use http_body::Body;
@@ -30,7 +30,7 @@ impl Server<'_> {
         tool: &T,
         resolve: impl Fn(&Scope, &str, &str) -> Option<RunKey>,
     ) -> Response<Full<Bytes>> {
-        respond(self.resume(request, store, tool, resolve).await)
+        respond(trace::isolated(self.resume(request, store, tool, resolve)).await)
     }
 
     async fn resume<B: Body<Data = Bytes>, T: WriteTool>(
@@ -45,6 +45,7 @@ impl Server<'_> {
             credential,
             scope,
             bytes,
+            parent,
         } = self.admit(request, "/v1/writes/resume").await?;
         let Input { agent, operation } =
             serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -63,20 +64,29 @@ impl Server<'_> {
         if !check() {
             return Err(StatusCode::FORBIDDEN);
         }
+        let trace = self.begin_trace(&scope, TraceRoute::ResumeWrite, parent);
+        if self.tracer.is_some() && !check() {
+            return Err(StatusCode::FORBIDDEN);
+        }
         let instance = self
             .pool
             .spawn(scope.clone(), &template.name, &template.version)
             .map_err(status)?;
-        let phase = instance
-            .resume_write_once(store, &key, tool, check)
-            .await
-            .map_err(|err| match err {
-                Error::Conflict | Error::InvalidTransition => StatusCode::CONFLICT,
-                other => status(other),
-            })?;
+        let phase = trace::scoped(
+            &scope,
+            trace,
+            instance.resume_write_once(store, &key, tool, check),
+        )
+        .await
+        .map_err(|err| match err {
+            Error::Conflict | Error::InvalidTransition => StatusCode::CONFLICT,
+            other => status(other),
+        })?;
         if !check() {
             return Err(StatusCode::FORBIDDEN);
         }
-        serde_json::to_vec(&Output { phase }).map_err(|_| StatusCode::BAD_GATEWAY)
+        serde_json::to_vec(&Output { phase })
+            .map(|data| (data, trace))
+            .map_err(|_| StatusCode::BAD_GATEWAY)
     }
 }

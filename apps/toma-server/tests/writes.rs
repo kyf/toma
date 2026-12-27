@@ -553,3 +553,35 @@ async fn wrong_commit_response_is_not_delivered_and_reopen_preserves_the_order()
     assert_eq!(rows(&path), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn traced_recovery_has_no_model_run_or_public_correlation_metadata() -> Result<()> {
+    use toma_server::{HttpTrace, TraceRoute, TraceSeed};
+    let dir = tempdir().unwrap();
+    let db = SqliteStore::open(dir.path().join("runs.db")).await?;
+    let rt = Runtime::new(Echo);
+    let orders = Orders::open(dir.path().join("crm.db"))?;
+    prepare(&rt, &db, &orders, true).await?;
+    let pool = pool(&rt)?;
+    let server = server(&pool)?.with_tracing(|_, route| {
+        assert_eq!(route, TraceRoute::ResumeWrite);
+        Some(TraceSeed::new(5, 7, true).unwrap().accept_trusted_parent())
+    });
+    let mut req = request(DATA);
+    req.headers_mut().insert(
+        "traceparent",
+        "00-00000000000000000000000000000009-0000000000000008-01"
+            .parse()
+            .unwrap(),
+    );
+    let response = server.handle_write_resume(req, &db, &orders, resolve).await;
+    let meta = response.extensions().get::<HttpTrace>().unwrap();
+    assert_eq!(meta.route, TraceRoute::ResumeWrite);
+    assert_eq!(meta.run_id, None);
+    assert_eq!(meta.trace_id.get(), 9);
+    assert_eq!(meta.span_id.get(), 7);
+    assert_eq!(meta.parent_span_id.unwrap().get(), 8);
+    assert!(!response.headers().contains_key("traceparent"));
+    expect(response, 200, json!({"phase":"Completed"})).await;
+    Ok(())
+}

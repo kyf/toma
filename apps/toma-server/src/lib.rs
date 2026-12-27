@@ -1,5 +1,6 @@
 //! Host-mounted HTTP endpoint. The host supplies identity, transport and a shared pool.
 //! No listener, secret store, ambient credentials or default exports.
+mod trace;
 mod writes;
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header};
@@ -13,13 +14,14 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use toma::{Error, InstancePool, Result, Scope, TemplateId};
+pub use trace::{HttpTrace, TraceRoute, TraceSeed, propagate_trace};
 
 const MAX_BODY: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 1024 * 1024;
 
 type Authenticate = dyn Fn(&str) -> Option<Scope> + Send + Sync;
 type Authorize = dyn Fn(&Scope, &str, &TemplateId) -> bool + Send + Sync;
-type HttpResult = std::result::Result<Vec<u8>, StatusCode>;
+type HttpResult = std::result::Result<(Vec<u8>, Option<HttpTrace>), StatusCode>;
 
 /// One versioned endpoint for temporary runs. Templates remain owned by the host.
 /// The credential resolver must be repeatable and may return None on revocation.
@@ -29,6 +31,7 @@ pub struct Server<'a> {
     authenticate: Box<Authenticate>,
     authorize: Box<Authorize>,
     slots: Semaphore,
+    tracer: Option<Box<trace::Tracer>>,
 }
 
 // Hold the same server permit through authorization, dispatch and delivery.
@@ -37,6 +40,7 @@ struct Admission<'a> {
     credential: String,
     scope: Scope,
     bytes: Vec<u8>,
+    parent: Option<trace::Parent>,
 }
 
 #[derive(Deserialize)]
@@ -69,17 +73,21 @@ impl Write for Buffer {
 }
 
 fn respond(result: HttpResult) -> Response<Full<Bytes>> {
-    let (code, bytes) = match result {
-        Ok(data) => (StatusCode::OK, data),
+    let (code, bytes, trace) = match result {
+        Ok((data, trace)) => (StatusCode::OK, data, trace),
         Err(code) => (
             code,
             format!("{{\"error\":{}}}", code.as_u16()).into_bytes(),
+            None,
         ),
     };
     let mut response = Response::builder()
         .status(code)
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, "no-store");
+    if let Some(trace) = trace {
+        response = response.extension(trace);
+    }
     if code == StatusCode::UNAUTHORIZED {
         response = response.header(header::WWW_AUTHENTICATE, "Bearer");
     }
@@ -142,6 +150,7 @@ impl<'a> Server<'a> {
             authenticate: Box::new(authenticate),
             authorize: Box::new(authorize),
             slots: Semaphore::new(max_in_flight),
+            tracer: None,
         })
     }
 
@@ -160,7 +169,7 @@ impl<'a> Server<'a> {
     where
         B: Body<Data = Bytes>,
     {
-        respond(self.dispatch(request).await)
+        respond(trace::isolated(self.dispatch(request)).await)
     }
 
     async fn admit<B>(
@@ -218,6 +227,7 @@ impl<'a> Server<'a> {
         Ok(Admission {
             _slot,
             credential: credential.to_owned(),
+            parent: self.tracer.as_ref().and_then(|_| trace::parent(headers)),
             scope,
             bytes,
         })
@@ -237,6 +247,7 @@ impl<'a> Server<'a> {
             credential,
             scope,
             bytes,
+            parent,
         } = self.admit(request, "/v1/runs").await?;
         let Input { agent, input } =
             serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -252,12 +263,24 @@ impl<'a> Server<'a> {
             }
         };
         check()?;
+        let mut trace = self.begin_trace(&scope, TraceRoute::Run, parent);
+        if self.tracer.is_some() {
+            check()?;
+        }
         let mut instance = self
             .pool
             .spawn(scope.clone(), &template.name, &template.version)
             .map_err(status)?;
         check()?;
-        let report = instance.send_authorized(&input, || check().is_ok()).await;
+        let report = trace::scoped(
+            &scope,
+            trace,
+            instance.send_authorized(&input, || check().is_ok()),
+        )
+        .await;
+        if let Some(span) = &mut trace {
+            span.run_id = Some(report.id);
+        }
         let value = report.output.map_err(status)?;
         let mut buffer = Buffer::default();
         serde_json::to_writer(
@@ -270,11 +293,11 @@ impl<'a> Server<'a> {
         .map_err(|_| StatusCode::BAD_GATEWAY)?;
         instance.finish_use().map_err(status)?;
         check()?;
-        Ok(buffer.0)
+        Ok((buffer.0, trace))
     }
 }
 
-async fn read_input<B: Body<Data = Bytes>>(body: B) -> HttpResult {
+async fn read_input<B: Body<Data = Bytes>>(body: B) -> std::result::Result<Vec<u8>, StatusCode> {
     let mut stream = std::pin::pin!(body);
     let mut bytes = Vec::new();
     // Bound frame overhead independently of the byte limit.

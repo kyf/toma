@@ -10,6 +10,7 @@ check_example() {
 }
 
 check_example toma-server http-server '{"output":"ticket-7","steps":2}'
+check_example toma-server http-trace 'linked=true distinct_runs=true public_trace_header=false'
 check_example toma-server http-write-recovery $'{"phase":"Completed"}\n{"phase":"Completed"}\norders=1'
 check_example toma hello-agent '"Hello, Toma"'
 check_example toma stream-agent 'accepted "Hello streaming Toma"'

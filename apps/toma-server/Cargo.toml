@@ -26,6 +26,10 @@ toma-mock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[example]]
+name = "http-trace"
+path = "../../examples/http-trace/main.rs"
+
+[[example]]
 name = "http-write-recovery"
 path = "../../examples/http-write-recovery/main.rs"
 
