@@ -9,6 +9,7 @@ check_example() {
     [[ "$output" == *"$expected"* ]] || { echo "Unexpected output for $name" >&2; exit 1; }
 }
 
+check_example toma-grpc grpc-agent 'grpc output=ticket-7 steps=2 denied=7'
 check_example toma-server http-server '{"output":"ticket-7","steps":2}'
 python3 examples/local-server/run.py
 python3 examples/local-server/run.py --registry

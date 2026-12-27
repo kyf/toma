@@ -380,3 +380,82 @@ async fn grpc_round_trip_over_http2_with_real_data_and_trailers() {
     .await
     .unwrap();
 }
+
+#[tokio::test(start_paused = true)]
+async fn grpc_and_http_contend_for_the_same_slot_in_both_directions() {
+    let rt = Runtime::new(Echo);
+    let pool = pool(&rt);
+    let service = server(&pool);
+    let http = || {
+        Request::post("/v1/runs")
+            .header(header::AUTHORIZATION, "Bearer fixture")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from_static(
+                br#"{"agent":"desk","input":"hi"}"#,
+            )))
+            .unwrap()
+    };
+    let pending = || StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
+
+    let mut slow = request(pending());
+    slow.headers_mut()
+        .insert("grpc-timeout", "2m".parse().unwrap());
+    let (rpc, busy) = tokio::join!(biased;
+        run(slow,|r| service.handle(r)),
+        service.handle(http())
+    );
+    assert_eq!(busy.status(), 429);
+    check(rpc, 4).await;
+    assert_eq!(service.handle(http()).await.status(), 200);
+
+    let (expired, rpc) = tokio::join!(biased;
+        service.handle(http().map(|_| pending())),
+        run(full(CALL),|r| service.handle(r))
+    );
+    assert_eq!(expired.status(), 408);
+    check(rpc, 8).await;
+    assert_eq!(
+        check(run(full(CALL), |r| service.handle(r)).await, 0)
+            .await
+            .as_ref(),
+        RESULT
+    );
+}
+
+#[tokio::test]
+async fn grpc_length_and_json_expansion_limits_are_enforced_before_execution() {
+    let events = Arc::new(AtomicUsize::new(0));
+    let seen = events.clone();
+    let rt = Runtime::new(Echo).observe(move |_| {
+        seen.fetch_add(1, Ordering::Relaxed);
+    });
+    let pool = pool(&rt);
+    let service = server(&pool);
+    for lengths in [vec!["1"], vec!["16"], vec!["15", "15"], vec!["+15"]] {
+        let mut req = full(CALL);
+        for value in lengths {
+            req.headers_mut()
+                .append(header::CONTENT_LENGTH, value.parse().unwrap());
+        }
+        check(run(req, |r| service.handle(r)).await, 3).await;
+    }
+    // One NUL byte requires six bytes in the normalized JSON representation.
+    let expanded = RunRequest {
+        agent: "desk".to_string(),
+        input: "\0".repeat(11_000),
+    };
+    check(
+        run(full(&wire(&expanded.encode_to_vec())), |r| {
+            service.handle(r)
+        })
+        .await,
+        8,
+    )
+    .await;
+    assert_eq!(events.load(Ordering::Relaxed), 0);
+    let mut valid = full(CALL);
+    valid
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, CALL.len().into());
+    check(run(valid, |r| service.handle(r)).await, 0).await;
+}

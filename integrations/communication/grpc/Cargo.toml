@@ -26,3 +26,7 @@ tokio = { workspace = true, features = ["io-util", "test-util"] }
 toma.workspace = true
 toma-mock.workspace = true
 toma-server.workspace = true
+
+[[example]]
+name = "grpc-agent"
+path = "../../../examples/grpc-agent/main.rs"
