@@ -7,60 +7,14 @@ use std::{
     time::Duration,
 };
 use tempfile::tempdir;
-use toma::{
-    storage::{InstanceCommand, MAX_CHECKPOINT_BYTES},
-    *,
-};
+use toma::{storage::InstanceCommand, *};
 use toma_mock::Echo;
 use toma_storage_memory::MemoryStore;
 use toma_storage_sqlite::SqliteStore;
 
-fn key(tenant: &str) -> InstanceKey {
-    InstanceKey::new(
-        Scope::new(tenant, "user", "conversation").unwrap(),
-        "assistant",
-    )
-    .unwrap()
-}
-fn limits() -> InstanceLimits {
-    InstanceLimits {
-        max_live_per_tenant: 1,
-        max_depth: 0,
-        max_pairs: 2,
-        tree_steps: 10,
-        lifetime: Duration::from_secs(300),
-    }
-}
-fn pool(runtime: &Runtime, limits: InstanceLimits) -> InstancePool<'_> {
-    let template = AgentTemplate::new(
-        Agent::builder("chat").build().unwrap(),
-        "v1",
-        |scope, parent| scope.tenant == "org" && parent.is_none(),
-    )
-    .unwrap();
-    InstancePool::new(runtime, limits)
-        .unwrap()
-        .register(template)
-        .unwrap()
-}
-
-#[derive(Default)]
-struct Count(Arc<AtomicUsize>);
-#[async_trait]
-impl ModelProvider for Count {
-    async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
-        self.0.fetch_add(1, Ordering::Relaxed);
-        if let Some(Turn::User(s)) = req.history.last() {
-            if s == "fail" {
-                return Err(Error::Model);
-            }
-            if s == "huge" {
-                return Ok(Reply::Final(json!("x".repeat(MAX_CHECKPOINT_BYTES))));
-            }
-        }
-        Ok(Reply::Final(json!(req.history.len())))
-    }
-}
+#[path = "../../../../tests/compatibility/mailbox.rs"]
+mod mailbox;
+use mailbox::{Count, key, limits, pool};
 
 async fn lifecycle(store: &dyn InstanceStore) {
     let rt = Runtime::new(Count::default());

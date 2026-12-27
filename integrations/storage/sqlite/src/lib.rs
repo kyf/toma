@@ -293,11 +293,14 @@ impl OutboxStore for SqliteStore {
                 .read(&tx, &encoded)?
                 .map(|b| OutboxState::decode(&key, &b))
                 .transpose()?;
+            let prior = current.as_ref().map_or(0, OutboxState::revision);
             let (state, inbox) = OutboxState::advance(&key, current, &recipient, change)?;
             if let Some(next) = inbox {
                 Table::Instances.write(&tx, &encoded, next.encode()?)?;
             }
-            Table::Outboxes.write(&tx, &encoded, state.encode()?)?;
+            if state.revision() != prior {
+                Table::Outboxes.write(&tx, &encoded, state.encode()?)?;
+            }
             tx.commit().map_err(|_| Error::Storage)?;
             Ok(state)
         })

@@ -144,8 +144,11 @@ impl OutboxStore for MemoryStore {
         let mut inboxes = self.instances.lock().map_err(|_| Error::Storage)?;
         let mut outboxes = self.outboxes.lock().map_err(|_| Error::Storage)?;
         let recipient = inboxes.get(&encoded).ok_or(Error::Denied)?;
-        let (state, inbox) =
-            OutboxState::advance(key, outboxes.get(key).cloned(), recipient, change)?;
+        let current = outboxes.get(key);
+        let (state, inbox) = OutboxState::advance(key, current.cloned(), recipient, change)?;
+        if current.is_some_and(|old| old.revision() == state.revision()) {
+            return Ok(state);
+        }
         state.encode()?;
         if let Some(next) = inbox {
             next.encode()?;

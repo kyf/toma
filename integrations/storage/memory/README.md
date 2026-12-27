@@ -4,7 +4,7 @@
 
 [存储契约](../../../docs/architecture/write-runs.md)和[跨后端公共用例](../../../tests/compatibility/run_store.rs)适用于内存与 SQLite。运行 `cargo test --locked -p toma-storage-memory --test contract` 即可独立检查内存适配器。
 
-[发件箱](../../../examples/event-outbox/README.md)按先实例后发件的顺序加锁。写入前校验两份记录的编码与容量，失败时不改变任一映射。授权回调在锁内复核，不得重入存储。
+[发件箱](../../../examples/event-outbox/README.md)按先实例后发件的顺序加锁。写入前校验两份记录的编码与容量，失败时不改变任一映射。授权回调在锁内复核，不得重入存储。重投已结算的事件会复核权限和入队记录，直接返回原回执，保留原映射。运行 `cargo test --locked -p toma-storage-memory --test mailbox` 验证[共同收发契约](../../../tests/compatibility/README.md)。
 
 InstanceIndex 使用 BTreeMap 对编码后的实例键做范围查询，顺序与 SQLite 一致。分页只复制本页的键和至多一个后续键，释放锁后再逐条读取快照。跨页查询期间可能收到新事件。参见[实例发现契约](../sqlite/tests/instances/discovery.rs)。
 
