@@ -2155,6 +2155,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "toma-local-server"
+version = "0.1.0-dev"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toma",
+ "toma-http1",
+ "toma-mock",
+ "toma-server",
+]
+
+[[package]]
 name = "toma-macros"
 version = "0.1.0-dev"
 dependencies = [

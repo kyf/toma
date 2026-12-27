@@ -1,6 +1,6 @@
 # 在现有 HTTP 服务中挂载 Toma
 
-本说明适用于已有 HTTP 服务的 Rust 宿主。可直接挂载处理器，或用[连接适配器](../../integrations/communication/http1/README.md)解析字节流和驱动回环监听。尚无独立常驻进程。下列直接挂载步骤无需开放端口。
+本说明适用于已有 HTTP 服务的 Rust 宿主。可直接挂载处理器，或用[连接适配器](../../integrations/communication/http1/README.md)解析字节流和驱动回环监听。仅需通过进程接口试用时可运行[本机 Echo 子进程](../toma-local-server/README.md)。下列直接挂载步骤无需开放端口。
 
 ## 装配与路由
 
