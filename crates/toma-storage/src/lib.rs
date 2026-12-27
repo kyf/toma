@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use toma_core::{Error, Result, Scope, ToolCall};
 
 pub const MAX_CHECKPOINT_BYTES: usize = 1 << 20;
+const MAX_SUBMISSION_BYTES: usize = MAX_CHECKPOINT_BYTES - 4096;
 
 fn valid(value: &str) -> bool {
     !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
@@ -253,17 +254,14 @@ impl RunState {
         };
         record.changes.push(transition);
         let next = Self(record);
-        // Leave room for actor and receipt even for a near-limit submission.
-        if expected == 0 {
-            let bytes = next.encode()?;
-            if bytes.len() > MAX_CHECKPOINT_BYTES - 4096
-                || Self::decode(key, &bytes)
-                    .map_err(|_| Error::InvalidInput)?
-                    .intent()
-                    != next.intent()
-            {
-                return Err(Error::InvalidInput);
-            }
+        // Apply the same size, round-trip and transition checks as recovery.
+        if expected == 0
+            && Self::decode(key, &next.encode()?)
+                .map_err(|_| Error::InvalidInput)?
+                .intent()
+                != next.intent()
+        {
+            return Err(Error::InvalidInput);
         }
         Ok(next)
     }
@@ -278,8 +276,14 @@ impl RunState {
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(Error::Storage);
         }
-        let record: Record = serde_json::from_slice(bytes).map_err(|_| Error::Storage)?;
+        let mut record: Record = serde_json::from_slice(bytes).map_err(|_| Error::Storage)?;
         Self::validate_record(key, &record)?;
+        // Only the original submission must leave room for the actor and
+        // receipt. Count its canonical bytes, not the whole restored history.
+        let later = record.changes.split_off(1);
+        serde_json::to_writer(SubmissionSpace(MAX_SUBMISSION_BYTES), &record)
+            .map_err(|_| Error::Storage)?;
+        record.changes.extend(later);
         Ok(Self(record))
     }
 
@@ -295,6 +299,23 @@ impl RunState {
             change.check(previous).map_err(|_| Error::Storage)?;
             previous = Some(change.phase());
         }
+        Ok(())
+    }
+}
+
+// Count encoded bytes without allocating another copy of the private payload.
+struct SubmissionSpace(usize);
+
+impl std::io::Write for SubmissionSpace {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or(std::io::ErrorKind::InvalidData)?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
         Ok(())
     }
 }

@@ -387,9 +387,15 @@
 - [MCP HTTP 分支检查](https://github.com/kyf/toma/actions/runs/52109466186)通过 505 项测试、37 个 Rust 示例、2 个 Python 场景、CLI、格式、Clippy、Rustdoc 和文档链接检查。确认实际 HTTP/1.1 内存双向流上的拒绝、发现和调用。另在本地轮换线程数执行 20 轮 MCP 入口测试，每轮 11 项通过。
 - [Node.js 客户端](../../examples/grpc-interop/run.mjs)独立处理两个 Protobuf 消息，校验多字节文本、步骤、状态尾部、错误正文、流取消和名额回收。[Rust 宿主](../../examples/grpc-interop/main.rs)仅提供回环单连接 Echo。开发机通过固定字节向量和临时 Node.js HTTP/2 测试对端检查。因离线依赖不全，跨语言运行以 GitHub CI 中的 grpc-node 输出为准。没有对外部署或引入 npm 包，未验收第三方 SDK 或 TLS。
 
+## 2026-12-27 · 恢复时验证写入空间与公共存储契约
+
+- [MCP 主线检查](https://github.com/kyf/toma/actions/runs/52110056918)与 [Node.js 分支检查](https://github.com/kyf/toma/actions/runs/52110225043)均通过 505 项测试、37 个 Rust 示例和两个 Python 场景。后者在真实 HTTP/2 回环连接上完成 Rust 与 Node.js 通信。取消占用名额的流后，无效凭据探针从 8 恢复至 16，下一次合法调用成功并返回两步。
+- [边界测试](../../crates/toma-storage/tests/write_limits.rs)先复现首条提交少预留一字节时仍可恢复的问题。修复后，初始提交恰好预留 4 KiB 能通过审批、独占写入和完成，四个阶段均拒绝还原超限提交。格式保持 v1，不改写异常数据。
+- 将 [RunStore 公共验收](../../tests/compatibility/README.md)移至独立目录，内存与 SQLite 各自执行，新增失败提交、非法审批、无效回执和修订冲突的原子性检查。开发机离线工作区子集通过 7 项定向测试和对应 Clippy。工作区全量结果以 GitHub CI 为准。PostgreSQL 尚无实现或运行证据。
+
 ## 下一个可独立验收的增量
 
-1. 按 M2 核对可跨后端复用的存储契约测试，优先补足内存、SQLite 的差异和错误路径，为 PostgreSQL 留下相同的验收入口。
+1. 将实例收件箱和发件箱的关键契约移入跨后端验收入口。验证投递回执丢失后重试不重复入队，核对失败回滚和租户隔离。PostgreSQL 的真实事务验证单独记录。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

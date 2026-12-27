@@ -2,7 +2,7 @@
 
 `toma_storage_memory::MemoryStore::default()` 提供单进程的 RunStore、InstanceStore、OutboxStore、BudgetStore、LoopStore、TemplateStore 和 FactStore。克隆实例共用同一份映射和版本检查，新建实例没有旧数据。进程结束即失去检查点，不适合作为真实业务写入的恢复依据。没有自动过期或容量淘汰，宿主需要限制任务数量。
 
-[存储契约](../../../docs/architecture/write-runs.md)和[相同的后端测试](../sqlite/tests/contract.rs)适用于内存与 SQLite。
+[存储契约](../../../docs/architecture/write-runs.md)和[跨后端公共用例](../../../tests/compatibility/run_store.rs)适用于内存与 SQLite。运行 `cargo test --locked -p toma-storage-memory --test contract` 即可独立检查内存适配器。
 
 [发件箱](../../../examples/event-outbox/README.md)按先实例后发件的顺序加锁。写入前校验两份记录的编码与容量，失败时不改变任一映射。授权回调在锁内复核，不得重入存储。
 

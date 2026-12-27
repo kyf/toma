@@ -49,7 +49,8 @@
 - [x] [多步任务内显式挂起写入并审批](../../integrations/storage/sqlite/tests/loops/approval.rs)。模板、工具版本、原参数与宿主操作 ID 绑定，支持提交、批准、拒绝、撤回和重开核验。审批决定本身不执行写入。
 - [x] [审批后独占执行与凭证核对](../../integrations/storage/sqlite/tests/loops/approval/dispatch.rs)。覆盖双连接竞争、写入资格提交后撤权、回执丢失、三处子进程退出及离线重开。
 - [x] [审批后继续循环](../../examples/approved-loop/README.md)。宿主同意后仅向模型回传终态，用原模型调用 ID 关联。验证重开、并发回传、多个操作、历史校验与步骤上限。
-- [ ] 补充 PostgreSQL 后端契约测试。
+- [x] [单次写入公共契约](../../tests/compatibility/README.md)可分别从内存与 SQLite 运行。创建和恢复统一验证首条提交的预留空间，测试失败写入不推进状态或事件。
+- [ ] 在 PostgreSQL 的独立连接上执行公共契约，补充事务中断、重开、未知结果与损坏记录测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。[HTTP 处理器](../../apps/toma-server/tests/writes.rs)也已复测这三个位置。
 - [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。
 - [x] [进程内事件唤醒](../../examples/event-worker/README.md)在入队提交后通知，启动时恢复扫描，按作用域合并信号。验证停止、撤权、重开与名额恢复。
