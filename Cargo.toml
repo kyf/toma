@@ -4,6 +4,7 @@ members = [
     "crates/*",
     "integrations/communication/local",
     "integrations/communication/http1",
+    "integrations/communication/grpc",
     "integrations/providers/mock",
     "integrations/providers/text",
     "integrations/providers/ollama",
@@ -43,6 +44,7 @@ bytes = "1"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
+prost = "0.14"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 toma-http1 = { path = "integrations/communication/http1" }

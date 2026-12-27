@@ -48,7 +48,7 @@ flowchart TD
 | eval | [有界场景集、业务断言与同集回归比较](../../examples/domain-eval/README.md) | core，测试可使用 SDK |
 | macros | 生成工具注册与描述代码 | 宏解析依赖，避免反向依赖 SDK |
 
-`integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，[Server](../../apps/toma-server/README.md) 在同一实例池上处理 HTTP 请求和[单次写入恢复](../../examples/http-write-recovery/README.md)，宿主提供身份、导出授权和操作映射。[HTTP/1.1 适配器](../../integrations/communication/http1/README.md)在通信层解析已接收的流或驱动本机回环监听，不引入业务逻辑。[本机 Echo 子进程](../../apps/toma-local-server/README.md)作为独立应用装配同一 SDK、Server 和连接适配器，宿主控制版本注册表、作用域与逐别名授权。多个模板共用一个实例池和 Server，授权在身份解析后按完整作用域检查，在实例创建和执行时复核。gRPC 待实现。管理平台后续独立演进。
+`integrations/` 下按 providers、tools、storage、sandbox、communication 分组。CLI 优先支持本地 TOML，[Server](../../apps/toma-server/README.md) 在同一实例池上处理 HTTP 请求和[单次写入恢复](../../examples/http-write-recovery/README.md)，宿主提供身份、导出授权和操作映射。[HTTP/1.1 适配器](../../integrations/communication/http1/README.md)在通信层解析已接收的流或驱动本机回环监听，不引入业务逻辑。[本机 Echo 子进程](../../apps/toma-local-server/README.md)作为独立应用装配同一 SDK、Server 和连接适配器，宿主控制版本注册表、作用域与逐别名授权。多个模板共用一个实例池和 Server，授权在身份解析后按完整作用域检查，在实例创建和执行时复核。[gRPC 适配器](../../integrations/communication/grpc/README.md)将 Protobuf 单次调用映射到原有运行处理器。正文在身份和名额检查后读取，协议层不创建第二个实例池。管理平台后续独立演进。
 
 ## 模板定义与当前权限
 

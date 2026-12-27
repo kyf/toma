@@ -370,9 +370,15 @@
 - [8 项注册表测试](../../apps/toma-local-server/src/registry_tests.rs)在本地使用缓存的 Rust 依赖编译，Clippy 通过，轮换线程数运行 30 轮通过。覆盖同名多版本、重复作用域与凭据拒绝、跨目录访问、租户配额共享与回收。未授权别名不进入运行时。另增[子进程验收](../../apps/toma-local-server/tests/process.rs)和[双租户 Python 示例](../../examples/local-server/README.md)。
 - 本地缺少 httpdate 离线依赖，子进程及完整工作区运行以本次 GitHub CI 为准。只支持本机 Echo，域内权限配置随进程启动固定。未部署外部服务。
 
+## 2026-12-27 · 可挂载的 gRPC 单次运行
+
+- [e365e45 的推送检查](https://github.com/kyf/toma/actions/runs/52091836017)通过 482 项测试，双租户示例的三次授权和一次拒绝均符合预期。[gRPC 契约](../../integrations/communication/grpc/proto/toma/v1/agent.proto)定义 RunRequest 和 RunResponse。适配器将单次运行交给同一个 Server，不注册额外模型或放宽权限。
+- [首次分支检查](https://github.com/kyf/toma/actions/runs/52092089579)通过 490 项测试。8 项新增测试覆盖实际 HTTP/2 客户端与服务端在内存流上往返、响应尾部、授权前不读取正文、拒绝非法报文、取消、撤权和运行结果一致性。后续补充跨协议双向争用、长度与 JSON 转义膨胀检查及[示例](../../examples/grpc-agent/README.md)。
+- 开发机离线缓存缺少 prost 等依赖，完整运行以 [PR #5](https://github.com/kyf/toma/pull/5) 的工作区检查为准。未启动外部服务，未做跨语言、独立网络入口、持久写入 RPC 或跨机邮箱验证。
+
 ## 下一个可独立验收的增量
 
-1. 验证可挂载的 gRPC 单次运行，复用 HTTP 和 Embedded 的身份、别名、配额、步骤和错误处理契约，覆盖畸形消息与拒绝路径。
+1. 验证本机 MCP Streamable HTTP 服务端与已有客户端的端到端通信。优先检查显式导出、请求身份、协议协商、取消和消息上限，限制在本机或内存连接。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
