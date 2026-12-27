@@ -9,6 +9,8 @@ description = "由宿主进程控制的 Toma 本机 Echo 服务。"
 workspace = true
 
 [dependencies]
+cap-std.workspace = true
+toml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net"] }
@@ -18,4 +20,7 @@ toma-mock.workspace = true
 toma-server.workspace = true
 
 [dev-dependencies]
+http.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
 tempfile.workspace = true
