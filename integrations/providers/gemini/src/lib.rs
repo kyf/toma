@@ -96,7 +96,8 @@ mod tests {
             history: &history,
             tools: &[],
         })?;
-        let expected = "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent";
+        let expected =
+            "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent";
         assert_eq!(request.url().as_str(), expected);
         let bytes = request.body().unwrap().as_bytes().unwrap();
         let data: Value = serde_json::from_slice(bytes).unwrap();
@@ -105,7 +106,10 @@ mod tests {
         assert!(request.headers()["x-goog-api-key"].is_sensitive());
         assert_eq!(data["systemInstruction"]["parts"][0]["text"], "policy");
         assert_eq!(data["generationConfig"]["maxOutputTokens"], 42);
-        assert_eq!(data["contents"][1], json!({"role":"model","parts":[{"text":"prior"}]}));
+        assert_eq!(
+            data["contents"][1],
+            json!({"role":"model","parts":[{"text":"prior"}]})
+        );
         Ok(())
     }
 

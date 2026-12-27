@@ -99,7 +99,10 @@ mod tests {
         assert!(request.headers()["authorization"].is_sensitive());
         assert_eq!(data["system"], "policy");
         assert_eq!(data["max_tokens"], 42);
-        assert_eq!(data["messages"][1], json!({"role":"assistant","content":"prior"}));
+        assert_eq!(
+            data["messages"][1],
+            json!({"role":"assistant","content":"prior"})
+        );
         Ok(())
     }
 

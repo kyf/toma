@@ -92,8 +92,14 @@ mod tests {
         assert!(!data.to_string().contains("fixture"));
         assert_eq!(data["options"]["num_predict"], 42);
         assert_eq!(data["stream"], false);
-        assert_eq!(data["messages"][0], json!({"role":"system","content":"policy"}));
-        assert_eq!(data["messages"][2], json!({"role":"assistant","content":"prior"}));
+        assert_eq!(
+            data["messages"][0],
+            json!({"role":"system","content":"policy"})
+        );
+        assert_eq!(
+            data["messages"][2],
+            json!({"role":"assistant","content":"prior"})
+        );
         Ok(())
     }
 
