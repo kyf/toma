@@ -18,6 +18,9 @@ check_example toma chatbot '"second -> third"'
 check_example toma skill-agent 'ticket number'
 check_example toma lesson-evidence 'Evaporation turns liquid into gas. [physics/v2/water]'
 check_example toma multi-agent 'worker -> coordinator: ticket-42'
+case "$(uname -s)" in
+    Linux|Darwin|FreeBSD|OpenBSD|NetBSD) check_example toma-local unix-mailbox 'worker -> desk ticket-42' ;;
+esac
 check_example toma team-delegation 'review=accepted trace=accepted steps_left=0'
 check_example toma-storage-sqlite stored-team 'duplicate=rejected steps_left=2 tokens_left=6 cost_left=24'
 check_example toma session-handoff 'handoffs expert handled'

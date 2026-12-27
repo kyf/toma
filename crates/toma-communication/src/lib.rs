@@ -43,6 +43,12 @@ pub struct Message {
 }
 
 impl Message {
+    /// Absolute local deadline inherited by a reply. A transport must never
+    /// grant another full TTL after waiting in a queue.
+    pub fn expires_at(&self) -> Option<Instant> {
+        self.route.expires
+    }
+
     pub fn is_expired(&self) -> bool {
         self.route
             .expires

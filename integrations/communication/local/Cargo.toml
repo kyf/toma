@@ -3,20 +3,27 @@ name = "toma-local"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "同一主机的事件扫描提示与实例名额协调。"
+description = "同一主机的邮箱传输、事件扫描提示与实例名额协调。"
 
 [lints]
 workspace = true
 
 [target.'cfg(unix)'.dependencies]
+toma-communication.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 toma-core.workspace = true
 libc = "0.2"
 toma-runtime.workspace = true
 toma-storage.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net", "io-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 tempfile.workspace = true
 toma.workspace = true
 toma-mock.workspace = true
 toma-storage-sqlite = { path = "../../storage/sqlite" }
+
+[[example]]
+name = "unix-mailbox"
+path = "../../../examples/unix-mailbox/main.rs"

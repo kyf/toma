@@ -2120,9 +2120,12 @@ name = "toma-local"
 version = "0.1.0-dev"
 dependencies = [
  "libc",
+ "serde",
+ "serde_json",
  "tempfile",
  "tokio",
  "toma",
+ "toma-communication",
  "toma-core",
  "toma-mock",
  "toma-runtime",
