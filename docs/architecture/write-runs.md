@@ -29,8 +29,8 @@ stateDiagram-v2
 
 [存储接口](../../crates/toma-storage/src/lib.rs)提供 load 和 commit。创建要求预期修订号为 0，每次合法变更增加 1。并发提交同一修订号至多一个成功。Conflict 要求重读。InvalidTransition 表示当前阶段不允许该操作。Storage 包含格式异常、事务失败等，不能按空状态初始化。
 
-格式 1 把作用域绑定和最多四次有序转换一起原子保存，检查点最多 1 MiB，初始提交保留 4 KiB 供审批人与凭证使用。恢复会验证格式、身份和整个转换序列。状态包含敏感输入，只能交给受信主体。changes_since(revision) 只提供该修订号之后的阶段和序号，消费者用 RunKey 与修订号去重，不回放动作。这里的修订号和运行时 RunEvent 的 sequence 独立。
+格式 1 把作用域绑定和最多四次有序转换一起原子保存，检查点最多 1 MiB，初始提交保留 4 KiB 供审批人与凭证使用。恢复会验证格式、身份和整个转换序列。还原第一条提交的紧凑 JSON 后按相同上限核算字节，后续审批与回执可使用当初预留的空间。首次提交缺少预留空间返回 InvalidInput，恢复遇到同类异常则返回 Storage 并保留原记录。状态包含敏感输入，只能交给受信主体。changes_since(revision) 只提供该修订号之后的阶段和序号，消费者用 RunKey 与修订号去重，不回放动作。这里的修订号和运行时 RunEvent 的 sequence 独立。
 
 - [内存](../../integrations/storage/memory/README.md)适合短期测试。
 - [SQLite](../../integrations/storage/sqlite/README.md)适合单机持久化。中断后重新打开同一文件，使用相同 RunKey。
-- [共同测试](../../integrations/storage/sqlite/tests/contract.rs)覆盖并发、终态、载荷限制、越权键查询和事件脱敏。状态校验不能防止具有数据库写权限的攻击者篡改记录。存储访问和备份由宿主保护。
+- [共同测试](../../tests/compatibility/README.md)覆盖并发、终态、载荷限制、失败回滚、越权键查询和事件脱敏。[SQLite 专项测试](../../integrations/storage/sqlite/tests/contract.rs)覆盖重开和损坏记录保护。状态校验不能防止具有数据库写权限的攻击者篡改记录。存储访问和备份由宿主保护。

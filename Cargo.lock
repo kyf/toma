@@ -2445,6 +2445,8 @@ name = "toma-storage-memory"
 version = "0.1.0-dev"
 dependencies = [
  "async-trait",
+ "serde_json",
+ "tokio",
  "toma-core",
  "toma-memory",
  "toma-storage",
