@@ -25,6 +25,7 @@
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
+| [销售助手 HTTP 写入恢复](http-write-recovery/README.md) | `cargo run --locked -p toma-server --example http-write-recovery` |
 | [共享运行时的 HTTP 请求](http-server/README.md) | `cargo run --locked -p toma-server --example http-server` |
 | [双成员委派和汇总](team-delegation/README.md) | `cargo run --locked -p toma --example team-delegation` |
 | [跨进程任务去重与结算](stored-team/README.md) | `cargo run --locked -p toma-storage-sqlite --example stored-team` |

@@ -1,5 +1,6 @@
 //! Host-mounted HTTP endpoint. The host supplies identity, transport and a shared pool.
 //! No listener, secret store, ambient credentials or default exports.
+mod writes;
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header};
 use http_body::Body;
@@ -28,6 +29,14 @@ pub struct Server<'a> {
     authenticate: Box<Authenticate>,
     authorize: Box<Authorize>,
     slots: Semaphore,
+}
+
+// Hold the same server permit through authorization, dispatch and delivery.
+struct Admission<'a> {
+    _slot: tokio::sync::SemaphorePermit<'a>,
+    credential: String,
+    scope: Scope,
+    bytes: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -154,11 +163,15 @@ impl<'a> Server<'a> {
         respond(self.dispatch(request).await)
     }
 
-    async fn dispatch<B>(&self, request: Request<B>) -> HttpResult
+    async fn admit<B>(
+        &self,
+        request: Request<B>,
+        path: &str,
+    ) -> std::result::Result<Admission<'_>, StatusCode>
     where
         B: Body<Data = Bytes>,
     {
-        if request.uri().path() != "/v1/runs" || request.uri().query().is_some() {
+        if request.uri().path() != path || request.uri().query().is_some() {
             return Err(StatusCode::NOT_FOUND);
         }
         if request.method() != Method::POST {
@@ -202,6 +215,29 @@ impl<'a> Server<'a> {
         if length.is_some_and(|n| n != bytes.len()) {
             return Err(StatusCode::BAD_REQUEST);
         }
+        Ok(Admission {
+            _slot,
+            credential: credential.to_owned(),
+            scope,
+            bytes,
+        })
+    }
+
+    fn allows(&self, credential: &str, scope: &Scope, alias: &str, template: &TemplateId) -> bool {
+        (self.authenticate)(credential).as_ref() == Some(scope)
+            && (self.authorize)(scope, alias, template)
+    }
+
+    async fn dispatch<B>(&self, request: Request<B>) -> HttpResult
+    where
+        B: Body<Data = Bytes>,
+    {
+        let Admission {
+            _slot,
+            credential,
+            scope,
+            bytes,
+        } = self.admit(request, "/v1/runs").await?;
         let Input { agent, input } =
             serde_json::from_slice(&bytes).map_err(|_| StatusCode::BAD_REQUEST)?;
         if input.trim().is_empty() || !valid_alias(&agent) {
@@ -209,9 +245,7 @@ impl<'a> Server<'a> {
         }
         let template = self.exports.get(&agent).ok_or(StatusCode::FORBIDDEN)?;
         let check = || {
-            if (self.authenticate)(credential).as_ref() != Some(&scope)
-                || !(self.authorize)(&scope, &agent, template)
-            {
+            if !self.allows(&credential, &scope, &agent, template) {
                 Err(StatusCode::FORBIDDEN)
             } else {
                 Ok(())

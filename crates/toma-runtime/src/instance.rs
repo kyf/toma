@@ -10,6 +10,7 @@ mod team;
 pub use team::{DelegatedResult, StoredTeam, TaskStatus, Team};
 mod template;
 mod worker;
+mod write;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
 pub use batch::{BatchDelivery, BatchItem, BatchReport};
 pub use discovery::{InstanceCursor, QueuedEvent, QueuedPage};

@@ -221,6 +221,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
     ) -> Result<RunState> {
         let state = self.load(key).await?;
         let input = self.authorize(key, state.intent())?;
+        check()?;
         if matches!(
             state.phase(),
             RunPhase::WaitingApproval | RunPhase::Approved

@@ -25,4 +25,4 @@ Completed order-1
 | 已预留，业务写入尚未发出 | 只查凭证，仍不确定时保持 Reconciling | 0 |
 | 业务库已提交，运行时未保存凭证 | 查询原单并保存回执 | 1 |
 
-示例验证单次写入和恢复。客户筛选、模型生成建议、真实人工审批界面和完整多步骤销售工作流尚未接入。参见[写入状态机](../../docs/architecture/write-runs.md)。
+[HTTP 恢复示例](../http-write-recovery/README.md)复用这份 CRM，并在可挂载的 Server 入口验证相同的三个中断位置。示例验证单次写入和恢复。客户筛选、模型生成建议、真实人工审批界面和完整多步骤销售工作流尚未接入。参见[写入状态机](../../docs/architecture/write-runs.md)。

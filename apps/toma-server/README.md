@@ -1,6 +1,6 @@
 # 可挂载的 HTTP 入口
 
-`toma-server` 作为库接收 `http::Request<B>`，返回 `http::Response<Full<Bytes>>`。宿主将它挂载到已有的 HTTP 服务中，使用和 Embedded 相同的 InstancePool。当前支持短期实例的单次请求。[离线示例](../../examples/http-server/main.rs)直接调用处理器，无网络连接、监听端口或真实令牌。
+`toma-server` 作为库接收 `http::Request<B>`，返回 `http::Response<Full<Bytes>>`。宿主将它挂载到已有的 HTTP 服务中，使用和 Embedded 相同的 InstancePool。支持短期实例的单次请求，另有宿主显式挂载的单次写入恢复入口。[离线示例](../../examples/http-server/main.rs)直接调用处理器，无网络连接、监听端口或真实令牌。
 
 ```bash
 cargo run --locked -p toma-server --example http-server
@@ -22,6 +22,19 @@ cargo test --locked -p toma-server
 ```
 
 `agent` 是宿主导出的别名，使用 1 至 64 个 ASCII 字母、数字、下划线或短横线。别名绑定固定名称和版本。客户端不能在 JSON 中指定模板版本、主体、租户、会话、指令、能力、模型或额度。每次请求创建独立的短期实例。新请求可能重新执行操作，此入口不提供幂等键或持久写入恢复。
+
+## 受权的单次写入恢复
+
+[恢复示例](../../examples/http-write-recovery/README.md)使用 `Server::handle_write_resume`。该处理器单独挂载到 `POST /v1/writes/resume`，与普通运行请求共用认证、消息大小限制、Server 并发名额和实例池。请求必须同时提供导出别名和宿主登记的操作代号。两者都限 1 至 64 个 ASCII 字母、数字、下划线或短横线。
+
+```json
+{"agent":"support","operation":"ticket-7"}
+```
+
+- 宿主用当前 Scope、别名和代号查找已有 RunKey。映射必须检查当前用户对具体操作的执行权限，且每次核验都必须返回同一个键。凭据、映射或别名权限失效均拒绝请求。客户端不能指定执行主体、运行键、工具参数或审批决定。
+- 每个请求取得独立的根实例，消耗一个树步骤。只接受默认策略下的独立 WriteRun。运行时检查模板与工具版本、业务策略、写入授权和期限，并在预留后、发起写入或查询凭证前复核权限。释放宿主名额后再次核对交付授权。
+- 请求可能执行已获批的写入。WaitingApproval 等待宿主另行审核。已进入 Reconciling 的请求只查外部凭证。成功响应只包含阶段，例如 `{"phase":"Completed"}`。原始业务凭证、审批人、参数和内部键均不返回。HTTP 200 不保证业务已完成。
+- 竞争失败可能返回 409。提交时断开或交付前撤权仍可能已经产生副作用，按已有操作核对，不新建操作代号。此入口不提供审批或多步循环恢复。运行 `cargo test --locked -p toma-server --test writes` 验证[恢复契约](tests/writes.rs)。
 
 ## 身份与执行
 

@@ -2282,11 +2282,14 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "toma",
  "toma-mock",
+ "toma-storage-sqlite",
 ]
 
 [[package]]
