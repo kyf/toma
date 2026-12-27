@@ -317,9 +317,14 @@
 - [12 项专项测试](../../integrations/storage/temporary/tests/workspace.rs)通过，轮换线程数运行 50 轮通过。覆盖修改时竞争、同时确认、审查中换版与取消、独立主体、摘要不一致、同名跨工作区、越权和文件句柄释放。
 - [编程助手](../../examples/coding-agent/README.md)与 `bash scripts/check.sh` 通过。工作区 405 项测试、29 个离线示例、CLI、静态检查和文档通过。样本使用独立的离线模型实例，未执行生成代码。未接入通用容器或真实业务服务。
 
+## 2026-12-27 · 可选纯文本模型
+
+- [8b9c8e6 的推送检查](https://github.com/kyf/toma/actions/runs/51976552981)通过。[纯文本适配器](../../integrations/providers/text/README.md)支持 Ollama、Anthropic 和 Gemini。使用固定目标、显式输出上限，拒绝不能无损转换的工具历史、混合内容和未正常结束的回复。
+- 本地 `cargo test --offline -p toma-text-transport -p toma-ollama -p toma-anthropic -p toma-gemini` 通过 9 项。完整工作区以该版本的 GitHub CI 为准。没有发送模型请求或验证真实账单。
+
 ## 下一个可独立验收的增量
 
-1. 补齐可选纯文本模型适配器。离线核对 Ollama、Anthropic 和 Gemini 的请求、输出上限、对话历史、凭据边界与不支持的响应。
+1. 补充跨进程任务的预算结算和去重，在同一协议测试中验证进程退出、重复请求、迟到响应、取消和作用域隔离。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

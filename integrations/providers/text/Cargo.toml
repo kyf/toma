@@ -1,0 +1,19 @@
+[package]
+name = "toma-text-transport"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "纯文本模型共用的受限 JSON 传输和历史检查。"
+
+[lints]
+workspace = true
+
+[dependencies]
+reqwest.workspace = true
+serde_json.workspace = true
+toma-core.workspace = true
+toma-model.workspace = true
+
+[dev-dependencies]
+http.workspace = true
+tokio.workspace = true
