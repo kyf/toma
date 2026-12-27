@@ -23,6 +23,14 @@ pub struct TaskSignal {
 }
 
 impl TaskSignal {
+    /// A detached deadline for a task whose cancellation is managed by a durable ledger.
+    pub fn until(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            stop: watch::channel(false).0,
+        }
+    }
+
     pub fn deadline(&self) -> Instant {
         self.deadline
     }
@@ -74,11 +82,7 @@ impl TaskBook {
 
     /// A failed admission consumes no ID. Once admitted, an ID cannot be reused.
     pub fn claim<'a>(&'a self, id: &'a str, deadline: Instant) -> Result<TaskLease<'a>> {
-        if !(1..=128).contains(&id.len())
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
-        {
+        if !toma_core::valid_task_id(id) {
             return Err(Error::InvalidInput);
         }
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
@@ -88,10 +92,7 @@ impl TaskBook {
         if state.tasks.len() >= self.max_tasks || state.active >= self.max_in_flight {
             return Err(Error::Full);
         }
-        let signal = TaskSignal {
-            deadline,
-            stop: watch::channel(false).0,
-        };
+        let signal = TaskSignal::until(deadline);
         signal.check()?;
         state.active += 1;
         state

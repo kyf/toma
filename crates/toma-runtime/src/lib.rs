@@ -8,7 +8,7 @@ pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, DelegatedResult,
     EventWorker, InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval,
-    LoopReport, QueuedEvent, QueuedPage, TaskStatus, Team, TemplateId, WakeReport,
+    LoopReport, QueuedEvent, QueuedPage, StoredTeam, TaskStatus, Team, TemplateId, WakeReport,
     WorkflowApproval, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
@@ -403,12 +403,12 @@ impl Runtime {
             tokio::select! {
                 biased;
                 _=cancel.cancelled()=>Err(Error::Cancelled),
-                _=async {
+                error=async {
                     match control {
-                        Some(control) => control.task_cancelled().await,
+                        Some(control) => control.task_stopped().await,
                         None => std::future::pending().await,
                     }
-                }=>Err(Error::Cancelled),
+                }=>Err(error),
                 _=stream::disconnected(previews)=>Err(Error::Cancelled),
                 _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
                 result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
@@ -523,6 +523,10 @@ impl Runtime {
         for step in journal.step + 1..=def.max_steps {
             if let Some(control) = journal.control {
                 control.charge(scope)?;
+                if let Some(task) = &control.stored {
+                    task.charge(step).await?;
+                    control.check_active(scope)?;
+                }
             }
             journal.step = step;
             let action = agent.strategy().decide(&history)?;
@@ -552,6 +556,9 @@ impl Runtime {
                         }
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
+                        if let Some(task) = journal.control.and_then(|c| c.stored.as_ref()) {
+                            task.check().await?;
+                        }
                         // A reservation is never a license to bypass a late cancellation.
                         self.before_dispatch(scope, journal, cancel, deadline, || {
                             Action::CallModel
@@ -602,6 +609,9 @@ impl Runtime {
                     let name = call.name.clone();
                     let call_id = call.id.clone();
                     journal.record(EventKind::ToolStarted { name: name.clone() });
+                    if let Some(task) = journal.control.and_then(|c| c.stored.as_ref()) {
+                        task.check().await?;
+                    }
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::CallTool(call.clone())
                     })?;

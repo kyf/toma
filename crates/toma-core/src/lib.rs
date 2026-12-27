@@ -5,6 +5,14 @@ use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// The same bounded opaque task ID is used for local and durable delegation.
+pub fn valid_task_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
+}
+
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum Error {
     #[error("invalid configuration: {0}")]

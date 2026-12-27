@@ -96,7 +96,7 @@ impl Runtime {
 
 enum Debit {
     Local(BudgetAccount),
-    Stored(Arc<dyn BudgetStore>, BudgetKey, ModelReservation),
+    Stored(Arc<dyn BudgetStore>, BudgetKey, Box<BudgetChange>),
 }
 
 pub(super) struct Reservation {
@@ -107,6 +107,13 @@ pub(super) struct Reservation {
 }
 
 impl Meter {
+    pub(super) fn store(&self) -> Result<Arc<dyn BudgetStore>> {
+        match &self.source {
+            Source::Stored(store, _) => Ok(store.clone()),
+            Source::Local(_) => Err(Error::Config("team budget requires a stored meter".into())),
+        }
+    }
+
     pub(super) fn stored_rates(&self) -> Result<TokenRates> {
         match &self.source {
             Source::Stored(..) => Ok(self.rates),
@@ -148,7 +155,11 @@ impl Meter {
                     rates: self.rates,
                 };
                 item.amount()?;
-                Debit::Stored(store.clone(), key, item)
+                let change = match journal.control.and_then(|c| c.stored.as_ref()) {
+                    Some(task) => task.reservation(&key, journal.step, item)?,
+                    None => BudgetChange::Reserve(item),
+                };
+                Debit::Stored(store.clone(), key, Box::new(change))
             }
         };
         Ok(Reservation {
@@ -171,11 +182,7 @@ impl Reservation {
         let next_run = run.map(|v| v.after(self.amount)).transpose()?;
         match self.debit {
             Debit::Local(account) => account.debit(self.amount)?,
-            Debit::Stored(store, key, item) => {
-                store
-                    .change_budget(&key, BudgetChange::Reserve(item))
-                    .await?;
-            }
+            Debit::Stored(store, key, change) => store.change_budget(&key, *change).await?,
         }
         *run = next_run;
         Ok(EventKind::ModelReserved {

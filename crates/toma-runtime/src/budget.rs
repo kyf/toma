@@ -99,6 +99,16 @@ impl ModelBinding {
         self.counter.as_ref().map(|c| c.budget)
     }
 
+    pub(super) fn team_meter(
+        &self,
+    ) -> Result<(
+        std::sync::Arc<dyn toma_storage::BudgetStore>,
+        crate::TokenRates,
+    )> {
+        let meter = self.meter.as_ref().ok_or(Error::UnsupportedModel)?;
+        Ok((meter.store()?, meter.stored_rates()?))
+    }
+
     pub(super) fn stored_prices(&self) -> Result<Option<(crate::TokenRates, u32)>> {
         self.meter
             .as_ref()

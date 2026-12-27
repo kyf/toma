@@ -5,7 +5,7 @@ mod durable;
 mod resumable;
 pub use resumable::{LoopApproval, LoopReport, WorkflowApproval, WorkflowReport};
 mod team;
-pub use team::{DelegatedResult, TaskStatus, Team};
+pub use team::{DelegatedResult, StoredTeam, TaskStatus, Team};
 mod template;
 mod worker;
 use super::{Agent, AgentDefinition, Cancellation, Preview, Runtime, Session};
@@ -100,6 +100,7 @@ pub(super) struct Control<'a> {
     tree: Arc<Tree>,
     lineage: Vec<&'a AgentTemplate>,
     task: Option<toma_coordination::TaskSignal>,
+    pub(super) stored: Option<team::StoredTask>,
     access: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
 }
 
@@ -152,10 +153,19 @@ impl Control<'_> {
     pub(super) fn check_task(&self) -> Result<()> {
         self.task.as_ref().map_or(Ok(()), |task| task.check())
     }
-    pub(super) async fn task_cancelled(&self) {
-        match &self.task {
-            Some(task) => task.cancelled().await,
-            None => std::future::pending().await,
+    pub(super) async fn task_stopped(&self) -> Error {
+        let Some(task) = &self.task else {
+            return std::future::pending().await;
+        };
+        if let Some(stored) = &self.stored {
+            tokio::select! {
+                biased;
+                _=task.cancelled()=>Error::Cancelled,
+                error=stored.watch()=>error,
+            }
+        } else {
+            task.cancelled().await;
+            Error::Cancelled
         }
     }
 }
@@ -253,6 +263,7 @@ impl<'r> InstancePool<'r> {
                 tree,
                 lineage: Vec::new(),
                 task: None,
+                stored: None,
                 access: None,
             },
         )
@@ -350,6 +361,7 @@ impl AgentInstance<'_> {
                 tree: self.control.tree.clone(),
                 lineage: self.control.lineage.clone(),
                 task: self.control.task.clone(),
+                stored: self.control.stored.clone(),
                 access: self.control.access,
             },
         )
@@ -365,6 +377,7 @@ impl AgentInstance<'_> {
             tree: self.control.tree.clone(),
             lineage: self.control.lineage.clone(),
             task: self.control.task.clone(),
+            stored: self.control.stored.clone(),
             access: Some(&allowed),
         };
         self.session

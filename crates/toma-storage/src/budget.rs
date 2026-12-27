@@ -1,5 +1,6 @@
 //! Bounded, create-only accounts for a host-defined budget period.
 //! A reservation grants one dispatch only to the caller that first records it.
+mod team;
 use crate::{InstanceKey, MAX_CHECKPOINT_BYTES, valid};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,7 @@ use std::{
     collections::{HashMap, HashSet},
     num::NonZeroU64,
 };
+pub use team::{TaskChange, TaskPhase, TaskReceipt, TaskUpdate, TeamLedger, TeamLimits};
 use toma_core::{Error, Result, Scope};
 
 pub const MAX_MODEL_RESERVATIONS: usize = 1024;
@@ -135,6 +137,8 @@ pub struct UsageReview {
 
 pub enum BudgetChange {
     Open(ModelBudget),
+    OpenTeam(ModelBudget, TeamLimits),
+    Task(Box<TaskChange>),
     Reserve(ModelReservation),
     Reconcile(UsageReview),
 }
@@ -164,6 +168,8 @@ struct Record {
     initial: ModelBudget,
     remaining: ModelBudget,
     reservations: Vec<ModelReservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    team: Option<TeamLedger>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     usage: Vec<UsageEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,6 +184,9 @@ pub struct BudgetState {
 }
 
 impl BudgetState {
+    pub fn team(&self) -> Option<&TeamLedger> {
+        self.record.team.as_ref()
+    }
     pub fn initial(&self) -> ModelBudget {
         self.record.initial
     }
@@ -247,7 +256,7 @@ impl BudgetState {
             usage: review.usage,
             actual,
         });
-        self.record.format = 2;
+        self.record.format = if self.record.team.is_some() { 3 } else { 2 };
         Ok(())
     }
 
@@ -262,32 +271,59 @@ impl BudgetState {
                     initial,
                     remaining: initial,
                     reservations: vec![],
+                    team: None,
                     usage: vec![],
                     summary: None,
                 },
             }),
+            (None, BudgetChange::OpenTeam(initial, limits)) => {
+                let mut state = Self::advance(key, None, BudgetChange::Open(initial))?;
+                state.record.team = Some(TeamLedger::open(limits)?);
+                state.record.format = 3;
+                Ok(state)
+            }
             (None, _) => Err(Error::Denied),
             (Some(state), _) if state.record.key != encoded => Err(Error::Storage),
             (Some(mut state), BudgetChange::Reconcile(review)) => {
                 state.apply_review(review)?;
                 Ok(state)
             }
-            (Some(_), BudgetChange::Open(_)) => Err(Error::Conflict),
+            (Some(_), BudgetChange::Open(_) | BudgetChange::OpenTeam(..)) => Err(Error::Conflict),
+            (Some(mut state), BudgetChange::Task(command)) => {
+                let team = state.record.team.as_mut().ok_or(Error::Denied)?;
+                if let Some(item) = team.apply(key, *command)? {
+                    state.reserve(item)?;
+                }
+                Ok(state)
+            }
             (Some(mut state), BudgetChange::Reserve(item)) => {
-                if state.find(&item.id).is_some() {
-                    return Err(Error::Conflict);
+                if state.record.team.is_some() {
+                    return Err(Error::Denied);
                 }
-                if state.overdrawn() {
-                    return Err(Error::BudgetExceeded);
-                }
-                if state.reservations().len() >= MAX_MODEL_RESERVATIONS {
-                    return Err(Error::BudgetCapacity);
-                }
-                state.record.remaining = state.remaining().after(item.amount()?)?;
-                state.record.reservations.push(item);
+                state.reserve(item)?;
                 Ok(state)
             }
         }
+    }
+
+    fn reserve(&mut self, item: ModelReservation) -> Result<()> {
+        if self.find(&item.id).is_some() {
+            return Err(Error::Conflict);
+        }
+        if self.overdrawn() {
+            return Err(Error::BudgetExceeded);
+        }
+        let limit = if self.team().is_some() {
+            team::MAX_TEAM_RESERVATIONS
+        } else {
+            MAX_MODEL_RESERVATIONS
+        };
+        if self.reservations().len() >= limit {
+            return Err(Error::BudgetCapacity);
+        }
+        self.record.remaining = self.remaining().after(item.amount()?)?;
+        self.record.reservations.push(item);
+        Ok(())
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -302,7 +338,15 @@ impl BudgetState {
             return Err(Error::Storage);
         }
         let record: Record = serde_json::from_slice(bytes).map_err(|_| Error::Storage)?;
-        let format = if record.usage.is_empty() { 1 } else { 2 };
+        let format = if let Some(team) = &record.team {
+            team.validate(&record.reservations)
+                .map_err(|_| Error::Storage)?;
+            3
+        } else if record.usage.is_empty() {
+            1
+        } else {
+            2
+        };
         if record.format != format
             || record.usage.len() > record.reservations.len()
             || record.key != key.encoded()?

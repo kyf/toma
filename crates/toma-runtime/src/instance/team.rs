@@ -1,11 +1,19 @@
 //! One manager owns one bounded ledger. Members are always real children.
+mod stored;
+use super::durable::now_ms;
 use super::{AgentInstance, TemplateId};
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::Duration;
+pub(crate) use stored::StoredTask;
+pub use stored::StoredTeam;
 use tokio::time::Instant;
-use toma_coordination::TaskBook;
 pub use toma_coordination::TaskStatus;
+use toma_coordination::{TaskBook, TaskSignal};
 use toma_core::{Error, Result, RunReport, Scope};
+use toma_storage::{
+    BudgetChange, BudgetKey, BudgetState, BudgetStore, ModelReservation, TaskPhase, TaskUpdate,
+};
 
 pub struct Team<'a> {
     manager: AgentInstance<'a>,
@@ -83,25 +91,7 @@ impl Team<'_> {
         let result = async {
             let mut child = self.manager.child(&member.name, &member.version)?;
             child.control.task = Some(lease.signal());
-            child.control.check_active(scope)?;
-            let report = child.send(input).await;
-            let value = report.output?;
-            // The host's quota guard may revoke a permission on release.
-            // End the worker's permit before reviewing its result.
-            drop(child._permit.take());
-            child.control.check_active(scope)?;
-            if !accept(scope, child.template(), &value) {
-                return Err(Error::Denied);
-            }
-            child.control.check_active(scope)?;
-            Ok(DelegatedResult {
-                task_id: task_id.to_owned(),
-                member: child.template().clone(),
-                instance_id: child.id(),
-                run_id: report.id,
-                steps: report.steps,
-                value,
-            })
+            run_child(&mut child, task_id, input, accept).await
         }
         .await;
         if self.manager.control.tree.cancel.is_cancelled() {
@@ -109,4 +99,35 @@ impl Team<'_> {
         }
         lease.finish(result)
     }
+}
+
+async fn run_child(
+    child: &mut AgentInstance<'_>,
+    task_id: &str,
+    input: &str,
+    accept: impl FnOnce(&Scope, &TemplateId, &Value) -> bool,
+) -> Result<DelegatedResult> {
+    child.control.check_active(&child.session.scope)?;
+    let report = child.send(input).await;
+    let value = report.output?;
+    // The host's quota guard may revoke a permission on release.
+    // End the worker's permit before reviewing its result.
+    drop(child._permit.take());
+    let scope = &child.session.scope;
+    if let Some(task) = &child.control.stored {
+        task.check().await?;
+    }
+    child.control.check_active(scope)?;
+    if !accept(scope, child.template(), &value) {
+        return Err(Error::Denied);
+    }
+    child.control.check_active(scope)?;
+    Ok(DelegatedResult {
+        task_id: task_id.to_owned(),
+        member: child.template().clone(),
+        instance_id: child.id(),
+        run_id: report.id,
+        steps: report.steps,
+        value,
+    })
 }

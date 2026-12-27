@@ -322,9 +322,15 @@
 - [8b9c8e6 的推送检查](https://github.com/kyf/toma/actions/runs/51976552981)通过。[纯文本适配器](../../integrations/providers/text/README.md)支持 Ollama、Anthropic 和 Gemini。使用固定目标、显式输出上限，拒绝不能无损转换的工具历史、混合内容和未正常结束的回复。
 - 本地 `cargo test --offline -p toma-text-transport -p toma-ollama -p toma-anthropic -p toma-gemini` 通过 9 项。完整工作区以该版本的 GitHub CI 为准。没有发送模型请求或验证真实账单。
 
+## 2026-12-27 · 同机跨进程委派与额度结算
+
+- [e404999 的推送检查](https://github.com/kyf/toma/actions/runs/52041442117)通过 414 项测试。新增 [StoredTeam 示例](../../examples/stored-team/README.md)。任务领取、步骤、模型预留和宿主账单核对由同一个预算账户串行处理。任务关闭保留消耗和 ID。验收成功后不保存输入或结果正文。
+- [13 项专项测试](../../integrations/storage/sqlite/tests/teams.rs)轮换线程数运行 30 轮通过。验证进程退出、两个进程竞争同一 ID、跨连接取消、迟到回复、隔离、提交后回执丢失、损坏拒绝和满额后的账单核对。原本地团队 11 项和预算 16 项测试通过。
+- 本地 `bash scripts/check.sh` 通过 427 项测试、30 个离线示例、CLI、格式、Clippy、Rustdoc 与链接检查。仅验收可信宿主共用同一 SQLite 文件的任务结算。中断后由宿主核对，不自动接管或重放。
+
 ## 下一个可独立验收的增量
 
-1. 补充跨进程任务的预算结算和去重，在同一协议测试中验证进程退出、重复请求、迟到响应、取消和作用域隔离。
+1. 在进程内和同机 Unix 跨进程传输上复用请求与回复测试，验证背压、迟到回复、端点重绑、撤权和断开。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

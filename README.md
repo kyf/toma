@@ -62,7 +62,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存 | [进程监管](integrations/sandbox/process/README.md)已用模拟后端验证，未提供通用脚本容器 |
 | [工作区与工件](examples/coding-agent/README.md) | 临时文件、版本更新、独立审查、权限复核和取消清理 | 单进程引用，不运行生成的补丁 |
 | [业务回归评估](examples/domain-eval/README.md) | 同集对比、销售审批、教学引用、WASM 结果及安全阻断 | 离线样本，未采集真实账单 |
-| [团队委派](examples/team-delegation/README.md) | 固定版本成员、任务关联与去重、并发限制、父子取消和显式汇总 | 团队任务记录限单进程，写入仍需独立审批和核对 |
+| [团队委派](examples/team-delegation/README.md) | 固定版本成员、任务关联与去重、并发限制、父子取消和显式汇总 | [同机跨进程去重与结算](examples/stored-team/README.md)需显式启用，写入仍需独立审批和核对 |
 | [本地通信](integrations/communication/local/README.md) | 有界邮箱、请求回复、关联 ID、[双向确认移交和主题订阅](examples/session-handoff/README.md) | 进程内传输，尚无跨服务交付保障 |
 
 ## 开发与验证

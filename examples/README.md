@@ -27,6 +27,7 @@
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
 | [共享运行时的 HTTP 请求](http-server/README.md) | `cargo run --locked -p toma-server --example http-server` |
 | [双成员委派和汇总](team-delegation/README.md) | `cargo run --locked -p toma --example team-delegation` |
+| [跨进程任务去重与结算](stored-team/README.md) | `cargo run --locked -p toma-storage-sqlite --example stored-team` |
 | [会话移交与状态通知](session-handoff/README.md) | `cargo run --locked -p toma --example session-handoff` |
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |
