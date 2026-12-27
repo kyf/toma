@@ -352,9 +352,15 @@
 - [7 项追踪测试](../../apps/toma-server/tests/trace.rs)运行 40 轮通过。覆盖并发隔离、嵌套处理器、脱离当前任务、取消、异常标识、作用域和目标限制、撤权与错误脱敏。[恢复测试](../../apps/toma-server/tests/writes.rs)另验证单次写入恢复只返回阶段，追踪扩展不伪造模型运行 ID。
 - 本地 Linux `bash scripts/check.sh` 通过 462 项测试、34 个离线示例、CLI、格式、Clippy、Rustdoc 与链接检查。默认关闭追踪。仅验证进程内挂载和显式传递请求头，未启动监听器或外部遥测服务。
 
+## 2026-12-27 · HTTP/1.1 连接和回环监听
+
+- [ecc7c60 的主线检查](https://github.com/kyf/toma/actions/runs/52075410211)通过 462 项测试。[首轮连接检查](https://github.com/kyf/toma/actions/runs/52075907077)在 GitHub Linux 运行 `bash scripts/check.sh`，通过 468 项测试、35 个示例、CLI、格式、Clippy、Rustdoc 和文档链接检查。开发机离线缓存缺少 httpdate，本增量的编译、运行与网络验证以 [PR #2](https://github.com/kyf/toma/pull/2) 的 CI 为准。
+- [连接测试](../../integrations/communication/http1/tests/transport.rs)验证报文目标、头部上限、冲突长度、不支持的编码、单次请求、时限、取消及名额回收。[写入恢复](../../apps/toma-server/tests/writes.rs)用双向字节流验证未挂载、无效凭据、连续两次恢复，跟进单数依次为 0、0、1、1。
+- [回环示例](../../examples/http-loopback/README.md)在临时端口通过 TCP 分别得到 401 和 200。首轮后增加在应答前触发停机的收尾断言和无效端口检查，连接适配器调整为宿主显式引入。没有对外部署或接入真实身份源。HTTP/1.1 仅支持单次定长请求，独立常驻进程、TLS 终止和 gRPC 未验收。
+
 ## 下一个可独立验收的增量
 
-1. 为 Server 增加独立 HTTP 连接处理与传输兼容性测试。采用成熟 HTTP 实现，在本地连接验证请求边界、超时、并发回收与原有两条路由的行为一致。
+1. 在现有 HTTP/1.1 回环适配器上增加可独立启动的本地 Server，复用 TOML 模板与显式身份映射。用子进程验证启动失败、就绪通知、受权请求与停止收尾。保留已有嵌入式入口。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

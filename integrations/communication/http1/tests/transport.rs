@@ -35,6 +35,11 @@ fn validate_endpoint_before_accepting_connections() {
     for (host, limit, seconds) in [
         ("", 1, 1),
         ("user@host.invalid", 1, 1),
+        ("app.invalid:", 1, 1),
+        ("app.invalid:bad", 1, 1),
+        ("app.invalid:65536", 1, 1),
+        ("app.invalid:0", 1, 1),
+        ("a,b", 1, 1),
         ("app.invalid", 0, 1),
         ("app.invalid", 4097, 1),
         ("app.invalid", 1, 0),

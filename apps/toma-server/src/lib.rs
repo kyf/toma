@@ -14,7 +14,6 @@ use std::{
 };
 use tokio::sync::Semaphore;
 use toma::{Error, InstancePool, Result, Scope, TemplateId};
-pub use toma_http1::{Http1, Incoming, TransportError, TransportStats};
 pub use trace::{HttpTrace, TraceRoute, TraceSeed, propagate_trace};
 
 const MAX_BODY: usize = 64 * 1024;

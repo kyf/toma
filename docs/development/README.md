@@ -9,7 +9,7 @@
 
 ## 本地检查
 
-从仓库根目录执行 `bash scripts/check.sh`。首次需下载 Rust 依赖，脚本还需 Bash 和 Python 3。资源有限时设置 `CARGO_BUILD_JOBS=2`。CI 和本地复用相同命令，不依赖模型密钥。
+从仓库根目录执行 `bash scripts/check.sh`。首次需下载 Rust 依赖，脚本还需 Bash 和 Python 3。[本机 HTTP 示例](../../examples/http-loopback/README.md)使用回环地址上的临时 TCP 端口。资源有限时设置 `CARGO_BUILD_JOBS=2`。CI 和本地复用相同命令，不依赖模型密钥。
 
 | 检查层 | 验收要求 |
 | --- | --- |

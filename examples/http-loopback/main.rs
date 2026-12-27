@@ -3,12 +3,13 @@ use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::oneshot,
+    sync::Notify,
     time::timeout,
 };
 use toma::{Agent, AgentTemplate, InstanceLimits, InstancePool, Runtime, Scope, TemplateId};
+use toma_http1::{Http1, TransportStats};
 use toma_mock::Echo;
-use toma_server::{Http1, Server, TraceSeed, TransportStats};
+use toma_server::{Server, TraceSeed};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -40,13 +41,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
     let address = listener.local_addr()?;
     let endpoint = Http1::new(&address.to_string(), 2, Duration::from_secs(5))?;
-    let (shutdown, stopped) = oneshot::channel();
+    // The second reply must still reach the client after shutdown starts.
+    let shutdown = Notify::new();
+    let draining = Notify::new();
     let run = endpoint.serve_loopback(
         listener,
         async {
-            let _ = stopped.await;
+            shutdown.notified().await;
+            draining.notify_one();
         },
-        |req| server.handle(req),
+        |req| async {
+            let reply = server.handle(req).await;
+            if reply.status().is_success() {
+                shutdown.notify_one();
+                draining.notified().await;
+            }
+            reply
+        },
     );
     let client = async {
         let data = r#"{"agent":"help","input":"ticket-7"}"#;
@@ -73,7 +84,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             assert!(!headers.to_ascii_lowercase().contains("traceparent"));
             assert_eq!(body, expected);
         }
-        let _ = shutdown.send(());
         Ok::<_, std::io::Error>(())
     };
     let (stats, result) =

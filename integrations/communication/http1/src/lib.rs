@@ -58,8 +58,9 @@ impl Http1 {
     /// headers, request body, handler execution and response transmission together.
     pub fn new(host: &str, limit: usize, deadline: Duration) -> Result<Self, TransportError> {
         let authority: Authority = host.parse().map_err(|_| TransportError::Configuration)?;
-        if host.contains('@')
+        if host.contains(['@', ','])
             || authority.host().is_empty()
+            || (authority.host().len() != host.len() && !matches!(authority.port_u16(), Some(1..)))
             || !(1..=4096).contains(&limit)
             || deadline.is_zero()
             || deadline > Duration::from_secs(300)

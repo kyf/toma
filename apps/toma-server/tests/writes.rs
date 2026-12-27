@@ -589,7 +589,7 @@ async fn traced_recovery_has_no_model_run_or_public_correlation_metadata() -> Re
 #[tokio::test]
 async fn http1_only_resumes_an_explicitly_mounted_authorized_operation() -> Result<()> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
-    use toma_server::Http1;
+    use toma_http1::Http1;
 
     let dir = tempdir().unwrap();
     let path = dir.path().join("crm.db");
