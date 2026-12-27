@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 toma.workspace = true
+toma-http1.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
@@ -23,7 +24,7 @@ toma-storage-sqlite = { path = "../../integrations/storage/sqlite" }
 tempfile.workspace = true
 rusqlite.workspace = true
 toma-mock.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util", "net", "io-util"] }
 
 [[example]]
 name = "http-trace"
@@ -36,3 +37,7 @@ path = "../../examples/http-write-recovery/main.rs"
 [[example]]
 name = "http-server"
 path = "../../examples/http-server/main.rs"
+
+[[example]]
+name = "http-loopback"
+path = "../../examples/http-loopback/main.rs"

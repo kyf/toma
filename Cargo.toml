@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/*",
     "integrations/communication/local",
+    "integrations/communication/http1",
     "integrations/providers/mock",
     "integrations/providers/text",
     "integrations/providers/ollama",
@@ -41,6 +42,9 @@ bytes = "1"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+toma-http1 = { path = "integrations/communication/http1" }
 jsonschema = { version = "0.67", default-features = false }
 cap-std = "4"
 tempfile = "3"

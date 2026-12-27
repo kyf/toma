@@ -585,3 +585,54 @@ async fn traced_recovery_has_no_model_run_or_public_correlation_metadata() -> Re
     expect(response, 200, json!({"phase":"Completed"})).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn http1_only_resumes_an_explicitly_mounted_authorized_operation() -> Result<()> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+    use toma_server::Http1;
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("crm.db");
+    let orders = Orders::open(&path)?;
+    let store = SqliteStore::open(dir.path().join("runs.db")).await?;
+    let rt = Runtime::new(Echo);
+    prepare(&rt, &store, &orders, true).await?;
+    let pool = pool(&rt)?;
+    let server = server(&pool)?;
+    let endpoint = Http1::new("app.invalid", 1, Duration::from_secs(5)).unwrap();
+    for (mounted, auth, expected, count) in [
+        (false, "fixture", 404, 0),
+        (true, "wrong", 401, 0),
+        (true, "fixture", 200, 1),
+        (true, "fixture", 200, 1),
+    ] {
+        let (mut client, stream) = duplex(8192);
+        let raw = format!(
+            "POST /v1/writes/resume HTTP/1.1\r\nHost: app.invalid\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{DATA}",
+            DATA.len()
+        );
+        client.write_all(raw.as_bytes()).await.unwrap();
+        endpoint
+            .serve_one(stream, |req| async {
+                if mounted {
+                    server
+                        .handle_write_resume(req, &store, &orders, resolve)
+                        .await
+                } else {
+                    server.handle(req).await
+                }
+            })
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).await.unwrap();
+        assert!(reply.starts_with(&format!("HTTP/1.1 {expected} ")));
+        if expected == 200 {
+            assert!(reply.ends_with("\r\n\r\n{\"phase\":\"Completed\"}"));
+        }
+        assert!(!reply.contains("ticket-7"));
+        assert!(!reply.contains("private-run"));
+        assert_eq!(rows(&path), count);
+    }
+    Ok(())
+}
