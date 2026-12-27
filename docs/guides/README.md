@@ -670,7 +670,7 @@ let available = client.discover().await?;
 ```
 
 1. 列表按权限过滤。调用方仍须显式选择 support__lookup，核对输入输出 Schema，注册并配置 Agent 的工具白名单。不要跨主体复用已发现的工具目录。服务端不自动公开 Runtime 中的任何其他工具。
-2. 服务端授权回调接收 Scope 和公开别名，必须快速且可重复调用。每次调用执行独立的 Runtime::run，保留原策略检查。服务端没有自动继承调用方的实例名额、共享预算、父任务或取消树。应在两端分别配置资源限制，避免相互递归导出。
+2. 服务端授权回调接收 Scope 和公开别名，必须快速且可重复调用。每次调用通过 Runtime::run_authorized 独立执行，保留原策略和动作授权检查。服务端没有自动继承调用方的实例名额、共享预算、父任务或取消树。应在两端分别配置资源限制，避免相互递归导出。
 3. Server::handle 仅供受信宿主在独立认证和限制输入帧后使用。当前未提供外部监听、OAuth、可靠重试或通用 Toma Server 部署。状态不明时不要根据请求 ID 重新执行副作用。
 
-参见[离线往返示例](../../examples/mcp-agent/README.md)和[协议限制](../../integrations/tools/mcp/README.md)。
+使用 HTTP 时可将相同的目录交给 HttpEndpoint，并设置宿主凭据查询、并发上限和超时。参见[进程内往返](../../examples/mcp-agent/README.md)、[HTTP 授权调用](../../examples/mcp-http/README.md)和[协议限制](../../integrations/tools/mcp/README.md)。

@@ -33,4 +33,4 @@ let response = toma_grpc::run(request, |req| server.handle(req)).await;
 
 ## 验收范围
 
-`cargo test --locked -p toma-grpc` 覆盖与 Embedded、HTTP 结果和步骤对照、跨协议共享名额、权限、取消、消息边界、异常输入、调用追踪和内存流上的 HTTP/2 往返。此处的 gRPC 提供 Agent 运行入口。尚未提供独立监听进程、外部客户端联调、写入恢复 RPC、流式 RPC、跨主机邮箱或自动重试。
+`cargo test --locked -p toma-grpc` 覆盖与 Embedded、HTTP 结果和步骤对照、跨协议共享名额、权限、取消、消息边界、异常输入、调用追踪和内存流上的 HTTP/2 往返。[跨语言验收](../../../examples/grpc-interop/README.md)由 Node.js 驱动单连接 Rust 回环子进程，使用独立的两种消息编解码和 HTTP/2 流重置。该入口仅用于验收。尚未提供常驻 gRPC 服务、第三方 SDK 联调、写入恢复 RPC、流式 RPC、跨主机邮箱或自动重试。

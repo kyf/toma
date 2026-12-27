@@ -22,7 +22,7 @@ tokio.workspace = true
 [dev-dependencies]
 hyper = { workspace = true, features = ["client", "http2"] }
 hyper-util.workspace = true
-tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "net", "test-util"] }
 toma.workspace = true
 toma-mock.workspace = true
 toma-server.workspace = true
@@ -30,3 +30,7 @@ toma-server.workspace = true
 [[example]]
 name = "grpc-agent"
 path = "../../../examples/grpc-agent/main.rs"
+
+[[example]]
+name = "grpc-interop"
+path = "../../../examples/grpc-interop/main.rs"

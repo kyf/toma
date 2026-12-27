@@ -26,6 +26,7 @@
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
 | [gRPC 单次运行](grpc-agent/README.md) | `cargo run --locked -p toma-grpc --example grpc-agent` |
+| [Node.js 调用 Rust gRPC](grpc-interop/README.md) | `node examples/grpc-interop/run.mjs`，需 Node.js 20+ |
 | [本机多模板与租户授权](local-server/README.md) | `python3 examples/local-server/run.py --registry` |
 | [宿主管理的本机 Server](local-server/README.md) | `python3 examples/local-server/run.py` |
 | [本机 HTTP/1.1 往返](http-loopback/README.md) | `cargo run --locked -p toma-server --example http-loopback` |
@@ -40,6 +41,7 @@
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |
 | [MCP 工具调用](mcp-agent/main.rs) | `cargo run --locked -p toma-mcp --example mcp-agent` |
+| [MCP HTTP 授权调用](mcp-http/README.md) | `cargo run --locked -p toma-mcp --example mcp-http` |
 | [编程助手的补丁交付](coding-agent/README.md) | `cargo run --locked -p toma-storage-temporary --example coding-agent` |
 | [隔离执行](sandbox-agent/main.rs) | `cargo run --locked -p toma-wasmtime --example sandbox-agent` |
 
