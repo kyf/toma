@@ -1,5 +1,7 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
+mod endpoint;
+pub use endpoint::HttpEndpoint;
 mod server;
 pub use server::Server;
 mod isolated;

@@ -107,6 +107,40 @@ pub(super) struct Control<'a> {
     access: Option<&'a (dyn Fn() -> bool + Send + Sync)>,
 }
 
+impl Runtime {
+    /// Run a single turn with a live, request-specific host grant. Like
+    /// AgentInstance::send_authorized, this can only further restrict access.
+    /// The callback must be fast and nonblocking. Recheck at transport delivery.
+    pub async fn run_authorized(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        input: &str,
+        allowed: impl Fn() -> bool + Send + Sync,
+    ) -> RunReport {
+        let control = Control {
+            tree: Arc::new(Tree {
+                remaining: AtomicU32::new(agent.definition.max_steps),
+                deadline: Instant::now() + Duration::from_millis(agent.definition.timeout_ms),
+                cancel: Cancellation::default(),
+            }),
+            lineage: Vec::new(),
+            task: None,
+            stored: None,
+            access: Some(&allowed),
+        };
+        self.run_history(
+            agent,
+            scope,
+            vec![toma_core::Turn::User(input.into())],
+            &control.tree.cancel,
+            None,
+            Some(&control),
+        )
+        .await
+    }
+}
+
 impl Control<'_> {
     /// Revalidate an already charged action without reserving a second step.
     pub(super) fn check_active(&self, scope: &Scope) -> Result<()> {

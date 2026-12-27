@@ -9,6 +9,7 @@ use toma_core::{Error, Result};
 pub struct Http {
     client: reqwest::Client,
     url: reqwest::Url,
+    authorization: Option<http::HeaderValue>,
 }
 
 impl Http {
@@ -28,10 +29,39 @@ impl Http {
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|_| Error::Tool)?;
-        Ok(Self { client, url })
+        Ok(Self {
+            client,
+            url,
+            authorization: None,
+        })
     }
 
-    fn build(&self, request: &Value) -> Result<reqwest::Request> {
+    /// Bind a host-supplied token and caller scope together. Do not reuse
+    /// a credential for multiple identities or accept it from model input.
+    pub fn authenticated(
+        self,
+        namespace: &str,
+        scope: toma_core::Scope,
+        token: &str,
+    ) -> Result<std::sync::Arc<crate::Client>> {
+        if !crate::server::valid_scope(&scope) {
+            return Err(Error::InvalidInput);
+        }
+        crate::Client::build(namespace, self.with_token(token)?, Some(scope))
+    }
+
+    pub(crate) fn with_token(mut self, token: &str) -> Result<Self> {
+        if !crate::endpoint::valid_token(token) {
+            return Err(Error::InvalidInput);
+        }
+        let mut header = http::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| Error::InvalidInput)?;
+        header.set_sensitive(true);
+        self.authorization = Some(header);
+        Ok(self)
+    }
+
+    pub(crate) fn build(&self, request: &Value) -> Result<reqwest::Request> {
         let method = request["method"].as_str().ok_or(Error::Protocol)?;
         if request["jsonrpc"] != "2.0"
             || request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] != VERSION
@@ -51,6 +81,9 @@ impl Http {
             .header("MCP-Protocol-Version", VERSION)
             .header("Mcp-Method", method)
             .body(body);
+        if let Some(header) = &self.authorization {
+            builder = builder.header(http::header::AUTHORIZATION, header.clone());
+        }
         if method == "tools/call" {
             let name = request["params"]["name"].as_str().ok_or(Error::Protocol)?;
             if !crate::valid_name(name) || name.len() > 64 {
@@ -83,7 +116,7 @@ impl Transport for Http {
     }
 }
 
-async fn decode(mut reply: reqwest::Response, id: u64) -> Result<Value> {
+pub(crate) async fn decode(mut reply: reqwest::Response, id: u64) -> Result<Value> {
     if reply.status() != reqwest::StatusCode::OK
         || reply.headers().get_all("content-type").iter().count() != 1
     {
@@ -186,6 +219,23 @@ mod tests {
             .body(body.into())
             .unwrap()
             .into()
+    }
+
+    #[tokio::test]
+    async fn authenticated_request_keeps_the_bearer_sensitive_and_out_of_the_body() -> Result<()> {
+        let http = Http::new("https://desk.invalid/mcp")?.with_token("sample-token")?;
+        let req = http.build(&json!({"jsonrpc":"2.0","id":4,"method":"tools/list",
+            "params":{"_meta":{"io.modelcontextprotocol/protocolVersion":VERSION}}}))?;
+        let header = &req.headers()["authorization"];
+        assert!(header.is_sensitive());
+        assert_eq!(header, "Bearer sample-token");
+        assert!(!format!("{req:?}").contains("sample-token"));
+        assert!(
+            !std::str::from_utf8(req.body().unwrap().as_bytes().unwrap())
+                .unwrap()
+                .contains("sample-token")
+        );
+        Ok(())
     }
 
     struct Offline(Http);

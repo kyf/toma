@@ -14,6 +14,18 @@
 - HTTP 与 stdio 在等候回复期间丢弃进度和日志通知，避免把它们送入模型。单次响应累计最多 1 MiB，含通知和流内注释。取消 HTTP Future 会丢弃请求或响应流，不能据此断定外部操作已回滚。不自动重连或重放。
 - [传输测试](src/streamable.rs)使用真实的 reqwest 请求构造和内存响应，不发网络请求。已覆盖列表发现、工具调用、响应配对、通知、超限和失败路径。实际 TLS 链路、代理缓冲与远端取消仍需联调。
 
+## 宿主挂载的 HTTP 服务端
+
+[HttpEndpoint](src/endpoint.rs) 把单个 `POST /mcp` 交给同一份 [Server](src/server.rs)。使用[双租户示例](../../../examples/mcp-http/README.md)检查发现、调用和撤权。仅实现仓库已有的固定版本工具子集。没有跨版本回退、旧版初始化协商、订阅、OAuth、浏览器跨域或服务器推送。
+
+- 构造时固定规范化的 HTTPS 主机名，可带非默认端口。宿主提供受保护的连接、报文分帧、头部限制、读写时限和非阻塞的令牌查询。Host 必须唯一且与配置完全一致。拒绝查询串、任何 Origin、冲突的绝对请求地址、压缩、Transfer-Encoding 和尾部字段。
+- 每次请求只接受一个 Bearer 凭据。先认证再读正文，在正文结束、运行时动作和交付处复核同一 Scope。Server 继续按别名检查权限。客户端 `Http::authenticated` 将令牌标记为敏感并绑定调用者。宿主必须保证令牌不会改发给其他身份。
+- 正文为 application/json，Accept 同时声明 application/json 和 text/event-stream。Mcp-Protocol-Version、Mcp-Method 与正文必须一致。tools/call 额外要求唯一且相同的 Mcp-Name，tools/list 不能提供该头。拒绝重复 JSON 键，包括转义后同名的字段。请求只接受对象、字符串、布尔和无符号整数。未识别的元数据不参与授权。
+- 请求与响应各限 1 MiB。至多读取 4096 个数据帧，校验声明长度和实际长度。并发上限可设为 1 至 1024，时限大于零且不超过 300 秒。处理器超时返回 408，满载返回 429，凭据错误返回 401。HTTP 错误正文为空，成功传输使用 200，工具和业务失败仍按 JSON-RPC 处理。所有响应禁止缓存。
+- 取消处理 Future 会释放本次名额、丢弃未结束的运行。已经开始的外部动作可能仍然生效。运行时与传输均不自动重试。宿主必须对阻塞任务和外部资源单独实施隔离与回收。
+
+[处理器测试](tests/endpoint.rs)验证客户端往返、协议、授权与资源限制。[连接测试](../../communication/http1/tests/mcp.rs)将处理器挂到本仓库 HTTP/1.1 适配器，使用内存双向流。两者均不访问外部服务。
+
 ## 受控 stdio 管道
 
 宿主负责从受信配置选择服务，并在合适的沙盒里启动进程。Toma 只接收宿主交出的 Tokio 异步管道，不接受启动命令。将进程标准输入的写端、标准输出的读端以及单次请求总时限传给 `Stdio::new(stdin, stdout, Duration::from_secs(10))?`，再将结果交给 `Client::new("finance", transport)?`。宿主保留子进程句柄，单独排空并脱敏 stderr，负责关闭、等待退出和超时回收。

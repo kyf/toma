@@ -10,7 +10,7 @@ use toma_runtime::{Agent, Runtime};
 
 const MAX_EXPORTS: usize = 64;
 const MAX_INPUT: usize = 64 * 1024;
-const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
+pub(crate) const PROTOCOL: &str = "io.modelcontextprotocol/protocolVersion";
 
 type Allow = dyn Fn(&Scope, &str) -> bool + Send + Sync;
 struct Export {
@@ -26,7 +26,7 @@ pub struct Server {
     entries: BTreeMap<String, Export>,
 }
 
-fn valid_scope(scope: &Scope) -> bool {
+pub(crate) fn valid_scope(scope: &Scope) -> bool {
     [&scope.tenant, &scope.subject, &scope.session]
         .iter()
         .all(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
@@ -169,7 +169,16 @@ impl Server {
     /// Handle one decoded request. The transport host is responsible for raw
     /// frame bounds and authentication. This subset accepts only u64 IDs.
     pub async fn handle(&self, scope: &Scope, request: Value) -> Result<Value> {
-        if !valid_scope(scope) {
+        self.handle_authorized(scope, request, || true).await
+    }
+
+    pub(crate) async fn handle_authorized(
+        &self,
+        scope: &Scope,
+        request: Value,
+        authorized: impl Fn() -> bool + Send + Sync,
+    ) -> Result<Value> {
+        if !valid_scope(scope) || !authorized() {
             return Err(Error::Denied);
         }
         if !request.is_object() || !fits(&request) {
@@ -223,7 +232,7 @@ impl Server {
                 };
                 let report = export
                     .runtime
-                    .run(&export.agent, scope, &arguments.input)
+                    .run_authorized(&export.agent, scope, &arguments.input, authorized)
                     .await;
                 let Ok(output) = report.output else {
                     return Ok(failed_call(id));
