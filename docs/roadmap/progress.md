@@ -376,9 +376,16 @@
 - [首次分支检查](https://github.com/kyf/toma/actions/runs/52092089579)通过 490 项测试。8 项新增测试覆盖实际 HTTP/2 客户端与服务端在内存流上往返、响应尾部、授权前不读取正文、拒绝非法报文、取消、撤权和运行结果一致性。后续补充跨协议双向争用、长度与 JSON 转义膨胀检查及[示例](../../examples/grpc-agent/README.md)。
 - 开发机离线缓存缺少 prost 等依赖，完整运行以 [PR #5](https://github.com/kyf/toma/pull/5) 的工作区检查为准。未启动外部服务，未做跨语言、独立网络入口、持久写入 RPC 或跨机邮箱验证。
 
+## 2026-12-27 · MCP HTTP 服务端与现有客户端互通
+
+- [gRPC 最终分支检查](https://github.com/kyf/toma/actions/runs/52107930189)和 [10e6fd3 的主线检查](https://github.com/kyf/toma/actions/runs/52108450642)均通过 492 项测试、36 个 Rust 示例、2 个 Python 场景、CLI、格式、Clippy、Rustdoc 及文档链接检查。双向争用和取消后名额回收均通过。
+- [HTTP 处理器](../../integrations/tools/mcp/src/endpoint.rs)复用已导出的目录和策略。短期运行增加按请求检查的 Runtime::run_authorized。传输检查版本、方法、工具名、重复字段、凭据、作用域、消息上限和时限。限本仓库固定版本及单条 JSON 响应。
+- 本地在离线可解析的工作区子集运行 toma-mcp 的 40 项测试及 [mcp-http 示例](../../examples/mcp-http/README.md)，验证一项可见、正常返回工单、另一租户零项可见、撤权后拒绝。toma-mcp 和 toma-runtime 的全部目标通过 Clippy。完整工作区缺少 prost、httpdate 缓存，[HTTP/1.1 内存连接](../../integrations/communication/http1/tests/mcp.rs)和完整检查以对应提交的 GitHub CI 为准。未联调外部 MCP、真实 TLS 或隔离进程。
+
 ## 下一个可独立验收的增量
 
-1. 验证本机 MCP Streamable HTTP 服务端与已有客户端的端到端通信。优先检查显式导出、请求身份、协议协商、取消和消息上限，限制在本机或内存连接。
-2. Q02、Q03 明确后补齐真实隔离与模型验证。
+1. 按 M5 在本机验证独立客户端与 gRPC Run 契约的跨语言互通。核对 Protobuf 字段、授权拒绝、状态尾部、取消及消息上限，不部署外部服务。
+2. 按 M2 提取可跨后端复用的存储契约测试，明确 PostgreSQL 与现有内存、SQLite 后端的验证边界。
+3. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
