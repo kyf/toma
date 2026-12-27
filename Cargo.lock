@@ -2158,6 +2158,10 @@ dependencies = [
 name = "toma-local-server"
 version = "0.1.0-dev"
 dependencies = [
+ "bytes",
+ "cap-std",
+ "http",
+ "http-body-util",
  "serde",
  "serde_json",
  "tempfile",
@@ -2166,6 +2170,7 @@ dependencies = [
  "toma-http1",
  "toma-mock",
  "toma-server",
+ "toml",
 ]
 
 [[package]]

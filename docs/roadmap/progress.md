@@ -364,9 +364,15 @@
 - [本机服务进程](../../apps/toma-local-server/README.md)只加载一个宿主所选的 SDK 模板，凭据与作用域由私有标准输入提供。仅支持回环地址上的短期 Echo 运行，无工具、写入、付费服务、外部身份源或公网监听。
 - [子进程验收](../../apps/toma-local-server/tests/process.rs)包括拒绝无效模板和授权、就绪、401、403、400、404、200、关闭管道和主动停止。[Python 宿主](../../examples/local-server/README.md)运行同一程序并检查完整应答。开发机通过格式、元数据、测试代码类型与链接检查。因离线缓存缺少 httpdate，运行结果以对应 PR 的 `bash scripts/check.sh` 记录为准。
 
+## 2026-12-27 · 本机多模板注册和授权
+
+- [6537211 的推送检查](https://github.com/kyf/toma/actions/runs/52077590968)通过 472 项测试。新增 [--registry 启动方式](../../apps/toma-local-server/README.md)。单模板保持原命令和授权协议。多模板按宿主清单绑定固定名称、版本与别名，所有条目完成注册后才开放回环端口。
+- [8 项注册表测试](../../apps/toma-local-server/src/registry_tests.rs)在本地使用缓存的 Rust 依赖编译，Clippy 通过，轮换线程数运行 30 轮通过。覆盖同名多版本、重复作用域与凭据拒绝、跨目录访问、租户配额共享与回收。未授权别名不进入运行时。另增[子进程验收](../../apps/toma-local-server/tests/process.rs)和[双租户 Python 示例](../../examples/local-server/README.md)。
+- 本地缺少 httpdate 离线依赖，子进程及完整工作区运行以本次 GitHub CI 为准。只支持本机 Echo，域内权限配置随进程启动固定。未部署外部服务。
+
 ## 下一个可独立验收的增量
 
-1. 为本机 Server 增加多个固定版本模板的显式注册与逐别名授权。复验同名版本、未授权别名、租户隔离、共享配额与启动失败时不开放端口。再用相同的执行契约验证 gRPC 传输。
+1. 验证可挂载的 gRPC 单次运行，复用 HTTP 和 Embedded 的身份、别名、配额、步骤和错误处理契约，覆盖畸形消息与拒绝路径。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

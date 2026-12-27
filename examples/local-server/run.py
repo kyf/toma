@@ -5,6 +5,7 @@ from pathlib import Path
 from queue import Queue
 import secrets
 import subprocess
+import sys
 from threading import Thread
 
 
@@ -26,11 +27,24 @@ def receive(stream, events):
         events.put(line)
 
 
-def main():
-    grant = dict(tenant="demo", subject="reader", session="dialog", alias="desk",
-                 version="v1", bearer=secrets.token_hex(32))
+def request(port, token, alias, text, status):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request(
+            "POST", "/v1/runs", json.dumps(dict(agent=alias, input=text)),
+            {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        expected = dict(output=text, steps=2) if status == 200 else dict(error=status)
+        if response.status != status or json.load(response) != expected:
+            raise RuntimeError("unexpected reply")
+    finally:
+        conn.close()
+
+
+def supervise(args, grant, calls):
     with subprocess.Popen(
-        [binary(), "examples/hello-agent/agent.toml"],
+        [binary(), *args],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
     ) as child:
         try:
@@ -41,27 +55,41 @@ def main():
             event = json.loads(events.get(timeout=10))
             if event.get("status") != "ready":
                 raise RuntimeError("expected ready")
-            conn = HTTPConnection("127.0.0.1", event["port"], timeout=5)
-            try:
-                conn.request(
-                    "POST", "/v1/runs", json.dumps(dict(agent="desk", input="hello")),
-                    {"Authorization": "Bearer " + grant["bearer"],
-                     "Content-Type": "application/json"},
-                )
-                response = conn.getresponse()
-                if response.status != 200 or json.load(response) != dict(output="hello", steps=2):
-                    raise RuntimeError("unexpected reply")
-            finally:
-                conn.close()
+            for call in calls:
+                request(event["port"], *call)
             child.stdin.close()
-            if json.loads(events.get(timeout=10)) != dict(status="stopped", accepted=1, failed=0):
+            if json.loads(events.get(timeout=10)) != dict(status="stopped", accepted=len(calls), failed=0):
                 raise RuntimeError("unexpected shutdown")
             if child.wait(timeout=5) != 0:
                 raise RuntimeError("server failed")
-            print("local-server ready=true output=hello steps=2 stopped=true")
         finally:
             if child.poll() is None:
                 child.kill()
+
+
+def main():
+    operator = secrets.token_hex(32)
+    if len(sys.argv) == 1:
+        grant = dict(tenant="demo", subject="reader", session="dialog", alias="desk",
+                     version="v1", bearer=operator)
+        supervise(["examples/hello-agent/agent.toml"], grant, [(operator, "desk", "hello", 200)])
+        print("local-server ready=true output=hello steps=2 stopped=true")
+    elif sys.argv[1:] == ["--registry"]:
+        reader = secrets.token_hex(32)
+        grant = dict(grants=[
+            dict(tenant="north", subject="ops", session="s", bearer=operator,
+                 aliases=["desk", "orders"]),
+            dict(tenant="south", subject="ops", session="s", bearer=reader, aliases=["desk"]),
+        ])
+        supervise(["--registry", "examples/local-server/registry.toml"], grant, [
+            (operator, "desk", "ticket-7", 200),
+            (operator, "orders", "order-2", 200),
+            (reader, "orders", "order-2", 403),
+            (reader, "desk", "ticket-9", 200),
+        ])
+        print("local-registry templates=2 tenants=2 authorized=3 denied=1 stopped=true")
+    else:
+        raise SystemExit("usage: run.py [--registry]")
 
 
 if __name__ == "__main__":

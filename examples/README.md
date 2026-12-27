@@ -25,6 +25,7 @@
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
+| [本机多模板与租户授权](local-server/README.md) | `python3 examples/local-server/run.py --registry` |
 | [宿主管理的本机 Server](local-server/README.md) | `python3 examples/local-server/run.py` |
 | [本机 HTTP/1.1 往返](http-loopback/README.md) | `cargo run --locked -p toma-server --example http-loopback` |
 | [HTTP 调用追踪](http-trace/README.md) | `cargo run --locked -p toma-server --example http-trace` |

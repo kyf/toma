@@ -1,0 +1,11 @@
+[[templates]]
+alias = "desk"
+name = "support"
+version = "v1"
+file = "support.toml"
+
+[[templates]]
+alias = "orders"
+name = "order-reader"
+version = "v1"
+file = "orders.toml"

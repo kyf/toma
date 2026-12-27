@@ -1,0 +1,6 @@
+[agent]
+name = "support"
+instructions = "Repeat the support ticket identifier."
+model = "default"
+max_steps = 4
+timeout_ms = 3000

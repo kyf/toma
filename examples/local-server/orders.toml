@@ -1,0 +1,6 @@
+[agent]
+name = "order-reader"
+instructions = "Repeat the order identifier."
+model = "default"
+max_steps = 2
+timeout_ms = 3000

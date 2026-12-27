@@ -35,8 +35,33 @@ impl Process {
     fn start(agent: &str, input: &[u8]) -> Self {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(agent.as_bytes()).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_toma-local-server"))
-            .arg(file.path())
+        let mut command = Command::new(env!("CARGO_BIN_EXE_toma-local-server"));
+        command.arg(file.path());
+        Self::launch(command, input, file)
+    }
+
+    fn registry(manifest: &str, grants: &Value) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("registry.toml");
+        std::fs::write(&path, manifest).unwrap();
+        std::fs::write(dir.path().join("current.toml"), AGENT).unwrap();
+        std::fs::write(
+            dir.path().join("preview.toml"),
+            AGENT.replace("max_steps = 4", "max_steps = 1"),
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_toma-local-server"));
+        command.arg("--registry").arg(path);
+        let line = if grants.is_null() {
+            String::new()
+        } else {
+            format!("{grants}\n")
+        };
+        Self::launch(command, line.as_bytes(), dir)
+    }
+
+    fn launch(mut command: Command, input: &[u8], files: impl Send + 'static) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -51,7 +76,7 @@ impl Process {
                     break;
                 }
             }
-            drop(file);
+            drop(files);
         });
         if !input.is_empty() {
             child.stdin.as_mut().unwrap().write_all(input).unwrap();
@@ -217,6 +242,95 @@ fn unsupported_template_rejected_before_reading_a_grant() {
         assert_eq!(
             Process::start(&text, b"").finish(false),
             "local template rejected\n"
+        );
+    }
+}
+
+const MANIFEST: &str = r#"
+[[templates]]
+name = "hello"
+version = "v1"
+alias = "desk"
+file = "current.toml"
+[[templates]]
+name = "hello"
+version = "v2"
+alias = "preview"
+file = "preview.toml"
+"#;
+
+fn grants() -> Value {
+    json!({"grants":[
+        {"tenant":"north","subject":"ops","session":"one","aliases":["desk","preview"],"bearer":"a".repeat(64)},
+        {"tenant":"south","subject":"ops","session":"one","aliases":["desk"],"bearer":"b".repeat(64)},
+        {"tenant":"north","subject":"ops","session":"two","aliases":["preview"],"bearer":"c".repeat(64)}
+    ]})
+}
+
+#[test]
+fn registry_routes_by_pinned_version_and_checks_each_tenant_and_session() {
+    let mut process = Process::registry(MANIFEST, &grants());
+    let ready = process.event();
+    let port = u16::try_from(ready["port"].as_u64().unwrap()).unwrap();
+    assert_eq!(ready, json!({"status":"ready","port":port}));
+    let calls = [
+        ("a", "desk", 200),
+        ("a", "preview", 502),
+        ("b", "preview", 403),
+        ("b", "desk", 200),
+        ("c", "desk", 403),
+        ("c", "preview", 502),
+        ("a", "hello", 403),
+        ("d", "desk", 401),
+    ];
+    for (byte, alias, code) in calls {
+        let expected = if code == 200 {
+            json!({"output":"ticket-7","steps":2})
+        } else {
+            json!({"error":code})
+        };
+        request(
+            port,
+            "/v1/runs",
+            &byte.repeat(64),
+            &json!({"agent":alias,"input":"ticket-7"}).to_string(),
+            code,
+            expected,
+        );
+    }
+    drop(process.child.stdin.take());
+    assert_eq!(
+        process.event(),
+        json!({"status":"stopped","accepted":calls.len(),"failed":0})
+    );
+    assert_eq!(process.finish(true), "");
+}
+
+#[test]
+fn registry_never_reports_ready_for_partial_or_ambiguous_startup() {
+    for text in [
+        MANIFEST.replace("preview.toml", "absent.toml"),
+        MANIFEST.replace("v2", "v1"),
+        MANIFEST.replace("\"preview\"", "\"desk\""),
+        MANIFEST.replace("name = \"hello\"", "name = \"secret-name\""),
+    ] {
+        assert_eq!(
+            Process::registry(&text, &Value::Null).finish(false),
+            "local template rejected\n"
+        );
+    }
+    for (field, replacement) in [
+        ("tenant", json!("north")),
+        ("bearer", json!("a".repeat(64))),
+        ("aliases", json!(["desk", "missing"])),
+        ("version", json!("v1")),
+        ("file", json!("current.toml")),
+    ] {
+        let mut data = grants();
+        data["grants"][1][field] = replacement;
+        assert_eq!(
+            Process::registry(MANIFEST, &data).finish(false),
+            "local grant rejected\n"
         );
     }
 }
