@@ -12,6 +12,7 @@ use toma_storage::{
     InstanceRange, InstanceState, InstanceStore, RunKey, RunState, RunStore, Transition,
 };
 use toma_storage::{LoopChange, LoopState, LoopStore};
+use toma_storage::{OutboxCommand, OutboxState, OutboxStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 use toma_storage::{WorkflowChange, WorkflowState, WorkflowStore};
 
@@ -20,6 +21,7 @@ pub struct MemoryStore {
     facts: Arc<Mutex<HashMap<MemoryKey, Vec<u8>>>>,
     runs: Arc<Mutex<HashMap<RunKey, RunState>>>,
     instances: Arc<Mutex<BTreeMap<String, InstanceState>>>,
+    outboxes: Arc<Mutex<HashMap<InstanceKey, OutboxState>>>,
     budgets: Arc<Mutex<HashMap<BudgetKey, BudgetState>>>,
     templates: Arc<Mutex<HashMap<TemplateId, TemplateBytes>>>,
     loops: Arc<Mutex<HashMap<RunKey, LoopState>>>,
@@ -123,6 +125,34 @@ impl RunStore for MemoryStore {
         let next = RunState::advance(key, map.get(key), expected, transition)?;
         map.insert(key.clone(), next.clone());
         Ok(next)
+    }
+}
+
+#[async_trait]
+impl OutboxStore for MemoryStore {
+    async fn load_outbox(&self, key: &InstanceKey) -> Result<Option<OutboxState>> {
+        Ok(self
+            .outboxes
+            .lock()
+            .map_err(|_| Error::Storage)?
+            .get(key)
+            .cloned())
+    }
+    async fn change_outbox(&self, key: &InstanceKey, change: OutboxCommand) -> Result<OutboxState> {
+        let encoded = key.encoded()?;
+        // Always lock the instance first. Publish only after both encodings fit.
+        let mut inboxes = self.instances.lock().map_err(|_| Error::Storage)?;
+        let mut outboxes = self.outboxes.lock().map_err(|_| Error::Storage)?;
+        let recipient = inboxes.get(&encoded).ok_or(Error::Denied)?;
+        let (state, inbox) =
+            OutboxState::advance(key, outboxes.get(key).cloned(), recipient, change)?;
+        state.encode()?;
+        if let Some(next) = inbox {
+            next.encode()?;
+            inboxes.insert(encoded, next);
+        }
+        outboxes.insert(key.clone(), state.clone());
+        Ok(state)
     }
 }
 

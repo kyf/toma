@@ -347,3 +347,6 @@ mod batch;
 
 #[path = "instances/worker.rs"]
 mod worker;
+
+#[path = "instances/outbox.rs"]
+mod outbox;

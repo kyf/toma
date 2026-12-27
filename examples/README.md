@@ -29,6 +29,7 @@
 | [双成员委派和汇总](team-delegation/README.md) | `cargo run --locked -p toma --example team-delegation` |
 | [跨进程任务去重与结算](stored-team/README.md) | `cargo run --locked -p toma-storage-sqlite --example stored-team` |
 | [会话移交与状态通知](session-handoff/README.md) | `cargo run --locked -p toma --example session-handoff` |
+| [持久发件与重启重投](event-outbox/README.md) | `cargo run --locked -p toma-storage-sqlite --example event-outbox` |
 | [Unix 子进程收发](unix-mailbox/README.md) | `cargo run --locked -p toma-local --example unix-mailbox` |
 | [本地协作](multi-agent/main.rs) | `cargo run --locked -p toma --example multi-agent` |
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |

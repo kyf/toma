@@ -32,6 +32,7 @@ check_example toma-storage-sqlite write-workflow $'Approved\nsteps=2 status="com
 check_example toma-storage-sqlite sleeping-instance '"second" Sleeping pairs=2 steps=2'
 check_example toma-storage-sqlite resumable-loop 'steps=4 revision=9 result="resolved"'
 check_example toma-storage-sqlite approved-loop $'Approved\nsteps=4 revision=12 answer="Follow-up created"'
+check_example toma-storage-sqlite event-outbox 'sent=2 same_receipt=true pending=0 queued=0'
 check_example toma-storage-sqlite event-batch 'pages=2 completed=2 failed=1 queued=0'
 check_example toma-storage-sqlite event-worker 'processed=1 status=Completed revision=4'
 check_example toma-storage-sqlite audit-archive 'complete=true expired=true remaining=0'

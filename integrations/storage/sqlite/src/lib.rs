@@ -11,6 +11,7 @@ use toma_storage::{
     RunKey, RunState, RunStore, Transition,
 };
 use toma_storage::{LoopChange, LoopState, LoopStore};
+use toma_storage::{OutboxCommand, OutboxState, OutboxStore};
 use toma_storage::{TemplateBytes, TemplateId, TemplateStore};
 use toma_storage::{WorkflowChange, WorkflowState, WorkflowStore};
 
@@ -64,6 +65,10 @@ impl SqliteStore {
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS toma_budgets_v1 (
                     budget_key TEXT PRIMARY KEY NOT NULL,
+                    checkpoint BLOB NOT NULL
+                ) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS toma_outboxes_v1 (
+                    instance_key TEXT PRIMARY KEY NOT NULL,
                     checkpoint BLOB NOT NULL
                 ) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS toma_templates_v1 (
@@ -156,6 +161,7 @@ enum Table {
     Facts,
     Writes,
     Instances,
+    Outboxes,
     Budgets,
     Loops,
     Workflows,
@@ -184,6 +190,10 @@ impl Table {
                 "SELECT CASE WHEN length(checkpoint)<=?2 THEN checkpoint END
                 FROM toma_write_runs_v1 WHERE run_key=?1"
             }
+            Self::Outboxes => {
+                "SELECT CASE WHEN length(CAST(checkpoint AS BLOB))<=?2 THEN checkpoint END
+                FROM toma_outboxes_v1 WHERE instance_key=?1"
+            }
             Self::Instances => {
                 "SELECT CASE WHEN length(checkpoint)<=?2 THEN checkpoint END
                 FROM toma_instances_v1 WHERE instance_key=?1"
@@ -210,6 +220,12 @@ impl Table {
             .map_err(|_| Error::Storage)?;
         let current = self.read(&tx, key)?;
         let (next, bytes) = advance(current.as_deref())?;
+        self.write(&tx, key, bytes)?;
+        tx.commit().map_err(|_| Error::Storage)?;
+        Ok(next)
+    }
+
+    fn write(self, tx: &rusqlite::Transaction<'_>, key: &str, bytes: Vec<u8>) -> Result<()> {
         let sql = match self {
             Self::Facts => {
                 "INSERT INTO toma_facts_v1 (fact_key,checkpoint) VALUES (?1,?2)
@@ -231,6 +247,10 @@ impl Table {
                 "INSERT INTO toma_write_runs_v1 (run_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(run_key) DO UPDATE SET checkpoint=excluded.checkpoint"
             }
+            Self::Outboxes => {
+                "INSERT INTO toma_outboxes_v1 (instance_key,checkpoint) VALUES (?1,?2)
+                ON CONFLICT(instance_key) DO UPDATE SET checkpoint=excluded.checkpoint"
+            }
             Self::Instances => {
                 "INSERT INTO toma_instances_v1 (instance_key,checkpoint) VALUES (?1,?2)
                 ON CONFLICT(instance_key) DO UPDATE SET checkpoint=excluded.checkpoint"
@@ -243,8 +263,45 @@ impl Table {
         {
             return Err(Error::Storage);
         }
-        tx.commit().map_err(|_| Error::Storage)?;
-        Ok(next)
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl OutboxStore for SqliteStore {
+    async fn load_outbox(&self, key: &InstanceKey) -> Result<Option<OutboxState>> {
+        let key = key.clone();
+        self.access(move |db| {
+            Table::Outboxes
+                .read(db, &key.encoded()?)?
+                .map(|b| OutboxState::decode(&key, &b))
+                .transpose()
+        })
+        .await
+    }
+
+    async fn change_outbox(&self, key: &InstanceKey, change: OutboxCommand) -> Result<OutboxState> {
+        let key = key.clone();
+        self.access(move |db| {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|_| Error::Storage)?;
+            let encoded = key.encoded()?;
+            let recipient = Table::Instances.read(&tx, &encoded)?.ok_or(Error::Denied)?;
+            let recipient = InstanceState::decode(&key, &recipient)?;
+            let current = Table::Outboxes
+                .read(&tx, &encoded)?
+                .map(|b| OutboxState::decode(&key, &b))
+                .transpose()?;
+            let (state, inbox) = OutboxState::advance(&key, current, &recipient, change)?;
+            if let Some(next) = inbox {
+                Table::Instances.write(&tx, &encoded, next.encode()?)?;
+            }
+            Table::Outboxes.write(&tx, &encoded, state.encode()?)?;
+            tx.commit().map_err(|_| Error::Storage)?;
+            Ok(state)
+        })
+        .await
     }
 }
 

@@ -21,6 +21,23 @@ pub struct QueuedPage {
     pub next: Option<InstanceCursor>,
 }
 
+pub(super) async fn page_keys(
+    store: &dyn InstanceIndex,
+    scope: &Scope,
+    after: Option<&InstanceCursor>,
+    limit: usize,
+) -> Result<(Vec<InstanceKey>, Option<InstanceCursor>)> {
+    let range = InstanceRange::new(scope, after.map(|c| &c.0), limit)?;
+    let mut keys = range.decode(store.instance_keys(&range).await?)?;
+    let next = if keys.len() > limit {
+        keys.truncate(limit);
+        Some(InstanceCursor(keys.last().ok_or(Error::Storage)?.clone()))
+    } else {
+        None
+    };
+    Ok((keys, next))
+}
+
 impl InstancePool<'_> {
     /// Inspect at most 64 instances in one authenticated tenant, subject and session.
     /// The result can change concurrently. Start a fresh scan after reaching the end.
@@ -31,14 +48,7 @@ impl InstancePool<'_> {
         after: Option<&InstanceCursor>,
         limit: usize,
     ) -> Result<QueuedPage> {
-        let range = InstanceRange::new(scope, after.map(|c| &c.0), limit)?;
-        let mut keys = range.decode(store.instance_keys(&range).await?)?;
-        let next = if keys.len() > limit {
-            keys.truncate(limit);
-            Some(InstanceCursor(keys.last().ok_or(Error::Storage)?.clone()))
-        } else {
-            None
-        };
+        let (keys, next) = page_keys(store, scope, after, limit).await?;
         let mut events = Vec::new();
         for key in keys {
             let state = store.load_instance(&key).await?.ok_or(Error::Storage)?;

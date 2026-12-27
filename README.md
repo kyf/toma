@@ -51,7 +51,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | Rust SDK 与 TOML | 同一 AgentDefinition、[授权模板与父子实例](examples/multi-agent/README.md)、决策策略、多轮会话、上下文预算、[模型额度预留与用量核对](examples/model-budget/README.md)、流式预览、结构化结果校验、取消和[脱敏审计](crates/toma/tests/audit.rs)、[独立审计归档](examples/audit-archive/README.md) | 普通 Session 仅保存在内存 |
 | [Server HTTP 入口](apps/toma-server/README.md) | 宿主认证、显式导出、共享实例池与执行策略、并发限制和脱敏审计 | 在内存中验证请求与响应，网络监听及 gRPC 待实现 |
 | [固定工作流](examples/fixed-workflow/README.md) | 由代码指定执行顺序、布尔分支和共同校验，模型只能返回节点结果，支持[固定版本模板恢复](examples/pinned-workflow/README.md)、[写入审批](examples/write-workflow/README.md)和[交付前审批](examples/reviewed-workflow/README.md) | 每条路径至多一个模型节点，写入和人工审批需启用动作检查点 |
-| [长期实例](examples/sleeping-instance/README.md) | 固定身份、[声明式模板持久化](integrations/storage/sqlite/tests/templates.rs)、SQLite 休眠、轮次间唤醒、持久收件、事件去重与分页发现、[有界批处理](examples/event-batch/README.md)、[收件唤醒](examples/event-worker/README.md)、[本机跨进程提示与租户名额](integrations/communication/local/README.md)、授权核对后终结 | 运行中断后不自动接管 |
+| [长期实例](examples/sleeping-instance/README.md) | 固定身份、[声明式模板持久化](integrations/storage/sqlite/tests/templates.rs)、SQLite 休眠、轮次间唤醒、[持久发件与离线重投](examples/event-outbox/README.md)、持久收件、事件去重与分页发现、[有界批处理](examples/event-batch/README.md)、[收件唤醒](examples/event-worker/README.md)、[本机跨进程提示与租户名额](integrations/communication/local/README.md)、授权核对后终结 | 运行中断后不自动接管 |
 | [多步执行恢复](examples/resumable-loop/README.md) | 默认 ToolLoop 和[固定流程](examples/resumable-workflow/README.md)逐动作保存，重开 SQLite 后从已确认动作继续或恢复交付 | 需显式启用，已领取但结果不明的动作不重放 |
 | [单次写入的检查点](docs/architecture/write-runs.md) | [销售助手](examples/sales-assistant/README.md)、强类型审批、SQLite 恢复、幂等核对 | [循环内写入](examples/approved-loop/README.md)只回传获准的状态，原始凭证由宿主持有 |
 | [长期记忆](examples/lesson-memory/README.md) | 宿主审核、来源和版本、按修订号纠正、到期隐藏与删除 | 独立于会话，不自动学习或注入模型 |
@@ -63,7 +63,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需
 | [工作区与工件](examples/coding-agent/README.md) | 临时文件、版本更新、独立审查、权限复核和取消清理 | 单进程引用，不运行生成的补丁 |
 | [业务回归评估](examples/domain-eval/README.md) | 同集对比、销售审批、教学引用、WASM 结果及安全阻断 | 离线样本，未采集真实账单 |
 | [团队委派](examples/team-delegation/README.md) | 固定版本成员、任务关联与去重、并发限制、父子取消和显式汇总 | [同机跨进程去重与结算](examples/stored-team/README.md)需显式启用，写入仍需独立审批和核对 |
-| [本地通信](integrations/communication/local/README.md) | 有界邮箱、关联回复、[同机 Unix 跨进程收发](examples/unix-mailbox/README.md)、[双向确认移交和主题订阅](examples/session-handoff/README.md) | 移交和订阅限进程内，消息尚无离线重投 |
+| [本地通信](integrations/communication/local/README.md) | 有界邮箱、关联回复、[同机 Unix 跨进程收发](examples/unix-mailbox/README.md)、[双向确认移交和主题订阅](examples/session-handoff/README.md) | 移交和订阅限进程内，Unix 连接不自动重发 |
 
 ## 开发与验证
 

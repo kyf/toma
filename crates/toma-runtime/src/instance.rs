@@ -2,6 +2,8 @@
 mod batch;
 mod discovery;
 mod durable;
+mod outbox;
+pub use outbox::{StagedEvent, StagedPage};
 mod resumable;
 pub use resumable::{LoopApproval, LoopReport, WorkflowApproval, WorkflowReport};
 mod team;
@@ -33,7 +35,7 @@ type Authorizer = dyn Fn(&Scope, Option<&TemplateId>) -> bool + Send + Sync;
 pub struct AgentTemplate {
     id: TemplateId,
     agent: Agent,
-    allowed: Box<Authorizer>,
+    allowed: Arc<Authorizer>,
     children: HashSet<TemplateId>,
     workflow: Option<Arc<toma_workflow::Workflow>>,
 }
@@ -48,7 +50,7 @@ impl AgentTemplate {
         Ok(Self {
             id,
             agent,
-            allowed: Box::new(allowed),
+            allowed: Arc::new(allowed),
             children: HashSet::new(),
             workflow: None,
         })

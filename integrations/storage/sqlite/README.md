@@ -1,6 +1,6 @@
 # SqliteStore
 
-`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1、toma_templates_v1、toma_loops_v1 和 toma_facts_v1 六张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
+`toma_storage_sqlite::SqliteStore::open(path).await?` 打开宿主选择的专用本地文件并建立 toma_write_runs_v1、toma_instances_v1、toma_budgets_v1、toma_templates_v1、toma_loops_v1、toma_workflows_v1、toma_outboxes_v1 和 toma_facts_v1 八张表。建议单独使用受限目录，保护主库、日志和备份。库内保存原始操作参数与审批身份，当前不提供透明加密或自动过期。禁止保存凭证、使用模型指定的路径或将数据文件提交到仓库。
 
 每份检查点是一行记录，含私有状态与可重建事件。通过 BEGIN IMMEDIATE 事务串行完成读取、修订号或预留 ID 核对、状态转换与写回。共享连接的等待使用异步锁，文件操作在阻塞线程执行，独立连接的数据库忙等待上限为三秒。持久化调用中断时后台事务仍可能提交，必须重读再决定下一步。读取到错误格式、越界数据或不合法状态序列时直接失败。
 
@@ -13,6 +13,12 @@
 只有显式核对后终结 Processing 才会写入格式 3。关闭记录保留原修订号、审核人标识、核对时间、证据引用和可选的中断事件 ID。格式 1、2 的既有记录仍可读，旧版程序不能读取格式 3。此记录与终态一起提交，不具备独立防篡改能力。证据原件和访问控制由宿主管理。参见[中断核对测试](tests/instances/review.rs)。
 
 InstanceIndex 复用实例主键的二进制顺序。按租户、主体和会话的 JSON 编码前缀构造两个开区间边界，使用参数化范围查询。会话中的引号、反斜线、百分号和下划线不会扩大范围。每页最多检查 64 个实例，额外读取至多一个键判断是否有下一页。Runtime 复核顺序和作用域后逐条读取当前页快照。查询不持有跨页事务，不能代替投递时的版本比较。参见[发现与竞争测试](tests/instances/discovery.rs)。
+
+## 长期实例的发件箱
+
+toma_outboxes_v1 使用完整实例键关联已存在的长期实例。格式 1 每条记录保存接收模板、修订号、稳定的事件 ID、绝对入队期限、状态和待发正文。每次暂存或从待发转为终态时递增修订号。读取会检查条数、重复 ID、回执修订号、正文与状态的一致性。发件快照上限 1 MiB，每个待发项额外保留 64 字节给终态回执，最多 1024 个 ID。
+
+投递使用 BEGIN IMMEDIATE 锁定当前写事务，先获取受权实例和发件记录，再核对目标与权限。实例入队与发件回执同事务写入，失败则一起回滚。旧版读写方不了解发件表，启用前升级全部写入方。宿主保护本地文件与备份，禁止回退旧库恢复可用容量。运行 `cargo test --locked -p toma-storage-sqlite --test instances outbox::` 验证[故障回滚和重开](tests/instances/outbox.rs)。参见[离线发件示例](../../../examples/event-outbox/README.md)。
 
 ## 模型预算记录
 

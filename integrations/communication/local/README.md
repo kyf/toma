@@ -8,7 +8,7 @@
 - 每条请求最多成功入队一份回复。并发回复只有一次能成功。队列满时返回 Full，不消耗回复资格，可在原期限内重试。已回复返回 Conflict，超期返回 Timeout，原地址失效返回 Unavailable，错误接收方或伪造 ID 返回 Denied。成功入队不保证接收端已处理。
 - Message 的公开字段仍可读取。现在由路由器附加私有路由信息，原先直接构造结构体的调用方需改用 send 和 recv。调试输出仅包含消息 ID、关联 ID 和字节数。
 
-[离线示例](../../../examples/multi-agent/main.rs)展示绑定实例和校验回复。[测试](../../../crates/toma-communication/tests/routing.rs)覆盖地址复用、并发、时限、回压与路由隔离。进程间收发可用下述可选适配器。宿主负责认证成员。尚无持久发件和断线重发。
+[离线示例](../../../examples/multi-agent/main.rs)展示绑定实例和校验回复。[测试](../../../crates/toma-communication/tests/routing.rs)覆盖地址复用、并发、时限、回压与路由隔离。进程间收发可用下述可选适配器。宿主负责认证成员。连接本身不提供断线重发。需离线投递给长期实例时，使用独立的[同库发件箱](../../../examples/event-outbox/README.md)。
 
 ## 已连接的 Unix 邮箱
 

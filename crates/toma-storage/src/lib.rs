@@ -330,3 +330,5 @@ pub use instance::{
     DeliveryStatus, Exchange, InstanceCommand, InstanceKey, InstancePhase, InstanceState,
     InstanceStore, InterruptionReview, MAX_EVENT_BYTES, MAX_EVENT_IDS,
 };
+mod outbox;
+pub use outbox::{OutboxCommand, OutboxGuard, OutboxState, OutboxStatus, OutboxStore};
