@@ -382,10 +382,14 @@
 - [HTTP 处理器](../../integrations/tools/mcp/src/endpoint.rs)复用已导出的目录和策略。短期运行增加按请求检查的 Runtime::run_authorized。传输检查版本、方法、工具名、重复字段、凭据、作用域、消息上限和时限。限本仓库固定版本及单条 JSON 响应。
 - 本地在离线可解析的工作区子集运行 toma-mcp 的 40 项测试及 [mcp-http 示例](../../examples/mcp-http/README.md)，验证一项可见、正常返回工单、另一租户零项可见、撤权后拒绝。toma-mcp 和 toma-runtime 的全部目标通过 Clippy。完整工作区缺少 prost、httpdate 缓存，[HTTP/1.1 内存连接](../../integrations/communication/http1/tests/mcp.rs)和完整检查以对应提交的 GitHub CI 为准。未联调外部 MCP、真实 TLS 或隔离进程。
 
+## 2026-12-27 · gRPC 跨语言回环验证
+
+- [MCP HTTP 分支检查](https://github.com/kyf/toma/actions/runs/52109466186)通过 505 项测试、37 个 Rust 示例、2 个 Python 场景、CLI、格式、Clippy、Rustdoc 和文档链接检查。确认实际 HTTP/1.1 内存双向流上的拒绝、发现和调用。另在本地轮换线程数执行 20 轮 MCP 入口测试，每轮 11 项通过。
+- [Node.js 客户端](../../examples/grpc-interop/run.mjs)独立处理两个 Protobuf 消息，校验多字节文本、步骤、状态尾部、错误正文、流取消和名额回收。[Rust 宿主](../../examples/grpc-interop/main.rs)仅提供回环单连接 Echo。开发机通过固定字节向量和临时 Node.js HTTP/2 测试对端检查。因离线依赖不全，跨语言运行以 GitHub CI 中的 grpc-node 输出为准。没有对外部署或引入 npm 包，未验收第三方 SDK 或 TLS。
+
 ## 下一个可独立验收的增量
 
-1. 按 M5 在本机验证独立客户端与 gRPC Run 契约的跨语言互通。核对 Protobuf 字段、授权拒绝、状态尾部、取消及消息上限，不部署外部服务。
-2. 按 M2 提取可跨后端复用的存储契约测试，明确 PostgreSQL 与现有内存、SQLite 后端的验证边界。
-3. Q02、Q03 明确后补齐真实隔离与模型验证。
+1. 按 M2 核对可跨后端复用的存储契约测试，优先补足内存、SQLite 的差异和错误路径，为 PostgreSQL 留下相同的验收入口。
+2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

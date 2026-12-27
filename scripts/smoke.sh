@@ -10,6 +10,11 @@ check_example() {
 }
 
 check_example toma-grpc grpc-agent 'grpc output=ticket-7 steps=2 denied=7'
+if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
+    node examples/grpc-interop/run.mjs
+else
+    echo 'Skipping gRPC cross-language check (requires Node.js 20+)' >&2
+fi
 check_example toma-server http-server '{"output":"ticket-7","steps":2}'
 python3 examples/local-server/run.py
 python3 examples/local-server/run.py --registry
