@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package toma.v1;
+
+service Agent {
+  rpc Run(RunRequest) returns (RunResponse);
+}
+
+message RunRequest {
+  string agent = 1; // Exported alias, never an internal template ID.
+  string input = 2;
+}
+
+message RunResponse {
+  bytes output_json = 1; // One serialized JSON value.
+  uint32 steps = 2;
+}

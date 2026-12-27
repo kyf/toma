@@ -1,0 +1,28 @@
+[package]
+name = "toma-grpc"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "将 gRPC 单次运行映射到现有 Toma Server 处理器。"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+prost.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+hyper = { workspace = true, features = ["client", "http2"] }
+hyper-util.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+toma.workspace = true
+toma-mock.workspace = true
+toma-server.workspace = true
