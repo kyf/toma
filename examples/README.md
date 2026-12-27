@@ -1,6 +1,6 @@
 # 示例索引
 
-从仓库根目录执行 `bash scripts/smoke.sh`，会运行下列二十五个离线示例与一个 CLI 样例。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
+从仓库根目录执行 `bash scripts/smoke.sh`，会运行适用于当前平台的示例与一个 CLI 样例。HTTP 回环示例需要允许绑定本机临时端口，其余示例不依赖该端口。第一次下载依赖需要联网。各示例源码位于此目录，在所属包的 Cargo.toml 注册。
 
 | 场景 | 命令 |
 | --- | --- |
@@ -25,6 +25,7 @@
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
+| [本机 HTTP/1.1 往返](http-loopback/README.md) | `cargo run --locked -p toma-server --example http-loopback` |
 | [HTTP 调用追踪](http-trace/README.md) | `cargo run --locked -p toma-server --example http-trace` |
 | [销售助手 HTTP 写入恢复](http-write-recovery/README.md) | `cargo run --locked -p toma-server --example http-write-recovery` |
 | [共享运行时的 HTTP 请求](http-server/README.md) | `cargo run --locked -p toma-server --example http-server` |

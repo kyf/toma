@@ -1,0 +1,22 @@
+[package]
+name = "toma-http1"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "宿主提供连接的有界 HTTP/1.1 传输。"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes.workspace = true
+futures-util.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
