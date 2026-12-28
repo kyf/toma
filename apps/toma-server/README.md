@@ -36,6 +36,16 @@ cargo test --locked -p toma-server
 - 请求可能执行已获批的写入。WaitingApproval 等待宿主另行审核。已进入 Reconciling 的请求只查外部凭证。成功响应只包含阶段，例如 `{"phase":"Completed"}`。原始业务凭证、审批人、参数和内部键均不返回。HTTP 200 不保证业务已完成。
 - 竞争失败可能返回 409。提交时断开或交付前撤权仍可能已经产生副作用，按已有操作核对，不新建操作代号。此入口不提供审批或多步循环恢复。运行 `cargo test --locked -p toma-server --test writes` 验证[恢复契约](tests/writes.rs)。
 
+## 可选的邮箱请求入口
+
+宿主通过 `Server::export_mailbox(owner, alias, channel, allows)` 单独导出[邮箱请求通道](../../integrations/communication/local/README.md)。owner 是可信宿主给出的租户、主体和会话。导出时核对路由器租户。别名在同一作用域内唯一。普通 Agent 导出不自动开放邮箱，反向也不生效。宿主应让通道的两个端点在注册期间保持存活，按作用域选择端点和授权函数，不能从外部正文生成地址。
+
+传输适配器单独调用 `server.handle_mailbox(request, deadline)`。内部映射使用 POST /v1/mailbox/request，输入只接受 `{"mailbox":"help","body":"查询工单"}`，成功返回 request_id、reply_id 和 body。默认的 `handle` 不挂载这个入口。deadline 是读取正文、等待收件与回复共享的 Tokio 绝对截止时间。
+
+入口沿用同一 Server 的凭据解析和并发名额，读取正文前拒绝无效凭据。投递前和交付前复核完整身份与本次邮箱授权。邮箱不启动模型，也不使用 Agent 模板的执行授权。宿主对实例和工具的权限、预算、审批仍须在执行侧独立检查。等待期间撤权会阻止交付回复，无法撤销已发送的消息。请求收件与外部副作用均无自动重试。
+
+[验收测试](tests/mailbox.rs)覆盖同一别名的身份隔离、无效身份不读正文、共享名额、等待中撤权、断开回收与截止时间。
+
 ## 身份与执行
 
 1. 宿主在 `InstancePool` 注册已审查的模板和能力，设置租户并发数、步骤和存活时间。向 `Server::new` 提供池、并发上限、凭据解析函数、别名授权函数。默认没有可访问的模板，使用 `export` 逐个导出。

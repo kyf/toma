@@ -1,5 +1,6 @@
 //! Host-mounted HTTP endpoint. The host supplies identity, transport and a shared pool.
 //! No listener, secret store, ambient credentials or default exports.
+mod mailbox;
 mod trace;
 mod writes;
 use bytes::Bytes;
@@ -28,6 +29,7 @@ type HttpResult = std::result::Result<(Vec<u8>, Option<HttpTrace>), StatusCode>;
 pub struct Server<'a> {
     pool: &'a InstancePool<'a>,
     exports: HashMap<String, TemplateId>,
+    mailboxes: HashMap<(Scope, String), mailbox::Export>,
     authenticate: Box<Authenticate>,
     authorize: Box<Authorize>,
     slots: Semaphore,
@@ -147,6 +149,7 @@ impl<'a> Server<'a> {
         Ok(Self {
             pool,
             exports: HashMap::new(),
+            mailboxes: HashMap::new(),
             authenticate: Box::new(authenticate),
             authorize: Box::new(authorize),
             slots: Semaphore::new(max_in_flight),
