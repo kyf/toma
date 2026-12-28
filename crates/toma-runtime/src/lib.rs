@@ -440,6 +440,17 @@ impl Runtime {
         journal.check_wait(cancel, deadline)
     }
 
+    // A cached spec describes the plan, but its live binding may have been revoked.
+    fn check_offers(&self, scope: &Scope, offered: &[ToolSpec]) -> Result<()> {
+        for spec in offered {
+            let entry = self.tools.get(&spec.name).ok_or(Error::Denied)?;
+            if let Binding::Native(tool) = &entry.binding {
+                tool.check_binding(scope)?;
+            }
+        }
+        Ok(())
+    }
+
     fn prepare(&self, def: &AgentDefinition) -> Result<Prepared<'_>> {
         let model = self
             .models
@@ -542,6 +553,7 @@ impl Runtime {
                     } else {
                         &[]
                     };
+                    self.check_offers(scope, offered)?;
                     let (request, reservation) =
                         model.request(def, scope, &instructions, offered, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
@@ -554,6 +566,8 @@ impl Runtime {
                         {
                             return Err(Error::UnsupportedModel);
                         }
+                        self.check_offers(scope, offered)?;
+                        journal.check_wait(cancel, deadline)?;
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
                         if let Some(task) = journal.control.and_then(|c| c.stored.as_ref()) {
@@ -566,8 +580,14 @@ impl Runtime {
                         if model.provider.max_output_tokens().map(|v| v.get()) != Some(quoted) {
                             return Err(Error::UnsupportedModel);
                         }
-                        journal.check_wait(cancel, deadline)?;
                     }
+                    let redact = journal.previews.is_some()
+                        && (contract.is_some()
+                            || !self.policies.is_empty()
+                            || !agent.strategy().allow_text_previews());
+                    // Host callbacks and asynchronous reservations can invalidate the offer.
+                    self.check_offers(scope, offered)?;
+                    journal.check_wait(cancel, deadline)?;
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
@@ -576,9 +596,7 @@ impl Runtime {
                                 tx,
                                 journal.id,
                                 journal.step,
-                                contract.is_some()
-                                    || !self.policies.is_empty()
-                                    || !agent.strategy().allow_text_previews(),
+                                redact,
                             )
                             .await?
                         }
@@ -616,7 +634,11 @@ impl Runtime {
                         Action::CallTool(call.clone())
                     })?;
                     let output = match &entry.binding {
-                        Binding::Native(tool) => tool.call(scope, call.arguments).await?,
+                        Binding::Native(tool) => {
+                            tool.check_binding(scope)?;
+                            journal.check_wait(cancel, deadline)?;
+                            tool.call(scope, call.arguments).await?
+                        }
                         Binding::Isolated(tool) => tool.execute(call).await?,
                     };
                     history.push(Turn::ToolResult { call_id, output });

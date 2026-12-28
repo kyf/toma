@@ -475,9 +475,15 @@
 - [HTTP 示例](../../examples/mcp-http/README.md)演示移除后重新导出，区分旧引用本地失效和服务端拒绝凭据。仅验证显式刷新，不订阅远端变更，不能撤销已执行的外部动作。
 - Linux 离线工作区子集通过 55 项 MCP 测试，新增 8 项切换线程数复跑 10 轮。模块 Clippy、严格 Rustdoc、HTTP 示例、格式和文档检查通过。本地完整脚本缺少 prost，工作区全量以 GitHub CI 为准。
 
+## 2026-12-28 · 模型请求前校验工具绑定
+
+- [目录刷新主线](https://github.com/kyf/toma/actions/runs/52296979854)通过 572 项 Rust 测试和 37 个 Rust 示例。继续用[四项回归测试](../../integrations/tools/mcp/tests/runtime_offers.rs)复现身份不匹配、旧引用、工具完成后刷新及预算预留前后刷新仍会调用模型的问题。
+- 新增 `DynTool::check_binding`，静态工具保留默认行为。Runtime 在每轮准备模型请求、提交预算预留和分派前校验选中工具的绑定。MCP 复用目录版本和可选作用域检查。预留后撤销保留已有账目。已发出的请求和历史无法收回。
+- 补测无预留的流式调用及[隐藏定义、混合工具和其他 Agent](../../crates/toma/tests/runtime/boundaries.rs)。Linux 离线子工作区通过 SDK、Runtime、Tool 与 MCP 共 168 项测试，四个包的 Clippy 与严格 Rustdoc 通过。本地完整脚本因离线缓存缺少 prost 中止，完整工作区以对应 GitHub CI 为准。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M1 检查 Runtime 缓存的工具说明。验证刷新后和跨作用域使用时，在下一次对模型公开工具定义之前拒绝失效绑定。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M1 补充 MCP 工具目录差异审核，区分新增、移除、说明和输入输出 Schema 变化，验证不会自动注册或恢复旧权限。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

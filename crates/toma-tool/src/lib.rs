@@ -17,6 +17,12 @@ pub trait Tool: Send + Sync {
 #[async_trait]
 pub trait DynTool: Send + Sync {
     fn spec(&self) -> Result<ToolSpec>;
+    /// Validate a cached definition for this scope before model use or dispatch.
+    /// Must be local, cheap and side-effect free. Static definitions need no check.
+    /// Implementations must still enforce authorization when executing a call.
+    fn check_binding(&self, _scope: &Scope) -> Result<()> {
+        Ok(())
+    }
     async fn call(&self, scope: &Scope, args: Value) -> Result<Value>;
 }
 

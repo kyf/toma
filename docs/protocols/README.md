@@ -11,7 +11,7 @@
 | 原生 Rust | 强类型输入输出，注册时生成 Schema，运行前反序列化，业务服务用 Scope 鉴权 | 不允许模型提供身份覆盖宿主 |
 | [gRPC 单次运行与邮箱](../../integrations/communication/grpc/README.md) | HTTP/2 与 Protobuf，方法为 `/toma.v1.Agent/Run` 和 `/toma.v1.Mailbox/Request`。仅传入导出别名和文本，读取尾部 grpc-status 后交付 | 拒绝压缩、重复消息和未知字段。身份与并发额度沿用原 HTTP 处理器，错误不带业务正文 |
 | [HTTP/1.1](../../integrations/communication/http1/README.md) | 固定 Host、单请求连接、固定长度、限时收发，宿主选择普通入口和单次写入恢复入口。追踪仅向获准的下游传播 | Host 和追踪头均不能授予权限。异常报文不分派，写入结果未知时不自动重放 |
-| [MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | Client 先接入 tools/list、tools/call，按服务限定命名空间。开始刷新就撤销旧引用，所有分页和 Schema 通过后才返回新目录。stdio 与 Streamable HTTP 分开实现。[嵌入式 MCP Server](../../integrations/tools/mcp/README.md) 仅导出显式选择的 Agent。[HTTP 处理器](../../examples/mcp-http/README.md)按宿主凭据逐次验权，使用固定版本和单条 JSON 应答 | 连接失败、协议版本不兼容、重复定义、同一对象的重复字段、isError 或错误关联 ID 不得当作成功 |
+| [MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | Client 先接入 tools/list、tools/call，按服务限定命名空间。开始刷新就撤销旧引用，所有分页和 Schema 通过后才返回新目录。Runtime 每轮公开定义和分派工具时复核本地目录与已绑定的作用域。stdio 与 Streamable HTTP 分开实现。[嵌入式 MCP Server](../../integrations/tools/mcp/README.md) 仅导出显式选择的 Agent。[HTTP 处理器](../../examples/mcp-http/README.md)按宿主凭据逐次验权，使用固定版本和单条 JSON 应答 | 连接失败、协议版本不兼容、重复定义、同一对象的重复字段、isError 或错误关联 ID 不得当作成功 |
 | [Agent Skills](https://agentskills.io/specification) | 先索引名称描述，再按需加载 SKILL.md 正文，最后读取 references、assets、scripts。外部目录固定版本并校验路径 | allowed-tools 不可自行授权，拒绝目录穿越，脚本独立经过策略和沙盒 |
 | [A2A](https://a2a-protocol.org/latest/specification/) | Adapter 转换 Agent Card、Message、Task、Artifact，支持发现、状态、取消和流式更新 | 对端声明身份不能替代端点认证，禁止透传内部凭证 |
 
