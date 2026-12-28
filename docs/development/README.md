@@ -9,7 +9,7 @@
 
 ## 本地检查
 
-从仓库根目录执行 `bash scripts/check.sh`。首次需下载 Rust 依赖，脚本还需 Bash 和 Python 3。检测到 Node.js 20 以上版本（含 20）时会运行 [gRPC 跨语言检查](../../examples/grpc-interop/README.md)，缺少时会明确提示跳过。[Python gRPC 验收](../../examples/grpc-interop/README.md)在当前 Python 环境中可导入 grpc 与 grpc_tools 时执行，否则明确提示跳过。推荐在独立虚拟环境中安装示例的固定版本依赖。[本机 HTTP 示例](../../examples/http-loopback/README.md)和[独立进程验收](../../apps/toma-local-server/README.md)使用回环地址上的临时 TCP 端口。资源有限时设置 `CARGO_BUILD_JOBS=2`。CI 和本地复用相同命令，不依赖模型密钥。
+从仓库根目录执行 `bash scripts/check.sh`。首次需下载 Rust 依赖，脚本还需 Bash 和 Python 3。检测到 Node.js 20 以上版本（含 20）时会运行 [gRPC 跨语言检查](../../examples/grpc-interop/README.md)，缺少时会明确提示跳过。[Python gRPC 验收](../../examples/grpc-interop/README.md)在当前 Python 环境中可导入 grpc 与 grpc_tools 时执行，否则明确提示跳过。推荐在独立虚拟环境中安装示例的固定版本依赖。Unix 上的 [MCP 管道测试](../../integrations/tools/mcp/tests/stdio_process.rs)还需系统 Python 3，测试只会启动仓库内的受信程序。[本机 HTTP 示例](../../examples/http-loopback/README.md)和[独立进程验收](../../apps/toma-local-server/README.md)使用回环地址上的临时 TCP 端口。资源有限时设置 `CARGO_BUILD_JOBS=2`。CI 和本地复用相同命令，不依赖模型密钥。
 
 | 检查层 | 验收要求 |
 | --- | --- |
