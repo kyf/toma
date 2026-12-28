@@ -8,7 +8,7 @@ pub use mailbox::{UnixAccess, UnixMailbox, UnixMessage, serve_mailbox};
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
-pub use unix::{Enqueued, Notification, UnixWakeReceiver, UnixWakeSender};
+pub use unix::{Enqueued, FlushedBatch, Notification, UnixWakeReceiver, UnixWakeSender};
 
 #[cfg(target_os = "linux")]
 mod quota;

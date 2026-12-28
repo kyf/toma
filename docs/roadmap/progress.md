@@ -417,9 +417,16 @@
 - [SDK 示例](../../examples/event-outbox/main.rs)重开 SQLite 后使用 InstancePool::flush_batch，按宿主给出的作用域单页转交。每个实例最多转交一条，独立提交。收件槽已满不影响其他实例。取消会等当前转交结束，撤权后隐藏相应明细。没有新增后台任务、自动重试或数据库迁移。
 - [跨后端测试](../../tests/compatibility/flush.rs)覆盖翻页、背压、撤权、提交后丢失回执和取消接续。[SQLite 测试](../../integrations/storage/sqlite/tests/instances/outbox.rs)让子进程在第一项提交后退出，重开后仅转交另外两项。损坏的当前页不触发任何写入。开发机重新编译离线子集通过 79 项测试，八项批量转交测试轮换线程数另跑 10 轮。相关 Clippy、SDK 与 Runtime 严格 Rustdoc、格式、文档检查及三个事件示例通过。完整工作区缺少本地 prost 缓存，以 GitHub CI 为准。
 
+## 2026-12-28 · 批量转交与同机进程唤醒
+
+- [发件查询主线](https://github.com/kyf/toma/actions/runs/52209440011)通过 529 项测试，[批量转交分支](https://github.com/kyf/toma/actions/runs/52209795482)通过 537 项测试。两次均验证 37 个 Rust 示例、两个 Python 场景、Node.js 回环互通和 CLI。
+- [本机 Unix 适配器](../../integrations/communication/local/README.md)新增 UnixWakeSender::flush_batch。按发送端固定的作用域转交，报告和提示结果分别返回。一页内至少一条可见入队回执才尝试一次通知。满管道或无接收端不会撤销已经提交的收件。无定时任务、跨主机传输或自动重试。
+- [双进程测试](../../integrations/communication/local/tests/wake/flush.rs)使用 SQLite 和真实 FIFO。两条入队只写一个字节，重复提示和两个消费者竞争后每个实例只提交一次问答。另一个子进程在两笔提交后未发送提示就退出，重启接收端逐页扫描后两项均完成。跨作用域游标、取消、收件槽占用、管道满及离线接收另有验证。
+- Linux 本地离线子集通过 toma-local 的 27 项测试，其中 10 项唤醒测试换用不同线程数另跑 10 轮。Clippy、严格 Rustdoc、格式、文档检查和 unix-mailbox 示例通过。开发机完整工作区缺少 prost 缓存，完整验证以 GitHub CI 为准。
+
 ## 下一个可独立验收的增量
 
-1. 在现有本机 Unix 唤醒通道上验证批量转交后的通知和接收。覆盖进程退出时未发出通知、重复提示、跨作用域拒绝、重启扫描和收件独占。PostgreSQL 仍需独立的真实事务验证。
+1. 沿 M4 验证可挂载的 gRPC 邮箱请求与单次回复。先在本机回环连接复用现有身份和邮箱授权，覆盖关联 ID、撤权、截止时间、断开与背压。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

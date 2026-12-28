@@ -8,8 +8,10 @@ use std::{
 };
 use tokio::net::unix::pipe::Receiver;
 use toma_core::{Error, Result, Scope};
-use toma_runtime::{EventInbox, InstancePool};
-use toma_storage::{InstanceKey, InstanceState, InstanceStore};
+use toma_runtime::{Cancellation, EventInbox, FlushReport, InstanceCursor, InstancePool};
+use toma_storage::{
+    InstanceIndex, InstanceKey, InstanceState, InstanceStore, OutboxStatus, OutboxStore,
+};
 
 const SCAN: [u8; 1] = [1];
 
@@ -26,6 +28,13 @@ pub enum Notification {
 pub struct Enqueued {
     pub state: InstanceState,
     pub notification: Notification,
+}
+
+/// Notification is independent of the outcome of each transfer.
+/// None means there was no visible admission receipt to signal.
+pub struct FlushedBatch {
+    pub report: FlushReport,
+    pub notification: Option<Notification>,
 }
 
 pub struct UnixWakeSender {
@@ -65,6 +74,31 @@ impl UnixWakeSender {
         Ok(Enqueued {
             state,
             notification: self.request_scan(),
+        })
+    }
+
+    /// Transfer a single page within the sender's fixed scope. Signal once if
+    /// at least one visible receipt confirms admission, including a partial
+    /// page stopped by cancellation. Reconcile unknown commits separately.
+    pub async fn flush_batch<S: InstanceIndex + OutboxStore>(
+        &self,
+        pool: &InstancePool<'_>,
+        store: &S,
+        after: Option<&InstanceCursor>,
+        limit: usize,
+        cancel: &Cancellation,
+    ) -> Result<FlushedBatch> {
+        let report = pool
+            .flush_batch(store, &self.scope, after, limit, cancel)
+            .await?;
+        let notification = report
+            .items
+            .iter()
+            .any(|item| matches!(item.result, Ok(OutboxStatus::Enqueued { .. })))
+            .then(|| self.request_scan());
+        Ok(FlushedBatch {
+            report,
+            notification,
         })
     }
 

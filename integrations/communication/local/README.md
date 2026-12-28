@@ -32,6 +32,16 @@
 - 发送进程使用同一个持久库。入队检查精确 Scope、当前权限和修订号。成功提交后尝试一次非阻塞写入。Sent 只表示字节已写入。Backpressure 表示管道满，Unavailable 表示端点不可用。目录查询和打开是同步文件系统操作，仅用于本地可信路径。
 - 发送者提交后崩溃、接收者中途退出等情况都可能丢失提示。宿主可单独补发扫描提示或重启消费者扫描。多个提示能合并，重复扫描仍须经当前授权和原子领取。没有自动重试、广播或跨主机投递。
 
+### 批量转交后的唤醒
+
+宿主使用 `UnixWakeSender::flush_batch` 处理[离线发件](../../../examples/event-outbox/README.md)。扫描作用域取自发送端，跨作用域游标被拒绝。一次调用至多尝试写一个提示字节，和本页转交的条数无关。返回的 `FlushedBatch` 把转交结果和通知结果分开。
+
+- `report` 按收件实例列出可见结果。仍需逐项区分 Enqueued、Full、终态与未知提交结果。中途取消时已确认的入队仍能触发提示。
+- `notification` 为 None 表示没有可见的入队回执，未尝试通知。它不能证明所有提交均失败。出现撤权或回执丢失时，要用原 ID 在授权下核对。
+- 一项或多项确认入队时返回 Some。即使结果为 Backpressure 或 Unavailable，也不要为通知而重复转交。恢复接收后可单独调用 `request_scan`。
+
+[批量唤醒用例](tests/wake/flush.rs)使用独立进程、真实 FIFO 和 SQLite，覆盖重复提示、双消费者独占、作用域隔离、接收端离线，以及提交后发送进程退出且未通知时的启动恢复。
+
 参见[接入步骤](../../../docs/guides/README.md)第 29 节。运行 `cargo test --locked -p toma-local --test wake` 查看[双进程 SQLite 测试](tests/wake.rs)，需要系统提供 mkfifo。
 
 ## Linux 同机实例配额

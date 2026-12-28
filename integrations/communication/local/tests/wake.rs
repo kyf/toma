@@ -321,15 +321,32 @@ async fn full_pipe_preserves_committed_event_and_allows_hint_only_retry() -> Res
         result.state.delivery_status("update"),
         Some(DeliveryStatus::Queued)
     );
+    // The same saturated pipe must not affect an independent outbox commit.
+    let second = InstanceKey::new(scope(), "desk-8")?;
+    p.create_sleeping(&db, &second, "track", "v1").await?;
+    p.stage_event(&db, &second, "next", "private", u64::MAX)
+        .await?;
+    let page = tx
+        .flush_batch(&p, &db, None, 8, &Cancellation::default())
+        .await?;
+    assert_eq!(page.notification, Some(Notification::Backpressure));
+    assert_eq!(page.report.items.len(), 1);
+    assert_eq!(
+        page.report.items[0].result,
+        Ok(OutboxStatus::Enqueued { revision: 2 })
+    );
     idle(&mut worker).await;
     reader.read_exact(&mut vec![0; total]).unwrap();
     drop((reader, filler));
     let rx = UnixWakeReceiver::open(&path, inbox)?;
     assert_eq!(tx.request_scan(), Notification::Sent);
     assert!(receive(&rx).await?);
-    let mut report = next(&mut worker).await;
-    assert_eq!(report.items.len(), 1);
-    report.items.pop().unwrap().result?.run_result?;
+    let report = next(&mut worker).await;
+    assert_eq!(report.items.len(), 2);
+    for item in report.items {
+        item.result?.run_result?;
+    }
+    assert_eq!(db.load_instance(&second).await?.unwrap().revision(), 4);
     assert_eq!(db.load_instance(&key()).await?.unwrap().revision(), 4);
     Ok(())
 }
@@ -410,3 +427,6 @@ async fn concurrent_scans_of_one_scope_claim_each_event_only_once() -> Result<()
     assert_eq!(state.history().len(), 1);
     Ok(())
 }
+
+#[path = "wake/flush.rs"]
+mod flush;
