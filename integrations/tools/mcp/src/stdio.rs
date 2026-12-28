@@ -95,7 +95,7 @@ async fn read_frame(stdout: &mut BufReader<impl AsyncRead + Unpin>, id: u64) -> 
             return Err(Error::Protocol);
         }
         remaining -= bytes;
-        let response: Value = serde_json::from_slice(&line).map_err(|_| Error::Protocol)?;
+        let response = crate::wire::response(&line)?;
         if response.get("method").is_some() {
             crate::discard_notification(&response)?;
             continue;

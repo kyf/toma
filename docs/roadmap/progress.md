@@ -461,9 +461,16 @@
 - [Unix 管道用例](../../integrations/tools/mcp/tests/stdio_process.rs)由宿主创建受信子进程，MCP 适配器仅取得管道。校验工具 Schema、含换行的中文参数、关联取消通知、管道结束、半帧截断与异常退出。进程控制权始终在测试宿主。未开放通用命令或验证容器隔离。
 - Linux 本地离线工作区子集通过 toma-mcp 原有 40 项及新增 3 项，新增用例按 1、2、3 个线程另跑 10 轮通过。toma-mcp 全目标 Clippy 和严格 Rustdoc 检查通过。完整工作区依赖 CI 环境提供的 prost。
 
+## 2026-12-28 · MCP 回复解码
+
+- [stdio 管道 CI](https://github.com/kyf/toma/actions/runs/52250635679)通过 560 项 Rust 测试，包含三个真实子进程用例。独立 MCP HTTP 回环和两种 gRPC 客户端均通过。
+- [回归用例](../../integrations/tools/mcp/src/response_tests.rs)在修复前复现两个失败。HTTP JSON、SSE 和 stdio 均会接纳末项 ID 正确的重复字段。后两者也会跳过字段冲突的进度通知并继续交付后面的结果。
+- [请求与回复共用解码器](../../integrations/tools/mcp/src/wire.rs)在构造对象时逐层检查字段。回复接受合法的 JSON 类型，原有请求类型限制不变。内置传输拒绝重复键后不把内容交给模型。自定义传输仍须在转换为 Value 前自行验证。
+- Linux 本地离线工作区子集通过 toma-mcp 的 47 项测试，包含三种传输的同组报文、服务器请求范围和真实子进程管道。模块 Clippy、严格 Rustdoc 均通过。完整工作区由对应 CI 验证。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M1 核对 MCP 客户端 stdio 与 HTTP 响应解码的一致性。补齐重复 JSON 字段、转义后重名、嵌套冲突与合法结构化内容的测试，确保冲突输入不会进入模型结果。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M1 补充 MCP 客户端对分页目录变更的显式处理。验证旧工具引用在刷新后被撤销、变化的输入输出 Schema 重新校验、刷新失败和并发调用时的授权边界。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

@@ -6,6 +6,7 @@ mod server;
 pub use server::Server;
 mod isolated;
 mod stdio;
+mod wire;
 pub use isolated::IsolatedTool;
 mod streamable;
 use async_trait::async_trait;
@@ -243,3 +244,6 @@ impl RemoteTool {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod response_tests;

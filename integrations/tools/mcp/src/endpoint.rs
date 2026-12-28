@@ -10,7 +10,6 @@ use std::{sync::Arc, time::Duration};
 use tokio::{sync::Semaphore, time::Instant};
 use toma_core::{Error, Result, Scope};
 
-mod wire;
 type Authenticate = dyn Fn(&str) -> Option<Scope> + Send + Sync;
 type Reply = Response<Full<Bytes>>;
 
@@ -101,7 +100,7 @@ async fn read<B: Body<Data = Bytes>>(
     if length.is_some_and(|n| n != bytes.len()) {
         return Err(Status::BAD_REQUEST);
     }
-    wire::decode(&bytes).map_err(|_| Status::BAD_REQUEST)
+    crate::wire::request(&bytes).map_err(|_| Status::BAD_REQUEST)
 }
 
 fn matches_headers(headers: &HeaderMap, request: &Value) -> bool {

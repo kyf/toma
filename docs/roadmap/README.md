@@ -33,6 +33,7 @@
 - [x] [MCP HTTP 服务端](../../examples/mcp-http/README.md)按固定版本校验单次请求，与现有客户端在内存内完成显式导出、授权发现、调用、撤权与取消。
 - [x] [MCP 独立 HTTP 客户端回环](../../examples/mcp-http/README.md)。同机双进程验证固定协议、授权发现、调用、身份收回、断开时名额归还和错误脱敏。
 - [x] [Unix 真实 stdio 管道](../../integrations/tools/mcp/tests/stdio_process.rs)。固定受信子进程验证发现、调用、取消通知、输入关闭、半帧、异常退出和宿主回收。
+- [x] [MCP 响应字段一致性](../../integrations/tools/mcp/src/response_tests.rs)。HTTP JSON、SSE 与 stdio 拒绝重名字段，包含转义后重名、数组内嵌套对象和进度通知。保留合法的结构化值。
 - [ ] 完成 MCP 隔离进程、第三方远端 HTTP 对接和容器沙盒。验证未授权文件、网络与进程不能访问，无法满足隔离策略时拒绝。
 
 ## M2 · 可靠的长期任务
