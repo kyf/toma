@@ -1,150 +1,38 @@
 use super::*;
-use storage::{InstanceRange, MAX_ENCODED_KEY_BYTES, MAX_SCAN_LIMIT};
-
-fn scope() -> Scope {
-    Scope::new("org", "user_\"%\\", "会话,]\"").unwrap()
-}
-
-async fn queue(
-    store: &dyn InstanceStore,
-    scope: &Scope,
-    id: &str,
-    version: &str,
-    expires_at_ms: u64,
-) -> InstanceKey {
-    let k = InstanceKey::new(scope.clone(), id).unwrap();
-    store
-        .change_instance(
-            &k,
-            0,
-            InstanceCommand::Create {
-                name: "chat".into(),
-                version: version.into(),
-                expires_at_ms,
-                steps: 10,
-                max_pairs: 1,
-            },
-        )
-        .await
-        .unwrap();
-    store
-        .change_instance(
-            &k,
-            1,
-            InstanceCommand::enqueue(&format!("event-{id}"), "private").unwrap(),
-        )
-        .await
-        .unwrap();
-    k
-}
-
-async fn contract(store: &dyn InstanceIndex) {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let rt = Runtime::new(Count(calls.clone()));
-    let worker = pool(&rt, limits());
-    let scope = scope();
-    let deadline = 4_000_000_000_000;
-    let other_scopes = [
-        Scope {
-            tenant: "other".into(),
-            ..scope.clone()
-        },
-        Scope {
-            subject: "user_123".into(),
-            ..scope.clone()
-        },
-        Scope {
-            session: format!("{}+", scope.session),
-            ..scope.clone()
-        },
-    ];
-    for other in &other_scopes {
-        queue(store, other, "a", "v1", deadline).await;
-    }
-    for limit in [0, MAX_SCAN_LIMIT + 1, usize::MAX] {
-        assert!(matches!(
-            worker.queued_events(store, &scope, None, limit).await,
-            Err(Error::InvalidInput)
-        ));
-    }
-    let empty = worker.queued_events(store, &scope, None, 1).await.unwrap();
-    assert!(empty.events.is_empty() && empty.next.is_none());
-    let sleeping = InstanceKey::new(scope.clone(), "a").unwrap();
-    worker
-        .create_sleeping(store, &sleeping, "chat", "v1")
-        .await
-        .unwrap();
-    queue(store, &scope, "b", "v2", deadline).await;
-    queue(store, &scope, "c", "v1", 1).await;
-    let active = queue(store, &scope, "d", "v1", deadline).await;
-    store
-        .change_instance(
-            &active,
-            2,
-            InstanceCommand::ClaimEvent {
-                id: "event-d".into(),
-            },
-        )
-        .await
-        .unwrap();
-    let closed = queue(store, &scope, "e", "v1", deadline).await;
-    worker.close_sleeping(store, &closed, 2).await.unwrap();
-    for id in ["工单", "f", "g"] {
-        queue(store, &scope, id, "v1", deadline).await;
-    }
-    let mut cursor = None;
-    let mut ids = Vec::new();
-    for expected_size in [0, 0, 1, 2] {
-        let page = worker
-            .queued_events(store, &scope, cursor.as_ref(), 2)
-            .await
-            .unwrap();
-        assert_eq!(page.events.len(), expected_size);
-        for event in page.events {
-            assert_eq!(event.key.scope(), &scope);
-            assert_eq!(event.event_id, format!("event-{}", event.key.id()));
-            assert_eq!(event.revision, 2);
-            ids.push(event.key.id().to_owned());
-        }
-        if page.next.is_some() {
-            for other in &other_scopes {
-                assert!(matches!(
-                    worker
-                        .queued_events(store, other, page.next.as_ref(), 2)
-                        .await,
-                    Err(Error::Denied)
-                ));
-            }
-        }
-        cursor = page.next;
-    }
-    assert!(cursor.is_none());
-    assert_eq!(ids, ["f", "g", "工单"]);
-    assert_eq!(calls.load(Ordering::Relaxed), 0);
-    // A new pass observes an enqueue behind the previous cursor.
-    worker
-        .enqueue_event(store, &sleeping, 1, "later", "second")
-        .await
-        .unwrap();
-    let next = worker
-        .queued_events(store, &scope, None, MAX_SCAN_LIMIT)
-        .await
-        .unwrap();
-    assert_eq!(next.events.len(), 4);
-    assert_eq!(next.events[0].event_id, "later");
-    assert!(next.next.is_none());
-}
+use mailbox::discovery::{self, queue, scope};
+use storage::{InstanceRange, MAX_ENCODED_KEY_BYTES};
 
 #[tokio::test]
-async fn both_indexes_bound_pages_even_when_entire_pages_are_filtered() {
-    contract(&MemoryStore::default()).await;
+async fn bounded_pages_can_be_empty_after_filtering() {
     let dir = tempdir().unwrap();
-    contract(
+    discovery::filtered(
         &SqliteStore::open(dir.path().join("pages.db"))
             .await
             .unwrap(),
     )
     .await;
+}
+
+#[tokio::test]
+async fn discoveries_across_connections() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("cursors.db");
+    discovery::changes(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn outbox_access_across_connections() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("gate.db");
+    discovery::access(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -284,4 +172,66 @@ async fn sqlite_lookahead_does_not_read_the_next_checkpoint_until_requested() {
         worker.queued_events(&db, &s, page.next.as_ref(), 1).await,
         Err(Error::Storage)
     ));
+}
+
+#[tokio::test]
+async fn reopened_scan_skips_ungranted_outboxes_and_keeps_the_cursor() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("revoked.db");
+    let rt = Runtime::new(Echo);
+    let s = scope();
+    let first = InstanceKey::new(s.clone(), "a")?;
+    let second = InstanceKey::new(s.clone(), "b")?;
+    let granted = Arc::new(AtomicBool::new(true));
+    let gate = granted.clone();
+    let both = pool(&rt, limits()).register(AgentTemplate::new(
+        Agent::builder("chat").build()?,
+        "v2",
+        move |_, _| gate.load(Ordering::SeqCst),
+    )?)?;
+    {
+        let db = SqliteStore::open(&path).await?;
+        for (k, version) in [(&first, "v2"), (&second, "v1")] {
+            both.create_sleeping(&db, k, "chat", version).await?;
+            both.stage_event(&db, k, "id", "private", u64::MAX).await?;
+        }
+    }
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute(
+        "UPDATE toma_outboxes_v1 SET checkpoint=?1 WHERE instance_key=?2",
+        rusqlite::params![b"damaged", first.encoded()?],
+    )
+    .unwrap();
+    granted.store(false, Ordering::SeqCst);
+    let reopened = SqliteStore::open(&path).await?;
+    let page = both.staged_events(&reopened, &s, None, 1).await?;
+    assert!(page.events.is_empty() && page.next.is_some());
+    let next = both
+        .staged_events(&reopened, &s, page.next.as_ref(), 1)
+        .await?;
+    assert!(next.next.is_none());
+    assert_eq!(next.events.len(), 1);
+    assert!(next.events[0].key == second);
+    assert_eq!(
+        both.outbox_status(&reopened, &first, "id").await,
+        Err(Error::Denied)
+    );
+    granted.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        both.staged_events(&reopened, &s, None, 1).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(
+        both.outbox_status(&reopened, &first, "id").await,
+        Err(Error::Storage)
+    );
+    let saved: Vec<u8> = raw
+        .query_row(
+            "SELECT checkpoint FROM toma_outboxes_v1 WHERE instance_key=?1",
+            [first.encoded()?],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, b"damaged");
+    Ok(())
 }

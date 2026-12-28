@@ -31,14 +31,17 @@ impl InstancePool<'_> {
         let (keys, next) = page_keys(store, scope, after, limit).await?;
         let mut events = Vec::new();
         for key in keys {
-            let Some(state) = store.load_outbox(&key).await? else {
-                continue;
-            };
             let recipient = store.load_instance(&key).await?.ok_or(Error::Storage)?;
-            if !state.belongs_to(&key, &recipient)? {
+            if !recipient.belongs_to(&key)? {
                 return Err(Error::Storage);
             }
+            if !self.template_allows_root(scope, &recipient)? {
+                continue;
+            }
+            let saved = Self::matching_outbox(store, &key, &recipient).await;
+            // Recheck before disclosing either the event or an outbox error.
             if self.template_allows_root(scope, &recipient)?
+                && let Some(state) = saved?
                 && let Some((id, expires_at_ms)) = state.pending().next()
             {
                 events.push(StagedEvent {
@@ -64,12 +67,33 @@ impl InstancePool<'_> {
         store: &dyn OutboxStore,
         key: &InstanceKey,
     ) -> Result<Option<OutboxState>> {
-        let saved = store.load_outbox(key).await?;
         let recipient = self.recipient(store, key).await?;
+        let saved = Self::matching_outbox(store, key, &recipient).await;
+        if !self.template_allows_root(key.scope(), &recipient)? {
+            return Err(Error::Denied);
+        }
+        saved
+    }
+
+    // Fetch private outbox data only after checking the recipient. A transfer
+    // between reads can give us a receipt newer than the initial inbox.
+    async fn matching_outbox(
+        store: &dyn OutboxStore,
+        key: &InstanceKey,
+        recipient: &InstanceState,
+    ) -> Result<Option<OutboxState>> {
+        let saved = store.load_outbox(key).await?;
         if let Some(ref outbox) = saved
-            && !outbox.belongs_to(key, &recipient)?
+            && !outbox.belongs_to(key, recipient)?
         {
-            return Err(Error::Storage);
+            let latest = store.load_instance(key).await?.ok_or(Error::Storage)?;
+            if latest.revision() <= recipient.revision()
+                || latest.name() != recipient.name()
+                || latest.version() != recipient.version()
+                || !outbox.belongs_to(key, &latest)?
+            {
+                return Err(Error::Storage);
+            }
         }
         Ok(saved)
     }
