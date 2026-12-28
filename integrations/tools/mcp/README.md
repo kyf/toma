@@ -32,7 +32,11 @@
 
 同一连接串行使用，每条 JSON-RPC 消息以换行结束，含换行最多 1 MiB。截止时间包括排队。写完后若调用方取消或超时，会限时尝试发送对应的 notifications/cancelled，随后丢弃连接以隔离迟到回复。写入中断、响应截断、关联 ID 不符、协议错误或异常断开时不盲目重试。重新连接前请先核对有副作用的操作。传输不处理订阅、多路并发、旧版握手或自动进程重启。
 
-[内存管道测试](src/stdio.rs)通过本地模拟对端验证发现、分帧、调用、取消和管道释放。尚未验证外部进程隔离与宿主回收。参考 [stdio 绑定](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)。
+[内存管道测试](src/stdio.rs)通过本地模拟对端验证发现、分帧、调用、取消和管道释放。Unix 上还可运行 `cargo test --locked -p toma-mcp --test stdio_process`。需要系统 Python 3 和创建本机子进程的权限。
+
+[宿主测试](tests/stdio_process.rs)只启动仓库内固定的[受信 Python 程序](tests/fixtures/stdio_peer.py)。子进程使用独立的标准输入、标准输出与同步信号管道，清空继承环境。验证工具发现与命名、参数校验、含中文和换行的调用、所有权释放后的正常退出。取消时先等待对端确认已收件，再检查通知与请求编号匹配以及管道关闭。另测中途截断和异常退出后原通道不可重用。宿主检查退出状态，等待超时时回收子进程。
+
+此处验证管道与生命周期。未授予模型启动进程的权限，未提供不可信脚本隔离。参考 [stdio 绑定](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)。
 
 ## 把单个 MCP 工具绑定到隔离进程
 
