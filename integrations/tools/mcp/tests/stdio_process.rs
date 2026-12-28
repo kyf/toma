@@ -111,3 +111,26 @@ async fn broken_pipe_disables_the_transport_without_replaying() {
         assert!(matches!(client.discover().await, Err(Error::Unavailable)));
     }
 }
+
+#[tokio::test]
+async fn reviewed_stdio_transport_is_bound_locally_and_snapshot_does_not_hold_pipes() {
+    let (mut peer, transport, _signal) = Peer::start("echo");
+    let owner = Scope::new("private-tenant", "private-user", "private-session").unwrap();
+    let client = Client::scoped("fixture", transport, owner.clone()).unwrap();
+    let review = client.refresh_for_review().await.unwrap();
+    assert!(review.entries().contains_key("fixture__echo"));
+    let (baseline, mut tools) = review.accept().unwrap();
+    let tool = tools.pop().unwrap();
+    let other = Scope::new("private-tenant", "private-user", "other").unwrap();
+    assert_eq!(tool.check_binding(&other), Err(Error::Denied));
+    assert_eq!(
+        tool.call(&other, json!({"text":"unexpected"})).await,
+        Err(Error::Denied)
+    );
+    let result = tool.call(&owner, json!({"text":"工单\n七"})).await.unwrap();
+    assert_eq!(result["content"][0]["text"], "收到工单\n七");
+    drop(client);
+    drop(tool);
+    peer.exited(0).await;
+    assert_eq!(baseline.entries().len(), 1);
+}

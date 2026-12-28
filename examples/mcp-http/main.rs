@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use toma::{Agent, DynTool, Error, Result, Runtime, Scope};
-use toma_mcp::{HttpEndpoint, Server};
+use toma_mcp::{CatalogChange, HttpEndpoint, Server};
 use toma_mock::Echo;
 
 #[tokio::main(flavor = "current_thread")]
@@ -44,7 +44,13 @@ async fn main() -> Result<()> {
     )?);
 
     let client = api.client("desk", "local-reader")?;
-    let tools = client.discover().await?;
+    let initial = client.refresh_for_review().await?;
+    assert_eq!(initial.entries().len(), 1);
+    assert_eq!(
+        initial.entries()["desk__query"].description,
+        "Read the ticket number"
+    );
+    let (baseline, tools) = initial.accept()?;
     let tool = tools.first().ok_or(Error::Protocol)?;
     assert_eq!(tool.spec()?.name, "desk__query");
     let args = json!({"input":"ticket-7"});
@@ -55,9 +61,23 @@ async fn main() -> Result<()> {
     let hidden = api.client("desk", "local-guest")?.discover().await?.len();
     // Refresh the same client. Re-exporting the alias cannot revive an old handle.
     enabled.store(false, Ordering::SeqCst);
-    assert!(client.refresh().await?.is_empty());
+    let withdrawn = client.refresh_for_review().await?;
+    assert_eq!(
+        withdrawn.changes_since(&baseline)?["desk__query"],
+        CatalogChange::Removed
+    );
+    let (empty, missing) = withdrawn.accept()?;
+    assert!(missing.is_empty());
     enabled.store(true, Ordering::SeqCst);
-    let fresh = client.refresh().await?.pop().ok_or(Error::Protocol)?;
+    let restored = client.refresh_for_review().await?;
+    assert_eq!(
+        restored.changes_since(&empty)?["desk__query"],
+        CatalogChange::Added
+    );
+    // Inspect the exact definition again. A matching name alone is insufficient.
+    assert!(restored.changes_since(&baseline)?.is_empty());
+    let (_, mut approved) = restored.accept()?;
+    let fresh = approved.pop().ok_or(Error::Protocol)?;
     assert_eq!(fresh.spec()?.name, "desk__query");
     let stale = tool.call(&reader, args.clone()).await == Err(Error::Denied);
     assert_eq!(fresh.call(&reader, args.clone()).await?, response);

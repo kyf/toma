@@ -1,5 +1,7 @@
 //! MCP 2026-07-28 tools subset. A host fixes the remote endpoint and approves the
 //! discovered tool names before registration. Only complete JSON results are accepted.
+mod catalog;
+pub use catalog::{CatalogChange, CatalogEntry, CatalogReview, CatalogSnapshot};
 mod endpoint;
 pub use endpoint::HttpEndpoint;
 mod server;
@@ -115,9 +117,23 @@ fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 impl Client {
+    /// Unbound transport. Use [Self::scoped] for an identity-specific catalog.
     pub fn new(namespace: &str, transport: impl Transport + 'static) -> Result<Arc<Self>> {
         Self::build(namespace, transport, None)
     }
+    /// Bind an externally authenticated transport to one trusted host scope.
+    /// This local check sends no identity fields and does not authenticate the peer.
+    pub fn scoped(
+        namespace: &str,
+        transport: impl Transport + 'static,
+        scope: Scope,
+    ) -> Result<Arc<Self>> {
+        if !server::valid_scope(&scope) {
+            return Err(Error::InvalidInput);
+        }
+        Self::build(namespace, transport, Some(scope))
+    }
+
     fn build(
         namespace: &str,
         transport: impl Transport + 'static,
@@ -162,6 +178,10 @@ impl Client {
     /// Error::Conflict. Failure or cancellation never restores the old handles.
     /// The host must vet the new definitions before registering them.
     pub async fn refresh(self: &Arc<Self>) -> Result<Vec<RemoteTool>> {
+        Ok(self.scan().await?.1)
+    }
+
+    async fn scan(self: &Arc<Self>) -> Result<(watch::Receiver<()>, Vec<RemoteTool>)> {
         let _scan = self.scan.try_acquire().map_err(|_| Error::Conflict)?;
         self.catalog.send_replace(());
         let revision = self.catalog.subscribe();
@@ -201,7 +221,7 @@ impl Client {
                 });
             }
             let Some(cursor) = result.get("nextCursor") else {
-                return Ok(tools);
+                return Ok((revision, tools));
             };
             let cursor = cursor.as_str().ok_or(Error::Protocol)?;
             if cursor.is_empty() || !cursors.insert(cursor.to_owned()) {
@@ -241,13 +261,17 @@ impl DynTool for RemoteTool {
     }
 }
 
+fn check_revision(revision: &watch::Receiver<()>) -> Result<()> {
+    if matches!(revision.has_changed(), Ok(false)) {
+        Ok(())
+    } else {
+        Err(Error::Denied)
+    }
+}
+
 impl RemoteTool {
     fn ensure_current(&self) -> Result<()> {
-        if matches!(self.revision.has_changed(), Ok(false)) {
-            Ok(())
-        } else {
-            Err(Error::Denied)
-        }
+        check_revision(&self.revision)
     }
 
     async fn invoke(&self, args: Value) -> Result<Value> {
