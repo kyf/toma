@@ -45,8 +45,17 @@ cargo test --locked -p toma-storage-sqlite --test instances
 
 [SQLite 重开](../../integrations/storage/sqlite/tests/instances/discovery.rs)另验已撤权实例的异常发件箱不影响后续页的受权实例，授权恢复后损坏数据报错并保留原值。
 
+## 按页转交离线事件
+
+[转交用例](flush.rs)和发现用例使用同一对后端入口。可单独执行 `cargo test --locked -p toma-storage-memory --test mailbox -p toma-storage-sqlite --test instances flush_batch`。
+
+- pages 验证每个实例只尝试最早的一条，不调用模型。收件槽已满不阻断其他实例。跨作用域游标被拒绝。
+- cancel 在真实提交后丢弃回执并触发取消。另一个句柄查询和重试原 ID 后，从首页继续处理余下两条。
+- revoke 在第二次提交后撤权。第一项的明细也从结果中隐藏，第三项没有入队。恢复权限后重新核对实际状态。
+- [SQLite 专项](../../integrations/storage/sqlite/tests/instances/outbox.rs)在第一项提交后直接退出子进程。重开后只转交剩余两项。另验同页后续快照损坏时不开始本页写入，预取下一页键不会读取对应快照。
+
 ## 接入后端
 
 在适配器的 `tests/contract.rs` 中包含此模块。每个用例使用全新的测试库或独立命名空间，传入访问同一份空存储的两个句柄。示例见[内存](../../integrations/storage/memory/tests/contract.rs)和 [SQLite](../../integrations/storage/sqlite/tests/contract.rs)。持久化后端还需单独测试重开读取、异常中断、损坏记录和未来格式，不能用模拟成功代替真实数据库结果。
 
-当前公共入口覆盖单次写入、实例收发消息与分页发现。工作流、模板和预算等其他契约仍按各模块单独验证。其他兼容性要求见[开发标准](../../docs/development/README.md)。
+当前公共入口覆盖单次写入、实例收发消息、分页发现与按页转交。工作流、模板和预算等其他契约仍按各模块单独验证。其他兼容性要求见[开发标准](../../docs/development/README.md)。

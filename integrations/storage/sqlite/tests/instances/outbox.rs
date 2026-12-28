@@ -457,3 +457,158 @@ async fn impossible_admission_receipts_are_never_returned_or_rewritten() -> Resu
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn flush_batch_pages() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("flush.db");
+    mailbox::flush::pages(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn flush_batch_cancel() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("flush.db");
+    mailbox::flush::cancel(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn flush_batch_revoke() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("flush.db");
+    mailbox::flush::revoke(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn flush_batch_restarts_after_the_first_commit_without_repeating_it() -> Result<()> {
+    const CHILD: &str = "TOMA_TEST_FLUSH_EXIT";
+    let rt = Runtime::new(Echo);
+    let p = pool(&rt, limits());
+    let s = mailbox::discovery::scope();
+    let token = Cancellation::default();
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(std::fs::read("fixture").unwrap(), b"batch-exit");
+        let db = SqliteStore::open("flush.db").await?;
+        let interrupted = mailbox::AfterCommit {
+            store: &db,
+            hook: &|| std::process::exit(76),
+        };
+        p.flush_batch(&interrupted, &s, None, 3, &token).await?;
+        panic!("expected to exit after committing the first transfer");
+    }
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("fixture"), b"batch-exit").unwrap();
+    let path = dir.path().join("flush.db");
+    {
+        let db = SqliteStore::open(&path).await?;
+        for id in ["a", "b", "c"] {
+            let k = InstanceKey::new(s.clone(), id)?;
+            p.create_sleeping(&db, &k, "chat", "v1").await?;
+            p.stage_event(&db, &k, "one", "private", u64::MAX).await?;
+        }
+    }
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "outbox::flush_batch_restarts_after_the_first_commit_without_repeating_it",
+        ])
+        .current_dir(dir.path())
+        .env(CHILD, "1")
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(76));
+
+    let db = SqliteStore::open(&path).await?;
+    let queued = p.queued_events(&db, &s, None, 3).await?;
+    assert_eq!(queued.events.len(), 1);
+    assert_eq!(queued.events[0].key.id(), "a");
+    let resumed = p.flush_batch(&db, &s, None, 3, &token).await?;
+    assert_eq!(
+        resumed
+            .items
+            .iter()
+            .map(|i| i.event.key.id())
+            .collect::<Vec<_>>(),
+        ["b", "c"]
+    );
+    assert!(
+        resumed
+            .items
+            .iter()
+            .all(|i| i.result == Ok(OutboxStatus::Enqueued { revision: 2 }))
+    );
+    assert!(
+        p.flush_batch(&db, &s, None, 3, &token)
+            .await?
+            .items
+            .is_empty()
+    );
+    let all = p.queued_events(&db, &s, None, 3).await?;
+    assert_eq!(all.events.len(), 3);
+    for event in all.events {
+        assert_eq!(event.revision, 2);
+        assert_eq!(db.load_outbox(&event.key).await?.unwrap().revision(), 2);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn flush_batch_checks_the_whole_page_before_moving_any_messages() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("preflight.db");
+    let db = SqliteStore::open(&path).await?;
+    let s = mailbox::discovery::scope();
+    let rt = Runtime::new(Echo);
+    let p = pool(&rt, limits());
+    let a = InstanceKey::new(s.clone(), "a")?;
+    let b = InstanceKey::new(s.clone(), "b")?;
+    for k in [&a, &b] {
+        p.create_sleeping(&db, k, "chat", "v1").await?;
+        p.stage_event(&db, k, "one", "private", u64::MAX).await?;
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE toma_outboxes_v1 SET checkpoint=?1 WHERE instance_key=?2",
+            rusqlite::params![b"broken", b.encoded()?],
+        )
+        .unwrap();
+    let token = Cancellation::default();
+    assert!(matches!(
+        p.flush_batch(&db, &s, None, 2, &token).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(
+        p.outbox_status(&db, &a, "one").await?,
+        Some(OutboxStatus::Pending)
+    );
+    assert_eq!(db.load_instance(&a).await?.unwrap().revision(), 1);
+
+    // The second key is only a continuation hint when the limit is one.
+    let first = p.flush_batch(&db, &s, None, 1, &token).await?;
+    assert!(first.next.is_some());
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(
+        first.items[0].result,
+        Ok(OutboxStatus::Enqueued { revision: 2 })
+    );
+    assert!(matches!(
+        p.flush_batch(&db, &s, first.next.as_ref(), 1, &token).await,
+        Err(Error::Storage)
+    ));
+    assert_eq!(db.load_instance(&b).await?.unwrap().revision(), 1);
+    Ok(())
+}

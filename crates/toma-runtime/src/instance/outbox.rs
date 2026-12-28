@@ -1,5 +1,5 @@
 //! Delivery into a durable inbox, never a model call or a writable tool.
-use super::{InstanceCursor, InstancePool, discovery::page_keys};
+use super::{AgentTemplate, Cancellation, InstanceCursor, InstancePool, discovery::page_keys};
 use toma_core::{Error, Result, Scope};
 use toma_storage::{
     InstanceIndex, InstanceKey, InstanceState, OutboxCommand, OutboxGuard, OutboxState,
@@ -18,6 +18,28 @@ pub struct StagedPage {
     pub next: Option<InstanceCursor>,
 }
 
+/// An attempted transfer. A storage error may mean the commit response was lost.
+/// Consult outbox_status with this same ID before deciding what to do next.
+pub struct FlushItem {
+    pub event: StagedEvent,
+    pub result: Result<OutboxStatus>,
+}
+
+/// One bounded page of transfers. No event bodies or model output.
+pub struct FlushReport {
+    pub items: Vec<FlushItem>,
+    /// Attempts whose details were withheld after loss of access.
+    pub denied: usize,
+    /// When cancelled, discard progress and rescan from the beginning.
+    pub cancelled: bool,
+    pub next: Option<InstanceCursor>,
+}
+
+struct Candidate<'a> {
+    event: StagedEvent,
+    template: &'a AgentTemplate,
+}
+
 impl InstancePool<'_> {
     /// Scan at most 64 provisioned recipients and return the oldest pending
     /// ID per recipient. Keep expired entries visible for terminal settlement.
@@ -28,30 +50,96 @@ impl InstancePool<'_> {
         after: Option<&InstanceCursor>,
         limit: usize,
     ) -> Result<StagedPage> {
+        let (candidates, next) = self.staged_candidates(store, scope, after, limit).await?;
+        let events = candidates
+            .into_iter()
+            .filter(|c| (c.template.allowed)(scope, None))
+            .map(|c| c.event)
+            .collect();
+        Ok(StagedPage { events, next })
+    }
+
+    /// Transfer the oldest staged event per recipient on one page in key order.
+    /// Each transfer is a separate transaction. Never retries or calls a model.
+    /// Cancellation stops new attempts and awaits the current one. If the future
+    /// is dropped its last commit may be unknown. Reconcile using the original ID.
+    pub async fn flush_batch<S: OutboxStore + InstanceIndex>(
+        &self,
+        store: &S,
+        scope: &Scope,
+        after: Option<&InstanceCursor>,
+        limit: usize,
+        cancel: &Cancellation,
+    ) -> Result<FlushReport> {
+        let (candidates, next) = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::Cancelled),
+            page = self.staged_candidates(store, scope, after, limit) => page?,
+        };
+        let mut attempts = Vec::with_capacity(candidates.len());
+        for Candidate { event, template } in candidates {
+            if cancel.is_cancelled() {
+                break;
+            }
+            let result = self.flush_event(store, &event.key, &event.event_id).await;
+            attempts.push((FlushItem { event, result }, template));
+        }
+        // A later transfer may have suspended while an earlier grant was revoked.
+        let total = attempts.len();
+        let items: Vec<_> = attempts
+            .into_iter()
+            .filter(|(item, template)| {
+                item.result != Err(Error::Denied) && (template.allowed)(scope, None)
+            })
+            .map(|(item, _)| item)
+            .collect();
+        let cancelled = cancel.is_cancelled();
+        Ok(FlushReport {
+            denied: total - items.len(),
+            items,
+            cancelled,
+            next: if cancelled { None } else { next },
+        })
+    }
+
+    async fn staged_candidates<S: OutboxStore + InstanceIndex>(
+        &self,
+        store: &S,
+        scope: &Scope,
+        after: Option<&InstanceCursor>,
+        limit: usize,
+    ) -> Result<(Vec<Candidate<'_>>, Option<InstanceCursor>)> {
         let (keys, next) = page_keys(store, scope, after, limit).await?;
-        let mut events = Vec::new();
+        let mut candidates = Vec::new();
         for key in keys {
             let recipient = store.load_instance(&key).await?.ok_or(Error::Storage)?;
             if !recipient.belongs_to(&key)? {
                 return Err(Error::Storage);
             }
-            if !self.template_allows_root(scope, &recipient)? {
+            let target = TemplateId::new(recipient.name(), recipient.version())?;
+            let Some(template) = self.templates.get(&target) else {
+                continue;
+            };
+            if !(template.allowed)(scope, None) {
                 continue;
             }
             let saved = Self::matching_outbox(store, &key, &recipient).await;
             // Recheck before disclosing either the event or an outbox error.
-            if self.template_allows_root(scope, &recipient)?
+            if (template.allowed)(scope, None)
                 && let Some(state) = saved?
                 && let Some((id, expires_at_ms)) = state.pending().next()
             {
-                events.push(StagedEvent {
-                    key,
-                    event_id: id.to_owned(),
-                    expires_at_ms,
+                candidates.push(Candidate {
+                    template,
+                    event: StagedEvent {
+                        key,
+                        event_id: id.to_owned(),
+                        expires_at_ms,
+                    },
                 });
             }
         }
-        Ok(StagedPage { events, next })
+        Ok((candidates, next))
     }
 
     async fn recipient(&self, store: &dyn OutboxStore, key: &InstanceKey) -> Result<InstanceState> {
