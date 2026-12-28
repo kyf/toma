@@ -35,6 +35,7 @@
 - [x] [Unix 真实 stdio 管道](../../integrations/tools/mcp/tests/stdio_process.rs)。固定受信子进程验证发现、调用、取消通知、输入关闭、半帧、异常退出和宿主回收。
 - [x] [MCP 响应字段一致性](../../integrations/tools/mcp/src/response_tests.rs)。HTTP JSON、SSE 与 stdio 拒绝重名字段，包含转义后重名、数组内嵌套对象和进度通知。保留合法的结构化值。
 - [x] [MCP 工具目录刷新](../../integrations/tools/mcp/tests/refresh.rs)。验证多页完整交付、旧引用撤销、输入与输出 Schema 更换、竞争刷新、失败或取消后权限不恢复。
+- [x] [Runtime 工具说明校验](../../integrations/tools/mcp/tests/runtime_offers.rs)。跨身份或目录失效时拒绝公开缓存定义，验证流式请求、后续轮次和预算预留边界。
 - [ ] 完成 MCP 隔离进程、第三方远端 HTTP 对接和容器沙盒。验证未授权文件、网络与进程不能访问，无法满足隔离策略时拒绝。
 
 ## M2 · 可靠的长期任务

@@ -229,10 +229,14 @@ impl DynTool for RemoteTool {
         self.ensure_current()?;
         Ok(self.spec.clone())
     }
-    async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
+    fn check_binding(&self, scope: &Scope) -> Result<()> {
         if self.client.bound_scope.as_ref().is_some_and(|s| s != scope) {
             return Err(Error::Denied);
         }
+        self.ensure_current()
+    }
+    async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
+        self.check_binding(scope)?;
         self.invoke(args).await
     }
 }

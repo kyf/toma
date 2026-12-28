@@ -218,3 +218,86 @@ async fn final_policy_also_sees_the_validated_output_shape() {
     let report = rt.run(&a, &scope(), r#"{"owner":"user","number":7}"#).await;
     assert_eq!(report.output, Err(Error::Denied));
 }
+
+struct Unavailable(&'static str);
+
+#[async_trait]
+impl DynTool for Unavailable {
+    fn spec(&self) -> Result<ToolSpec> {
+        Ok(ToolSpec {
+            name: self.0.into(),
+            ..Lookup::default().spec()?
+        })
+    }
+
+    fn check_binding(&self, _: &Scope) -> Result<()> {
+        Err(Error::Denied)
+    }
+
+    async fn call(&self, _: &Scope, _: Value) -> Result<Value> {
+        panic!("an unavailable tool must not be dispatched")
+    }
+}
+
+struct HiddenLookup;
+impl Strategy for HiddenLookup {
+    fn offer_model_tools(&self) -> bool {
+        false
+    }
+
+    fn decide(&self, history: &[Turn]) -> Result<Action> {
+        match history.last() {
+            Some(Turn::User(_)) => Ok(Action::CallModel),
+            Some(Turn::Assistant(Reply::Final(_))) => Ok(Action::CallTool(call())),
+            _ => Err(Error::Protocol),
+        }
+    }
+}
+
+#[tokio::test]
+async fn hiding_a_definition_skips_only_the_offer_check() -> Result<()> {
+    let rt = Runtime::new(Echo).tool(Unavailable("lookup"))?;
+    let hidden = Agent::builder("hidden")
+        .tool("lookup")
+        .strategy(HiddenLookup)
+        .build()?;
+    let report = rt.run(&hidden, &scope(), "x").await;
+    assert_eq!(report.output, Err(Error::Denied));
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| e.kind == EventKind::ModelFinished)
+    );
+    assert!(
+        report
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::ToolStarted { .. }))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn unavailable_binding_blocks_offers_but_not_unrelated_agents() -> Result<()> {
+    let rt = Runtime::new(Inspect)
+        .tool(Lookup::default())?
+        .tool(Unavailable("unavailable"))?;
+    let mixed = Agent::builder("mixed")
+        .tool("lookup")
+        .tool("unavailable")
+        .build()?;
+    let report = rt.run(&mixed, &scope(), "x").await;
+    assert_eq!(report.output, Err(Error::Denied));
+    assert!(
+        !report
+            .events
+            .iter()
+            .any(|e| e.kind == EventKind::ModelFinished)
+    );
+    assert_eq!(
+        rt.run(&agent(), &scope(), "x").await.output?["owner"],
+        "user"
+    );
+    Ok(())
+}
