@@ -7,7 +7,10 @@ import { connect, constants } from 'node:http2';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-// Minimal fixture codec for the two fields in each message of agent.proto.
+const runPath = '/toma.v1.Agent/Run';
+const mailboxPath = '/toma.v1.Mailbox/Request';
+
+// Both requests use two UTF-8 fields, with distinct methods and reply types.
 function varint(n) {
     const bytes = [];
     while (n >= 128) {
@@ -53,17 +56,46 @@ function response(wire) {
     return { output, steps };
 }
 
-async function verify(client, token) {
-    function open(credential, timeout) {
+function mailboxReply(wire) {
+    assert.equal(wire[0], 0);
+    assert.equal(wire.readUInt32BE(1), wire.length - 5);
+    let pos = 5;
+    function read() {
+        let result = 0n;
+        for (let shift = 0n; shift < 64n; shift += 7n) {
+            const byte = wire.readUInt8(pos++);
+            if (shift === 63n) assert.ok(byte <= 1);
+            result |= BigInt(byte & 127) << shift;
+            if (byte < 128) return result;
+        }
+        assert.fail('invalid uint64');
+    }
+    assert.equal(read(), 8n);
+    const requestId = read();
+    assert.equal(read(), 16n);
+    const replyId = read();
+    assert.ok(requestId > 0n && replyId > requestId);
+    let body = '';
+    if (pos < wire.length) {
+        assert.equal(read(), 26n);
+        const length = read();
+        assert.equal(length, BigInt(wire.length - pos));
+        body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(wire.subarray(pos));
+    }
+    return { requestId, replyId, body };
+}
+
+async function verify(client, token, signals) {
+    function open(credential, timeout, path = runPath) {
         return client.request({
-            ':method': 'POST', ':path': '/toma.v1.Agent/Run',
+            ':method': 'POST', ':path': path,
             'content-type': 'application/grpc+proto', te: 'trailers',
             'grpc-timeout': timeout, authorization: 'Bearer ' + credential,
         });
     }
 
-    async function call(wire, credential = token, timeout = '3S') {
-        const stream = open(credential, timeout);
+    async function call(wire, credential = token, timeout = '3S', path = runPath) {
+        const stream = open(credential, timeout, path);
         let headers, trailers;
         stream.on('response', value => { headers = value; });
         stream.on('trailers', value => { trailers = value; });
@@ -108,6 +140,33 @@ async function verify(client, token) {
     const result = await call(request('desk', input));
     assert.equal(result.status, '0');
     assert.deepEqual(response(result.body), { output: input, steps: 2 });
+
+    const send = (alias, body, auth = token) => call(request(alias, body), auth, '3S', mailboxPath);
+    assert.equal((await send('tickets', input, 'invalid')).status, '16');
+    assert.equal((await send('support', input)).status, '7');
+    assert.equal((await send('desk', input)).status, '7');
+    const first = await send('tickets', input);
+    assert.equal(first.status, '0');
+    assert.deepEqual(mailboxReply(first.body), {
+        requestId: 1n, replyId: 2n, body: 'received ' + input,
+    });
+
+    // Wait for delivery before resetting the stream. This tests cancellation
+    // while waiting for a reply, independently of the partial-body case.
+    const held = open(token, '10S', mailboxPath);
+    held.end(request('tickets', 'hold-for-reset'));
+    assert.equal((await signals.next()).value, 'mailbox-received');
+    await expectSlot('8');
+    const reset = once(held, 'close');
+    held.close(constants.NGHTTP2_CANCEL);
+    await reset;
+    assert.equal((await signals.next()).value, 'mailbox-cancelled');
+    await expectSlot('16');
+    const resumed = await send('tickets', 'again');
+    assert.equal(resumed.status, '0');
+    const answer = mailboxReply(resumed.body);
+    assert.ok(answer.requestId > 3n);
+    assert.equal(answer.body, 'received again');
 }
 
 function build() {
@@ -130,16 +189,18 @@ async function main() {
     let client;
     try {
         host.stdin.end(token);
-        const { value } = await lines[Symbol.asyncIterator]().next();
+        const signals = lines[Symbol.asyncIterator]();
+        const { value } = await signals.next();
         const port = Number(value);
         assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
         client = connect('http://127.0.0.1:' + port);
         await once(client, 'connect');
-        await verify(client, token);
+        await verify(client, token, signals);
         client.close();
         const [code] = await exited;
         assert.equal(code, 0);
         console.log('grpc-node steps=2 denied=7 unauthenticated=16 malformed=3 limit=8 deadline=4 cancelled=true');
+        console.log('grpc-mailbox correlated=true private=true reset=true recovered=true');
     } finally {
         lines.close();
         client?.destroy();
@@ -150,4 +211,11 @@ async function main() {
 // Golden vectors are independent of the Rust build.
 assert.equal(request('desk', 'hi').toString('hex'), '000000000a0a046465736b12026869');
 assert.deepEqual(response(Buffer.from('00000000080a04226869221002', 'hex')), { output: 'hi', steps: 2 });
+assert.deepEqual(mailboxReply(Buffer.from('0000000008080110021a026869', 'hex')),
+    { requestId: 1n, replyId: 2n, body: 'hi' });
+assert.deepEqual(mailboxReply(Buffer.from('0000000012088180808080808010108280808080808010', 'hex')),
+    { requestId: 9007199254740993n, replyId: 9007199254740994n, body: '' });
+assert.throws(() => mailboxReply(Buffer.from('000000000408021001', 'hex')));
+assert.throws(() => mailboxReply(Buffer.from('0000000007080110021a01ff', 'hex')));
+assert.throws(() => mailboxReply(Buffer.from('0000000007080110021a0210', 'hex')));
 if (!process.argv.includes('--vectors-only')) await main();

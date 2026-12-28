@@ -3,7 +3,7 @@ name = "toma-grpc"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-description = "将 gRPC 单次运行映射到现有 Toma Server 处理器。"
+description = "将 gRPC 单次运行和邮箱请求映射到已有 Toma Server 处理器。"
 
 [lints]
 workspace = true
