@@ -28,6 +28,12 @@ let response = if request.uri().path() == toma_grpc::MAILBOX_PATH {
 - 通过延迟读取正文，原 Server 先检查名额和凭据，读取后按完整作用域、别名和固定模板复核。只传递 Authorization 和 traceparent，保留重复值以便拒绝歧义。追踪开关、上游信任与下游策略沿用宿主设置，成功扩展只在宿主本地可见。
 - RunResponse 的 output_json 是单个 JSON 值的 UTF-8 字节，steps 是实际运行步骤。成功时先校验 grpc-status 为 0，再解析响应。错误不返回业务正文、模型原文或底层异常。不对未知结果自动重试。
 
+## 多个身份共用连接
+
+同一 HTTP/2 连接允许多个并发流。每条流都需要自己的凭据。宿主不能把首条流的主体缓存成连接身份，也不能用邮箱别名或请求编号单独定位回复。不同租户的路由器可以发出相同的编号，客户端应在发起调用的流上读取结果。
+
+[多路复用测试](tests/unary/multiplex.rs)用一对内存字节流建立 HTTP/2 连接。两个租户的收发地址、邮箱别名和首个请求编号都相同。两项请求占满名额后，保持一项等待，依次验证另一方撤权、取消、地址重绑。前者仍能收到自己的回复。测试命令为 `cargo test --locked -p toma-grpc --test unary same_connection_keeps`。
+
 ## 状态约定
 
 | grpc-status | 本适配器中的条件 |

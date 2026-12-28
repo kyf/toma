@@ -94,6 +94,7 @@
 - [x] [同机批量转交与唤醒](../../integrations/communication/local/tests/wake/flush.rs)。验证两条入队共用一次提示、部分成功、满管道和接收端离线、进程退出未通知、重启扫描与并发独占。
 - [x] [并发请求专用回复](../../crates/toma-communication/tests/call.rs)和[可选 Server 邮箱授权](../../apps/toma-server/tests/mailbox.rs)。验证乱序交付、单次回复、端点重绑、超时、断开、共享名额与撤权。
 - [x] [可挂载的 gRPC 邮箱](../../integrations/communication/grpc/README.md)和[回环客户端](../../examples/grpc-interop/README.md)。单次请求与关联回复，覆盖反序交付、共享名额、截止时间、收件后重置与恢复。
+- [x] [HTTP/2 同连接跨租户隔离](../../integrations/communication/grpc/tests/unary/multiplex.rs)。两个租户使用相同别名、地址和请求编号，单个流撤权、取消、端点重绑不影响另一租户交付。
 - [ ] 按需求扩展跨主机 gRPC 邮箱、NATS 和 A2A，验证授权边界和兼容性。
 
 ## M5 · 服务化和生态
