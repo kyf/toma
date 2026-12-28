@@ -32,6 +32,28 @@ enum Trigger<'a> {
 }
 
 impl InstancePool<'_> {
+    // Validate the whole receipt. A matching revision alone cannot establish
+    // which event, outcome, budget or review was committed. Claims have their
+    // own allocation-free comparison via InstanceState::is_claim_of.
+    async fn commit_instance(
+        &self,
+        store: &dyn InstanceStore,
+        key: &InstanceKey,
+        old: Option<&InstanceState>,
+        command: InstanceCommand,
+    ) -> Result<InstanceState> {
+        let revision = old.map_or(0, InstanceState::revision);
+        let expected = InstanceState::advance(key, old, revision, command.clone())?;
+        let saved = store.change_instance(key, revision, command).await?;
+        if saved != expected {
+            return Err(Error::Storage);
+        }
+        if !self.template_allows_root(key.scope(), &saved)? {
+            return Err(Error::Denied);
+        }
+        Ok(saved)
+    }
+
     /// Check the pinned template and authorized scope before persisting a sleeping identity.
     pub async fn create_sleeping(
         &self,
@@ -53,19 +75,19 @@ impl InstancePool<'_> {
         }
         let expires_at_ms = now_ms()?.checked_add(lifetime).ok_or(Error::Timeout)?;
         let _admitted = self.spawn(key.scope().clone(), name, version)?;
-        store
-            .change_instance(
-                key,
-                0,
-                InstanceCommand::Create {
-                    name: name.into(),
-                    version: version.into(),
-                    expires_at_ms,
-                    steps: self.limits.tree_steps,
-                    max_pairs: self.limits.max_pairs,
-                },
-            )
-            .await
+        self.commit_instance(
+            store,
+            key,
+            None,
+            InstanceCommand::Create {
+                name: name.into(),
+                version: version.into(),
+                expires_at_ms,
+                steps: self.limits.tree_steps,
+                max_pairs: self.limits.max_pairs,
+            },
+        )
+        .await
     }
 
     /// Execute one turn at the supplied sleeping revision. Persist the consumed budget
@@ -97,8 +119,7 @@ impl InstancePool<'_> {
         if old.expires_at_ms() <= now_ms()? {
             return Err(Error::Timeout);
         }
-        store
-            .change_instance(key, expected, InstanceCommand::enqueue(id, input)?)
+        self.commit_instance(store, key, Some(&old), InstanceCommand::enqueue(id, input)?)
             .await
     }
 
@@ -189,16 +210,15 @@ impl InstancePool<'_> {
             user: input.into(),
             answer: answer.clone(),
         });
-        let saved = store
-            .change_instance(key, claimed.revision(), park(exchange))
+        let saved = self
+            .commit_instance(store, key, Some(&claimed), park(exchange))
             .await;
         match saved {
             Ok(state) => Ok(WakeReport { state, report }),
             Err(error @ (Error::ContextLimit | Error::InvalidInput)) if report.output.is_ok() => {
                 // A result too large or lossy to persist is not delivered. The spent
                 // steps are still charged without adding a partial exchange.
-                store
-                    .change_instance(key, claimed.revision(), park(None))
+                self.commit_instance(store, key, Some(&claimed), park(None))
                     .await?;
                 Err(error)
             }
@@ -241,9 +261,8 @@ impl InstancePool<'_> {
         key: &InstanceKey,
         expected: u64,
     ) -> Result<InstanceState> {
-        self.authorized_state(store, key, expected).await?;
-        store
-            .change_instance(key, expected, InstanceCommand::Close)
+        let old = self.authorized_state(store, key, expected).await?;
+        self.commit_instance(store, key, Some(&old), InstanceCommand::Close)
             .await
     }
 
@@ -282,19 +301,21 @@ impl InstancePool<'_> {
         if current.phase() != InstancePhase::Processing {
             return Err(Error::InvalidTransition);
         }
-        if !confirm_stopped_and_reconciled(reviewer, key, &current, evidence) {
+        if !confirm_stopped_and_reconciled(reviewer, key, &current, evidence)
+            || !self.template_allows_root(key.scope(), &current)?
+        {
             return Err(Error::Denied);
         }
-        store
-            .change_instance(
-                key,
-                current.revision(),
-                InstanceCommand::CloseInterrupted {
-                    actor: reviewer.subject.clone(),
-                    evidence: evidence.into(),
-                    reviewed_at_ms: now_ms()?,
-                },
-            )
-            .await
+        self.commit_instance(
+            store,
+            key,
+            Some(&current),
+            InstanceCommand::CloseInterrupted {
+                actor: reviewer.subject.clone(),
+                evidence: evidence.into(),
+                reviewed_at_ms: now_ms()?,
+            },
+        )
+        .await
     }
 }
