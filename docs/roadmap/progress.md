@@ -399,9 +399,15 @@
 - 先复现两处错误。SQLite 重投已入队消息仍执行更新，触发写入故障后无法返回已有回执。另一个案例中，第 4 次修订入队的事件接受了不可能的第 2 次修订回执。现在重投仍在锁内验证权限，发件修订未变时不更新记录。按收件顺序核对已知回执与直接唤醒的组合，异常时保留原数据。
 - 开发机离线可解析的子集通过 55 项测试，其中入队顺序 2 项、内存消息 6 项、SQLite 实例测试组 47 项。轮换线程数另跑 10 轮均通过，相关 Clippy 和 [event-outbox](../../examples/event-outbox/README.md) 示例通过。完整工作区离线缓存缺少 prost 等依赖，最终结果以对应提交的 GitHub CI 为准。未运行 PostgreSQL。
 
+## 2026-12-28 · 长期实例恢复时复核容量
+
+- [收发契约分支检查](https://github.com/kyf/toma/actions/runs/52115827539)通过 520 项测试、37 个 Rust 示例、两个 Python 场景、Node.js 回环互通与 CLI。合并提交为 [650acdc](https://github.com/kyf/toma/commit/650acdc8c8fb65e14552ecb1ceea23bb6d1d2daa)。
+- [容量测试](../../crates/toma-storage/tests/instance_limits.rs)与 [SQLite 重开测试](../../integrations/storage/sqlite/tests/instances/inbox.rs)先复现写入会拒绝、恢复仍接收的超限快照。恢复时按紧凑 JSON 重新计量，分别为休眠、排队留出 64 和 256 字节。处理中按领取前的阶段和修订号核对，修订号从 9 变 10 时也能还原。原始输入仍受 1 MiB 限制，未改变快照格式。
+- 本地离线子集通过 59 项测试，另按 1、4、2 条测试线程复跑三轮。少预留一字节时重开数据库会拒绝唤醒、领取、投递和关闭，模型调用次数为零，两张表保留原值。对应 Clippy、格式、文档检查及 sleeping-instance、event-outbox、event-batch 示例通过。全工作区本地缺少 prost 索引，完整检查以对应 GitHub CI 为准。
+
 ## 下一个可独立验收的增量
 
-1. 核对长期实例休眠、入队与恢复时的快照容量规则，验证精确上限、超限拒绝和损坏数据保护。PostgreSQL 的真实事务验证单独记录。
+1. 将授权分页发现纳入公共存储契约。验证跨句柄翻页、作用域不匹配、游标前后新增事件和重开后的撤权，确认越界时不加载正文。PostgreSQL 的真实事务验证单独记录。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

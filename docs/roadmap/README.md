@@ -51,6 +51,7 @@
 - [x] [审批后继续循环](../../examples/approved-loop/README.md)。宿主同意后仅向模型回传终态，用原模型调用 ID 关联。验证重开、并发回传、多个操作、历史校验与步骤上限。
 - [x] [单次写入公共契约](../../tests/compatibility/README.md)可分别从内存与 SQLite 运行。创建和恢复统一验证首条提交的预留空间，测试失败写入不推进状态或事件。
 - [x] [收件与发件公共契约](../../tests/compatibility/README.md)验证提交后回执丢失、容量失败回滚、跨作用域隔离与锁内撤权。已结算事件重投不再写回快照，拒绝不可能的入队修订组合。
+- [x] [长期实例容量恢复](../../crates/toma-storage/tests/instance_limits.rs)按领取前的状态核对预留字节。SQLite 重开测试验证拒绝超限快照、禁止调用模型、保留收发两端记录。
 - [ ] 在 PostgreSQL 的独立连接上执行公共契约，补充事务中断、重开、未知结果与损坏记录测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。[HTTP 处理器](../../apps/toma-server/tests/writes.rs)也已复测这三个位置。
 - [x] [中断核对与终结](../../integrations/storage/sqlite/tests/instances/review.rs)要求同租户审核、固定版本、快照一致和宿主确认。关闭后拒绝迟到写回，不重放副作用。

@@ -281,7 +281,7 @@ impl RunState {
         // Only the original submission must leave room for the actor and
         // receipt. Count its canonical bytes, not the whole restored history.
         let later = record.changes.split_off(1);
-        serde_json::to_writer(SubmissionSpace(MAX_SUBMISSION_BYTES), &record)
+        serde_json::to_writer(CheckpointSpace(MAX_SUBMISSION_BYTES), &record)
             .map_err(|_| Error::Storage)?;
         record.changes.extend(later);
         Ok(Self(record))
@@ -304,9 +304,9 @@ impl RunState {
 }
 
 // Count encoded bytes without allocating another copy of the private payload.
-struct SubmissionSpace(usize);
+struct CheckpointSpace(usize);
 
-impl std::io::Write for SubmissionSpace {
+impl std::io::Write for CheckpointSpace {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
         self.0 = self
             .0

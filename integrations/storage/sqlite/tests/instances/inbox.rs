@@ -349,3 +349,76 @@ fn receipt_capacity_rejects_new_ids_without_evicting_old_ones() {
         Error::Storage
     );
 }
+
+#[tokio::test]
+async fn reopening_oversized_sleeping_or_queued_records_fails_without_writes_or_dispatch()
+-> Result<()> {
+    for (queued, reserve) in [(false, 64), (true, 256)] {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("capacity.db");
+        let k = key("org");
+        let token = Cancellation::default();
+        let runtime = Runtime::new(Echo);
+        let creator = pool(&runtime, limits());
+        let db = SqliteStore::open(&path).await?;
+        creator.create_sleeping(&db, &k, "chat", "v1").await?;
+        creator.wake(&db, &k, 1, "direct", &token).await?;
+        creator
+            .stage_event(&db, &k, "staged", "next", u64::MAX)
+            .await?;
+        if queued {
+            creator.enqueue_event(&db, &k, 3, "event", "data").await?;
+        }
+        let outbox = db.load_outbox(&k).await?.unwrap().encode()?;
+        let state = db.load_instance(&k).await?.unwrap();
+        drop(db);
+
+        let mut doc: serde_json::Value = serde_json::from_slice(&state.encode()?).unwrap();
+        doc["history"][0]["answer"] = json!("");
+        let max = storage::MAX_CHECKPOINT_BYTES - reserve;
+        let padding = max + 1 - serde_json::to_vec(&doc).unwrap().len();
+        doc["history"][0]["answer"] = json!("x".repeat(padding));
+        let invalid = serde_json::to_vec(&doc).unwrap();
+        assert_eq!(invalid.len(), max + 1);
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute("UPDATE toma_instances_v1 SET checkpoint=?1", [&invalid])
+            .unwrap();
+
+        let reopened = SqliteStore::open(&path).await?;
+        let calls = Arc::new(AtomicUsize::new(0));
+        let rt = Runtime::new(Count(calls.clone()));
+        let worker = pool(&rt, limits());
+        assert!(matches!(
+            reopened.load_instance(&k).await,
+            Err(Error::Storage)
+        ));
+        let revision = state.revision();
+        let result = if queued {
+            worker
+                .deliver_event(&reopened, &k, revision, "event", &token)
+                .await
+        } else {
+            worker.wake(&reopened, &k, revision, "direct", &token).await
+        };
+        assert!(matches!(result, Err(Error::Storage)));
+        assert_eq!(
+            worker.flush_event(&reopened, &k, "staged").await,
+            Err(Error::Storage)
+        );
+        assert!(matches!(
+            reopened
+                .change_instance(&k, revision, InstanceCommand::Close)
+                .await,
+            Err(Error::Storage)
+        ));
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+        assert_eq!(reopened.load_outbox(&k).await?.unwrap().encode()?, outbox);
+        let stored: Vec<u8> = raw
+            .query_row("SELECT checkpoint FROM toma_instances_v1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(stored == invalid);
+    }
+    Ok(())
+}

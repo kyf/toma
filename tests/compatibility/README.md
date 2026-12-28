@@ -18,13 +18,14 @@ cargo test --locked -p toma-storage-memory -p toma-storage-sqlite --test contrac
 [公共消息用例](mailbox.rs)通过真实 InstancePool 调用两个存储句柄。后端测试需要在开发依赖中引入 toma、serde_json 和 Tokio，业务运行库无需增加依赖。每项从一份独立的空存储开始。示例见[内存入口](../../integrations/storage/memory/tests/mailbox.rs)和 [SQLite 入口](../../integrations/storage/sqlite/tests/instances.rs)。
 
 ```bash
-cargo test --locked -p toma-storage --test admission
+cargo test --locked -p toma-storage --test admission --test instance_limits
 cargo test --locked -p toma-storage-memory --test mailbox
 cargo test --locked -p toma-storage-sqlite --test instances
 ```
 
 | 验收入口 | 可观察结果 |
 | --- | --- |
+| [实例快照边界](../../crates/toma-storage/tests/instance_limits.rs) | 休眠与排队恰好预留时均能从修订 9 领取到修订 10。恢复时拒绝少留一个字节的快照，原始大小和紧凑编码分开计量 |
 | inbox、outbox | 稳定 ID、单槽背压、并发重投、失败与撤回终态、模型调用计数 |
 | lost_reply | 真实提交完成后向调用方返回错误。另一句柄按原 ID 查询和重试，完成后旧回执仍可读取，下一条消息保持不变 |
 | failed_transfer_is_atomic | 发件和收件快照分别可存，合并时正文转义导致超限。两份快照保持原样，撤回后可再投递 |
