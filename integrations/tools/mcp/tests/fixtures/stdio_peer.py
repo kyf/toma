@@ -7,6 +7,8 @@ def read():
     line = sys.stdin.buffer.readline()
     if not line.endswith(b"\n"):
         raise ValueError("incomplete frame")
+    if any(value in line for value in (b"private-tenant", b"private-user", b"private-session")):
+        raise ValueError("unexpected host scope on wire")
     return json.loads(line)
 
 

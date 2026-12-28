@@ -6,7 +6,7 @@
 mcp-http visible=1 output=ticket-7 guest=0 revoked=true stale=true
 ```
 
-[示例](main.rs)把 Echo Agent 以 query 别名显式导出。两个租户使用相同的用户和会话名称。reader 能发现并调用 desk__query，guest 看不到任何工具。宿主先收回 query 的导出权限，调用 `client.refresh()` 得到空目录。重新导出并再次刷新后，新引用可以调用，原引用仍返回 `Error::Denied`。最后撤销 reader 的凭据，服务端也会拒绝新引用发出的调用。
+[示例](main.rs)把 Echo Agent 以 query 别名显式导出。两个租户使用相同的用户和会话名称。reader 能发现并调用 desk__query，guest 看不到任何工具。宿主用 `client.refresh_for_review()` 读取完整目录，检查名称和说明后调用 `accept()` 保留初始快照。收回 query 导出权限后，`changes_since` 会报告移除。重新导出时，相对空目录报告新增，相对初始快照没有差异。示例重新接受后使用新引用，原引用仍返回 `Error::Denied`。最后撤销 reader 的凭据，服务端也会拒绝新引用发出的调用。
 
 `HttpEndpoint::client` 使用与 HTTPS 客户端相同的请求构造、响应解析和 Schema 校验，在内存中把 HTTP 请求对象交给服务端。另有[真实 HTTP/1.1 报文测试](../../integrations/communication/http1/tests/mcp.rs)，使用 Tokio 双向流验收 401、发现与调用。
 

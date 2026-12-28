@@ -148,21 +148,20 @@ impl Server {
     /// Bind an authenticated host identity without putting it in the wire
     /// request. Do not share a discovered tool catalog across identities.
     pub fn client(self: &Arc<Self>, namespace: &str, scope: Scope) -> Result<Arc<Client>> {
-        if !valid_scope(&scope)
-            || self
-                .entries
-                .keys()
-                .any(|n| namespace.len() + 2 + n.len() > 64)
+        if self
+            .entries
+            .keys()
+            .any(|n| namespace.len() + 2 + n.len() > 64)
         {
             return Err(Error::InvalidInput);
         }
-        Client::build(
+        Client::scoped(
             namespace,
             Local {
                 server: self.clone(),
                 scope: scope.clone(),
             },
-            Some(scope),
+            scope,
         )
     }
 

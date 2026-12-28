@@ -10,7 +10,7 @@
 | 运行 | 临时 Run、默认 ToolLoop 与固定工作流逐动作恢复和最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、固定工作流、布尔分支与交付前审批、步骤上限、超时、取消、元数据事件、带背压的流式预览、Linux 同机跨进程实例配额 | 完整多步恢复、跨主机配额 |
 | 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、Ollama、Anthropic 和 Gemini 的纯文本请求和响应、输出上限 | 真实服务联调、多模态、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、固定地址的只读 HTTP 查询、工具 ID 对应、WriteTool 申请与审批、循环内挂起、审批、独占写入、凭证核对与状态回传 | 批量审批 |
-| 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现与显式刷新、旧引用撤销、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出与可挂载 HTTP 处理器 | 脚本、外部服务与 TLS 联调 |
+| 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、显式刷新与目录差异审核、旧引用撤销、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出与可挂载 HTTP 处理器 | 脚本、外部服务与 TLS 联调 |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、同机 Unix 跨进程请求与回复、地址复用隔离、受控子实例、长期实例持久收件、同库发件与离线重投、进程内和本机 Unix 跨进程唤醒、Team 委派、同机跨进程任务去重和预算结算、双向确认移交与授权订阅 | 跨主机协作与 A2A |
 | 服务 | [HTTP 请求处理器](../../apps/toma-server/README.md)、宿主身份、导出别名、同池策略和配额、脱敏审计、销售助手写入恢复、可选的 HTTP 调用追踪、HTTP/1.1 单连接、本机回环监听与受宿主管理的多模板 Echo 子进程、可挂载 gRPC 单次运行与邮箱、Node.js 与 Python grpcio 回环示例 | 更多 SDK 与外部遥测接入 |
@@ -36,6 +36,7 @@
 - [x] [MCP 响应字段一致性](../../integrations/tools/mcp/src/response_tests.rs)。HTTP JSON、SSE 与 stdio 拒绝重名字段，包含转义后重名、数组内嵌套对象和进度通知。保留合法的结构化值。
 - [x] [MCP 工具目录刷新](../../integrations/tools/mcp/tests/refresh.rs)。验证多页完整交付、旧引用撤销、输入与输出 Schema 更换、竞争刷新、失败或取消后权限不恢复。
 - [x] [Runtime 工具说明校验](../../integrations/tools/mcp/tests/runtime_offers.rs)。跨身份或目录失效时拒绝公开缓存定义，验证流式请求、后续轮次和预算预留边界。
+- [x] [MCP 目录差异审核](../../integrations/tools/mcp/tests/refresh/review.rs)。按同一客户端的快照比较增删、说明和输入输出 Schema，验证审核期间刷新、空目录及身份隔离，需宿主手动选用。
 - [ ] 完成 MCP 隔离进程、第三方远端 HTTP 对接和容器沙盒。验证未授权文件、网络与进程不能访问，无法满足隔离策略时拒绝。
 
 ## M2 · 可靠的长期任务

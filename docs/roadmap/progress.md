@@ -481,9 +481,15 @@
 - 新增 `DynTool::check_binding`，静态工具保留默认行为。Runtime 在每轮准备模型请求、提交预算预留和分派前校验选中工具的绑定。MCP 复用目录版本和可选作用域检查。预留后撤销保留已有账目。已发出的请求和历史无法收回。
 - 补测无预留的流式调用及[隐藏定义、混合工具和其他 Agent](../../crates/toma/tests/runtime/boundaries.rs)。Linux 离线子工作区通过 SDK、Runtime、Tool 与 MCP 共 168 项测试，四个包的 Clippy 与严格 Rustdoc 通过。本地完整脚本因离线缓存缺少 prost 中止，完整工作区以对应 GitHub CI 为准。
 
+## 2026-12-28 · MCP 工具目录审核与身份绑定
+
+- [模型分派前校验](https://github.com/kyf/toma/actions/runs/52298279653)通过 579 项 Rust 测试和 37 个 Rust 示例。新增[目录审核入口](../../integrations/tools/mcp/src/catalog.rs)，完整发现后只提供元数据。按同一客户端的基准比较全名、说明和输入输出 Schema，接受时交付原批次工具，无自动调用或注册。
+- [目录测试](../../integrations/tools/mcp/tests/refresh/review.rs)覆盖跨页差异、输出契约增删、不同客户端、空目录、审核期间重复发现及失败和取消。快照不持有活动连接，不能代替宿主授权。[真实 Unix 管道](../../integrations/tools/mcp/tests/stdio_process.rs)验证 `Client::scoped` 拒绝会话错配、Scope 不随请求发送，保留快照时子进程仍能正常退出。仅使用固定受信对端。
+- Linux 离线子工作区通过 SDK、Runtime、Tool 和 MCP 共 176 项测试，四个包的 Clippy 与严格 Rustdoc 通过。[HTTP 示例](../../examples/mcp-http/README.md)验证收回后重新导出的差异。完整工作区因本地缺少 prost 由 GitHub CI 验证。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M1 补充 MCP 工具目录差异审核，区分新增、移除、说明和输入输出 Schema 变化，验证不会自动注册或恢复旧权限。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M2 验证可恢复 ToolLoop 和 Workflow 领取动作之前的动态绑定。已失效的工具不能令待执行步骤进入执行中或消耗预留，已完成结果仍按原交付规则处理。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
