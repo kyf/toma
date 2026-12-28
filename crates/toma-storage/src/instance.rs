@@ -173,6 +173,15 @@ struct Record {
 }
 
 impl Record {
+    // A claim needs room for a longer phase name and a larger revision.
+    fn encoded_limit(&self) -> usize {
+        match self.phase {
+            InstancePhase::Sleeping => MAX_CHECKPOINT_BYTES - 64,
+            InstancePhase::Queued => MAX_CHECKPOINT_BYTES - 256,
+            InstancePhase::Processing | InstancePhase::Closed => MAX_CHECKPOINT_BYTES,
+        }
+    }
+
     fn valid_review(&self) -> bool {
         let Some(review) = &self.interruption else {
             return self.format
@@ -574,29 +583,41 @@ impl InstanceState {
         };
         let next = Self(record);
         let bytes = next.encode()?;
-        // Leave space for larger revisions and the longer Processing phase.
-        if (next.phase() == InstancePhase::Sleeping && bytes.len() > MAX_CHECKPOINT_BYTES - 64)
-            || (next.phase() == InstancePhase::Queued && bytes.len() > MAX_CHECKPOINT_BYTES - 256)
-        {
-            return Err(Error::ContextLimit);
-        }
-        if Self::decode(key, &bytes)
-            .map_err(|_| Error::InvalidInput)?
-            .0
-            != next.0
-        {
+        // Encoding already checked capacity. A claim inherits its predecessor's reserve.
+        if Self::parse(key, &bytes).map_err(|_| Error::InvalidInput)? != next.0 {
             return Err(Error::InvalidInput);
         }
         Ok(next)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         let bytes = serde_json::to_vec(&self.0).map_err(|_| Error::Storage)?;
-        if bytes.len() > MAX_CHECKPOINT_BYTES {
+        if bytes.len() > self.0.encoded_limit() {
             return Err(Error::ContextLimit);
         }
         Ok(bytes)
     }
     pub fn decode(key: &InstanceKey, bytes: &[u8]) -> Result<Self> {
+        let mut record = Self::parse(key, bytes)?;
+        // Measure compact JSON. A claim changes only phase and revision, and
+        // may legitimately consume reserve (e.g. revision 9 becomes 10).
+        let phase = record.phase;
+        let revision = record.revision;
+        if phase == InstancePhase::Processing {
+            record.phase = if record.pending.is_some() {
+                InstancePhase::Queued
+            } else {
+                InstancePhase::Sleeping
+            };
+            record.revision = revision.checked_sub(1).ok_or(Error::Storage)?;
+        }
+        serde_json::to_writer(super::CheckpointSpace(record.encoded_limit()), &record)
+            .map_err(|_| Error::Storage)?;
+        record.phase = phase;
+        record.revision = revision;
+        Ok(Self(record))
+    }
+
+    fn parse(key: &InstanceKey, bytes: &[u8]) -> Result<Record> {
         if bytes.len() > MAX_CHECKPOINT_BYTES {
             return Err(Error::Storage);
         }
@@ -614,7 +635,7 @@ impl InstanceState {
         {
             return Err(Error::Storage);
         }
-        Ok(Self(r))
+        Ok(r)
     }
 }
 
