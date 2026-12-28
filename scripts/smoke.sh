@@ -15,6 +15,11 @@ if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.n
 else
     echo 'Skipping gRPC cross-language check (requires Node.js 20+)' >&2
 fi
+if python3 -c 'import importlib.util as u; import sys; sys.exit(not all(u.find_spec(n) for n in ("grpc", "grpc_tools")))' ; then
+    python3 examples/grpc-interop/run.py
+else
+    echo 'Skipping generated gRPC client (requires grpcio and grpcio-tools)' >&2
+fi
 check_example toma-server http-server '{"output":"ticket-7","steps":2}'
 python3 examples/local-server/run.py
 python3 examples/local-server/run.py --registry

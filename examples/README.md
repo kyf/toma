@@ -27,6 +27,7 @@
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
 | [gRPC 单次运行](grpc-agent/README.md) | `cargo run --locked -p toma-grpc --example grpc-agent` |
 | [Node.js 调用 Rust gRPC](grpc-interop/README.md) | `node examples/grpc-interop/run.mjs`，需 Node.js 20+ |
+| [用协议生成 Python gRPC 客户端](grpc-interop/README.md) | 安装示例依赖后执行 `python3 examples/grpc-interop/run.py` |
 | [本机多模板与租户授权](local-server/README.md) | `python3 examples/local-server/run.py --registry` |
 | [宿主管理的本机 Server](local-server/README.md) | `python3 examples/local-server/run.py` |
 | [本机 HTTP/1.1 往返](http-loopback/README.md) | `cargo run --locked -p toma-server --example http-loopback` |

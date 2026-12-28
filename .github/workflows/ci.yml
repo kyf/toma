@@ -27,5 +27,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
           rustc --version
+      - name: Prepare isolated Python gRPC test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/toma-grpc"
+          "$RUNNER_TEMP/toma-grpc/bin/python" -m pip install --only-binary=:all: -r examples/grpc-interop/requirements.txt
+          "$RUNNER_TEMP/toma-grpc/bin/python" -c 'import grpc, grpc_tools.protoc'
+          echo "$RUNNER_TEMP/toma-grpc/bin" >> "$GITHUB_PATH"
       - name: Check workspace and offline examples
         run: bash scripts/check.sh

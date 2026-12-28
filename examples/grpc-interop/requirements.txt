@@ -1,0 +1,6 @@
+# Only for the generated Python client in this example.
+grpcio==1.78.0
+grpcio-tools==1.78.0
+protobuf==6.33.5
+setuptools==80.9.0
+typing-extensions==4.15.0
