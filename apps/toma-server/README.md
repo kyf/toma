@@ -44,7 +44,7 @@ cargo test --locked -p toma-server
 
 入口沿用同一 Server 的凭据解析和并发名额，读取正文前拒绝无效凭据。投递前和交付前复核完整身份与本次邮箱授权。邮箱不启动模型，也不使用 Agent 模板的执行授权。宿主对实例和工具的权限、预算、审批仍须在执行侧独立检查。等待期间撤权会阻止交付回复，无法撤销已发送的消息。请求收件与外部副作用均无自动重试。
 
-[验收测试](tests/mailbox.rs)覆盖同一别名的身份隔离、无效身份不读正文、共享名额、等待中撤权、断开回收与截止时间。
+可选的 [gRPC 邮箱方法](../../integrations/communication/grpc/README.md)将传输截止时间传给上述入口。[验收测试](tests/mailbox.rs)覆盖同一别名的身份隔离、无效身份不读正文、共享名额、等待中撤权、断开回收与截止时间。
 
 ## 身份与执行
 
@@ -70,7 +70,7 @@ cargo test --locked -p toma-server
 
 ## 宿主接入边界
 
-宿主负责受保护的传输、HTTP 解析与报文边界检查、请求头和连接数量限制、凭据验证及轮换、连接截止时间和日志脱敏。示例中的静态字符串只用于离线验证。不要把示例直接暴露给外部请求。参阅[装配、验收与停用说明](hosting.md)。也可选择[HTTP/1.1 连接适配器](../../integrations/communication/http1/README.md)，驱动宿主已接收的连接或[本机回环监听器](../../examples/http-loopback/README.md)。[本机 Echo 子进程](../toma-local-server/README.md)演示用私有管道管理实例授权与服务寿命。[gRPC 单次运行](../../integrations/communication/grpc/README.md)可以挂载到宿主的 HTTP/2 服务，由同一个 Server 处理普通运行，复用原有权限与并发名额。当前没有 TLS 终止、真实身份源或独立 gRPC 监听器。
+宿主负责受保护的传输、HTTP 解析与报文边界检查、请求头和连接数量限制、凭据验证及轮换、连接截止时间和日志脱敏。示例中的静态字符串只用于离线验证。不要把示例直接暴露给外部请求。参阅[装配、验收与停用说明](hosting.md)。也可选择[HTTP/1.1 连接适配器](../../integrations/communication/http1/README.md)，驱动宿主已接收的连接或[本机回环监听器](../../examples/http-loopback/README.md)。[本机 Echo 子进程](../toma-local-server/README.md)演示用私有管道管理实例授权与服务寿命。[gRPC 单次运行和邮箱请求](../../integrations/communication/grpc/README.md)可以挂载到宿主的 HTTP/2 服务，由同一个 Server 处理两类调用，复用原有权限与并发名额。当前没有 TLS 终止、真实身份源或独立 gRPC 监听器。
 
 [对照测试](tests/http.rs)覆盖相同输入的执行结果、策略、步骤和脱敏审计，并验证跨租户拒绝、撤权、伪造身份、分帧、超时、输出限制和配额回收。
 

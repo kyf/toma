@@ -9,8 +9,9 @@ use std::{
     time::Duration,
 };
 use tokio::{net::TcpListener, time::timeout};
+use toma::communication::LocalRouter;
 use toma::{Agent, AgentTemplate, InstanceLimits, InstancePool, Runtime, Scope, TemplateId};
-use toma_grpc::run;
+use toma_grpc::{MAILBOX_PATH, mailbox, run};
 use toma_mock::Echo;
 use toma_server::Server;
 
@@ -47,6 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !token.iter().all(u8::is_ascii_hexdigit) {
         return Err("expected a private fixture credential".into());
     }
+    let router = LocalRouter::new("demo")?;
+    let portal = router.bind("portal", 1)?;
+    let mut worker = router.bind("support", 1)?;
+    let channel = portal.request_channel(&worker)?;
     let server = Arc::new(
         Server::new(
             &POOL,
@@ -56,7 +61,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
             |scope, alias, pin| scope.subject == "reader" && alias == "desk" && pin.version == "v1",
         )?
-        .export("desk", TemplateId::new("hello", "v1")?)?,
+        .export("desk", TemplateId::new("hello", "v1")?)?
+        .export_mailbox(
+            Scope::new("demo", "reader", "test")?,
+            "tickets",
+            channel,
+            |s| s.subject == "reader",
+        )?,
     );
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     println!("{}", listener.local_addr()?.port());
@@ -67,15 +78,53 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !peer.ip().is_loopback() {
             return Err("expected a local client".into());
         }
-        let service = service_fn(move |request| {
+        let service = service_fn(move |request: http::Request<hyper::body::Incoming>| {
             let mounted = server.clone();
-            async move { Ok::<_, Infallible>(run(request, |req| mounted.handle(req)).await) }
+            async move {
+                let response = if request.uri().path() == MAILBOX_PATH {
+                    mailbox(request, |req, due| mounted.handle_mailbox(req, due)).await
+                } else {
+                    run(request, |req| mounted.handle(req)).await
+                };
+                Ok::<_, Infallible>(response)
+            }
         });
-        http2::Builder::new(TokioExecutor::new())
+        let serve = http2::Builder::new(TokioExecutor::new())
             .max_concurrent_streams(8)
             .max_header_list_size(16 * 1024)
-            .serve_connection(TokioIo::new(socket), service)
-            .await?;
+            .serve_connection(TokioIo::new(socket), service);
+        let handle = async {
+            while let Some(message) = worker.recv().await {
+                assert_eq!(message.from, "portal");
+                if message.body == "hold-for-reset" {
+                    // Synchronize with the supervisor after receipt, without
+                    // sending any credential or application data down the pipe.
+                    println!("mailbox-received");
+                    std::io::stdout().flush().unwrap();
+                    while !message.is_cancelled() && !message.is_expired() {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    assert_eq!(
+                        worker.reply(&message, "late"),
+                        Err(toma::Error::Unavailable)
+                    );
+                    println!("mailbox-cancelled");
+                    std::io::stdout().flush().unwrap();
+                } else {
+                    worker
+                        .reply(&message, format!("received {}", message.body))
+                        .unwrap();
+                    assert_eq!(
+                        worker.reply(&message, "duplicate"),
+                        Err(toma::Error::Conflict)
+                    );
+                }
+            }
+        };
+        tokio::select! {
+            result = serve => result?,
+            () = handle => panic!("fixture closed"),
+        }
         Ok::<_, Box<dyn std::error::Error>>(())
     })
     .await??;

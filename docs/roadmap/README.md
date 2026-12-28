@@ -13,7 +13,7 @@
 | 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出与可挂载 HTTP 处理器 | 脚本、外部服务与 TLS 联调 |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、同机 Unix 跨进程请求与回复、地址复用隔离、受控子实例、长期实例持久收件、同库发件与离线重投、进程内和本机 Unix 跨进程唤醒、Team 委派、同机跨进程任务去重和预算结算、双向确认移交与授权订阅 | 跨主机协作与 A2A |
-| 服务 | [HTTP 请求处理器](../../apps/toma-server/README.md)、宿主身份、导出别名、同池策略和配额、脱敏审计、销售助手写入恢复、可选的 HTTP 调用追踪、HTTP/1.1 单连接、本机回环监听与受宿主管理的多模板 Echo 子进程、可挂载 gRPC 单次运行和 Node.js 回环示例 | 第三方 SDK 验证与外部遥测接入 |
+| 服务 | [HTTP 请求处理器](../../apps/toma-server/README.md)、宿主身份、导出别名、同池策略和配额、脱敏审计、销售助手写入恢复、可选的 HTTP 调用追踪、HTTP/1.1 单连接、本机回环监听与受宿主管理的多模板 Echo 子进程、可挂载 gRPC 单次运行与邮箱、Node.js 回环示例 | 第三方 SDK 验证与外部遥测接入 |
 | 数据与治理 | [受权临时文件与版本化工件](../../examples/coding-agent/README.md)、进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop、固定工作流和长期实例的内存与 SQLite 检查点、授权知识片段与版本引用、宿主审核的持久事实记忆、离线回归评估与同集对比 | 外部知识索引、多类型记忆管理、追踪、计费、更多真实场景 |
 
 21 个核心包中，capability 目前保留编译边界。目录存在不代表功能可用。部分初始行为暂随 runtime 提供。适配器在对应 Cargo.toml 加入 Workspace 后才参与编译。
@@ -93,6 +93,7 @@
 - [x] [宿主按页转交离线事件](../../examples/event-outbox/README.md)。每个收件实例最多转交一条，逐项报告结果。验证独立背压、取消与未知提交结果、撤权后隐藏明细、子进程中断后接续和重投去重。
 - [x] [同机批量转交与唤醒](../../integrations/communication/local/tests/wake/flush.rs)。验证两条入队共用一次提示、部分成功、满管道和接收端离线、进程退出未通知、重启扫描与并发独占。
 - [x] [并发请求专用回复](../../crates/toma-communication/tests/call.rs)和[可选 Server 邮箱授权](../../apps/toma-server/tests/mailbox.rs)。验证乱序交付、单次回复、端点重绑、超时、断开、共享名额与撤权。
+- [x] [可挂载的 gRPC 邮箱](../../integrations/communication/grpc/README.md)和[回环客户端](../../examples/grpc-interop/README.md)。单次请求与关联回复，覆盖反序交付、共享名额、截止时间、收件后重置与恢复。
 - [ ] 按需求扩展跨主机 gRPC 邮箱、NATS 和 A2A，验证授权边界和兼容性。
 
 ## M5 · 服务化和生态

@@ -430,9 +430,16 @@
 - [Server 邮箱入口](../../apps/toma-server/README.md)显式绑定完整作用域、别名、通道和授权函数。投递和交付都核对凭据与授权，复用正常调用的并发名额。等待中撤权阻止交付，不能撤销已开始的业务操作。
 - 本地离线子集通过 72 项测试，含通信 23、本机适配器 27、Server 22。新增的 10 项用例变更线程数复跑 10 轮通过，相关 Clippy、严格 Rustdoc、格式和文档检查通过。开发机缓存缺少 prost 等依赖，完整工作区由对应 GitHub CI 验证。此步仅验证进程内与可挂载处理器。
 
+## 2026-12-28 · 可挂载的 gRPC 邮箱
+
+- [并发邮箱主线](https://github.com/kyf/toma/actions/runs/52245393365)通过 550 项测试、37 个 Rust 示例、两个 Python 场景、Node.js 回环和 CLI。
+- [邮箱方法](../../integrations/communication/grpc/README.md)与 Agent.Run 共用 Server。投递和交付分别验权。默认和最长等待均为 60 秒，读取正文计入总时限。并发回复由专用通道关联，客户端不选择收发端点。
+- 新增[六项集成测试](../../integrations/communication/grpc/tests/unary/mailbox.rs)和 [Node.js 回环场景](../../examples/grpc-interop/README.md)。客户端在收到宿主收件信号后重置流，再验证迟到回复失败和同一连接继续可用。只涉及可信本机回环，不覆盖 TLS、跨主机身份或第三方 SDK。
+- 本地 Node.js 语法和固定报文校验通过，包括超过安全整数范围的 ID、非法 UTF-8 和长度错误。本地缺少 prost，完整编译、测试和回环执行以当前提交的 GitHub Actions 记录为准。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M4 验证可挂载的 gRPC 邮箱请求与单次回复。先在本机回环连接复用现有身份和邮箱授权，覆盖关联 ID、撤权、截止时间、断开与背压。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M4 与 M5 补充独立 gRPC 客户端互通验收。使用同一协议文件，验证两种方法、错误尾部、截止时间和取消后的名额归还。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
