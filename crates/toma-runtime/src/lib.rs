@@ -441,14 +441,18 @@ impl Runtime {
     }
 
     // A cached spec describes the plan, but its live binding may have been revoked.
-    fn check_offers(&self, scope: &Scope, offered: &[ToolSpec]) -> Result<()> {
-        for spec in offered {
-            let entry = self.tools.get(&spec.name).ok_or(Error::Denied)?;
-            if let Binding::Native(tool) = &entry.binding {
-                tool.check_binding(scope)?;
-            }
+    fn check_tool_binding(&self, scope: &Scope, name: &str) -> Result<()> {
+        let entry = self.tools.get(name).ok_or(Error::Denied)?;
+        if let Binding::Native(tool) = &entry.binding {
+            tool.check_binding(scope)?;
         }
         Ok(())
+    }
+
+    fn check_offers(&self, scope: &Scope, offered: &[ToolSpec]) -> Result<()> {
+        offered
+            .iter()
+            .try_for_each(|spec| self.check_tool_binding(scope, &spec.name))
     }
 
     fn prepare(&self, def: &AgentDefinition) -> Result<Prepared<'_>> {

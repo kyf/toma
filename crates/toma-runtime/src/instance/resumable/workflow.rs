@@ -101,6 +101,8 @@ impl InstancePool<'_> {
             .decide(&[Turn::User(input.into())])?
             .kind();
         root.authorize(key, cancel, expires_at_ms)?;
+        // Even hidden tool definitions are included in a persisted plan.
+        root.check_tool_bindings()?;
         Ok(commit(
             store,
             key,
@@ -194,8 +196,7 @@ impl InstancePool<'_> {
         } = self
             .bind_workflow(store, key, expected, WorkflowPhase::Ready, cancel)
             .await?;
-        root.preflight_action(key, &action)?;
-        root.authorize(key, cancel, expires_at_ms)?;
+        root.preflight_action(key, &action, cancel, expires_at_ms)?;
         let claim = commit(
             store,
             key,

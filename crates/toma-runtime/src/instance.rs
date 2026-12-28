@@ -366,6 +366,19 @@ pub struct AgentInstance<'a> {
 }
 
 impl AgentInstance<'_> {
+    fn check_tool_bindings(&self) -> Result<()> {
+        self.session
+            .agent
+            .definition()
+            .tools
+            .iter()
+            .try_for_each(|name| {
+                self.pool
+                    .runtime
+                    .check_tool_binding(&self.session.scope, name)
+            })
+    }
+
     /// Unique only within the current pool. Do not use this value as a durable ID.
     pub fn id(&self) -> u64 {
         self.id

@@ -1,6 +1,6 @@
 //! The authorization and dispatch protocol is shared. Each parent keeps
 //! its own atomic transition and transcript format.
-use super::super::workflow;
+use super::super::{commit_loop, workflow};
 use super::{
     AgentInstance, LoopChange, LoopPhase, LoopState, LoopStore, RunKey, RunState, Transition,
 };
@@ -82,10 +82,7 @@ impl Parent<'_> {
                         expires_at_ms,
                     },
                 };
-                let saved = db.change_loop(key, Some(current), change.clone()).await?;
-                if saved != LoopState::advance(key, Some(current), Some(current), change)? {
-                    return Err(Error::Storage);
-                }
+                let saved = commit_loop(*db, key, Some(current), change).await?;
                 Ok(Self::Loop(*db, saved))
             }
             Self::Workflow(db, current) => {
@@ -113,10 +110,7 @@ impl Parent<'_> {
                     max_steps,
                     expires_at_ms,
                 };
-                let saved = db.change_loop(key, Some(s), change.clone()).await?;
-                if saved != LoopState::advance(key, Some(s), Some(s), change)? {
-                    return Err(Error::Storage);
-                }
+                let saved = commit_loop(*db, key, Some(s), change).await?;
                 Ok((saved.revision(), saved.steps(), saved.next_action()))
             }
             Self::Workflow(db, s) => {

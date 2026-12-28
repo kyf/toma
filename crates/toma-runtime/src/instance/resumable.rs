@@ -31,6 +31,22 @@ struct BoundLoop<'a> {
     expires_at_ms: u64,
 }
 
+// A revision alone cannot attest to the plan, claim limits, turn or final output.
+// Match the acknowledged snapshot before granting dispatch or delivery rights.
+async fn commit_loop(
+    store: &dyn LoopStore,
+    key: &RunKey,
+    old: Option<&LoopState>,
+    change: LoopChange,
+) -> Result<LoopState> {
+    let expected = LoopState::advance(key, old, old, change.clone())?;
+    let saved = store.change_loop(key, old, change).await?;
+    if saved != expected {
+        return Err(Error::Storage);
+    }
+    Ok(saved)
+}
+
 fn final_candidate(state: &LoopState) -> Result<&Value> {
     match state.history().last() {
         Some(Turn::Assistant(Reply::Final(raw))) => Ok(raw),
@@ -254,12 +270,13 @@ impl AgentInstance<'_> {
         Ok(value)
     }
 
-    fn preflight(&self, key: &RunKey, state: &LoopState) -> Result<()> {
-        let action = self.session.agent.strategy().decide(state.history())?;
-        self.preflight_action(key, &action)
-    }
-
-    fn preflight_action(&self, key: &RunKey, action: &Action) -> Result<()> {
+    fn preflight_action(
+        &self,
+        key: &RunKey,
+        action: &Action,
+        cancel: &Cancellation,
+        expires: u64,
+    ) -> Result<()> {
         if matches!(action, Action::RequestWrite { .. }) {
             return Err(Error::Denied);
         }
@@ -278,7 +295,19 @@ impl AgentInstance<'_> {
         {
             return Err(Error::Denied);
         }
-        Ok(())
+        self.authorize(key, cancel, expires)?;
+        // A failed preflight must not turn a Ready step into an ambiguous claim.
+        // Runtime repeats the check at dispatch after the asynchronous claim.
+        match action {
+            Action::CallModel if self.session.agent.strategy().offer_model_tools() => {
+                self.check_tool_bindings()
+            }
+            Action::CallTool(call) => self
+                .pool
+                .runtime
+                .check_tool_binding(key.scope(), &call.name),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -301,19 +330,20 @@ impl InstancePool<'_> {
         let (max_steps, expires_at_ms) = root.limits_at(started_at_ms)?;
         let plan = root.loop_plan(store).await?;
         root.authorize(key, cancel, expires_at_ms)?;
-        let state = store
-            .change_loop(
-                key,
-                None,
-                LoopChange::Create {
-                    plan,
-                    input: input.into(),
-                    started_at_ms,
-                    expires_at_ms,
-                    max_steps,
-                },
-            )
-            .await?;
+        root.check_tool_bindings()?;
+        let state = commit_loop(
+            store,
+            key,
+            None,
+            LoopChange::Create {
+                plan,
+                input: input.into(),
+                started_at_ms,
+                expires_at_ms,
+                max_steps,
+            },
+        )
+        .await?;
         Ok(state.revision())
     }
 
@@ -405,18 +435,18 @@ impl InstancePool<'_> {
         } = self
             .bind_loop(store, key, expected, LoopPhase::Ready, cancel)
             .await?;
-        root.preflight(key, &old)?;
-        root.authorize(key, cancel, expires_at_ms)?;
-        let claim = store
-            .change_loop(
-                key,
-                Some(&old),
-                LoopChange::Claim {
-                    max_steps,
-                    expires_at_ms,
-                },
-            )
-            .await?;
+        let action = root.session.agent.strategy().decide(old.history())?;
+        root.preflight_action(key, &action, cancel, expires_at_ms)?;
+        let claim = commit_loop(
+            store,
+            key,
+            Some(&old),
+            LoopChange::Claim {
+                max_steps,
+                expires_at_ms,
+            },
+        )
+        .await?;
         root.authorize(key, cancel, expires_at_ms)?;
         let segment = self
             .runtime
@@ -446,7 +476,7 @@ impl InstancePool<'_> {
             Progress::Complete(value) => LoopChange::Complete(value),
             Progress::AwaitingApproval(_) => return Err(Error::InvalidTransition),
         };
-        let saved = store.change_loop(key, Some(&claim), change).await?;
+        let saved = commit_loop(store, key, Some(&claim), change).await?;
         // A cancellation or a revoked binding during commit blocks delivery,
         // even though the durable action itself must not be redone.
         if saved.output().is_some() {
@@ -515,16 +545,16 @@ impl InstancePool<'_> {
         {
             return Err(Error::Denied);
         }
-        store
-            .change_loop(
-                key,
-                Some(&current),
-                LoopChange::CloseInterrupted {
-                    actor: reviewer.subject.clone(),
-                    evidence: evidence.into(),
-                    reviewed_at_ms: now_ms()?,
-                },
-            )
-            .await
+        commit_loop(
+            store,
+            key,
+            Some(&current),
+            LoopChange::CloseInterrupted {
+                actor: reviewer.subject.clone(),
+                evidence: evidence.into(),
+                reviewed_at_ms: now_ms()?,
+            },
+        )
+        .await
     }
 }

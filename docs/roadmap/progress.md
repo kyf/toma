@@ -487,9 +487,16 @@
 - [目录测试](../../integrations/tools/mcp/tests/refresh/review.rs)覆盖跨页差异、输出契约增删、不同客户端、空目录、审核期间重复发现及失败和取消。快照不持有活动连接，不能代替宿主授权。[真实 Unix 管道](../../integrations/tools/mcp/tests/stdio_process.rs)验证 `Client::scoped` 拒绝会话错配、Scope 不随请求发送，保留快照时子进程仍能正常退出。仅使用固定受信对端。
 - Linux 离线子工作区通过 SDK、Runtime、Tool 和 MCP 共 176 项测试，四个包的 Clippy 与严格 Rustdoc 通过。[HTTP 示例](../../examples/mcp-http/README.md)验证收回后重新导出的差异。完整工作区因本地缺少 prost 由 GitHub CI 验证。
 
+## 2026-12-28 · 持久任务的工具绑定与存储回执
+
+- [目录审核 CI](https://github.com/kyf/toma/actions/runs/52299182525)通过 587 项 Rust 测试和 37 个 Rust 示例。继续检查[动态绑定和动作领取](../../integrations/storage/sqlite/tests/checkpoint_bindings.rs)。修复前可在错误身份下保存含工具定义的计划，已撤权步骤也会先被领取。修复后创建计划前核对全部绑定，后续按实际动作检查。领取后才撤权的动作仍须核对，不自动重放。
+- 默认 ToolLoop 的直接唤醒和事件投递在领取前检查工具。SQLite 关闭重开后验证原事件、预算、步骤和修订号保持不变，重新绑定后只处理一次。自定义策略不提前推演。已完成输出仍按既有政策与契约交付。
+- [故障注入](../../integrations/storage/sqlite/tests/loops/ack.rs)复现修订号相同但领取条件不符时仍调用工具。ToolLoop 现与 Workflow 一样核对完整存储回执。测试覆盖创建到完成的九个修订号及中断核对记录。回执错误不能证明底层回滚，需重读原记录。
+- Linux、Rust 1.100.1 离线子工作区通过 SDK、Runtime、Tool、MCP 和 SQLite 五个包的 392 项测试、Clippy 和严格 Rustdoc。运行仓库冒烟脚本中相关的 27 个示例，输出符合断言。完整脚本本地缺少 prost，工作区全量由 GitHub CI 复核。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M2 验证可恢复 ToolLoop 和 Workflow 领取动作之前的动态绑定。已失效的工具不能令待执行步骤进入执行中或消耗预留，已完成结果仍按原交付规则处理。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M2 核对长期实例休眠、入队与处理结束时的存储回执。以同一修订号的错配快照验证不得误交付结果或自动重复投递。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。

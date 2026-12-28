@@ -5,6 +5,7 @@
 用 `AgentTemplate::with_workflow` 显式绑定经宿主审核的计划，按版本 `pin` 到存储。宿主从认证上下文构造 RunKey，包含租户、主体、会话、实例、任务和本次运行的标识。重启后重新装配运行时，用 `restore_workflow` 核对计划、声明、子模板和当前授权。参见[可运行工单示例](../../examples/resumable-workflow/main.rs)。
 
 - `InstancePool::create_workflow` 只创建单次输入的 Ready 记录。重复创建返回 Conflict。普通 run、Session 和长期实例 wake 不会自动生成动作检查点。
+- 首次持久化计划前检查全部动态工具绑定，包含向模型隐藏的定义。后续模型节点不提供工具说明，不受暂时失效的工具阻塞。领取工具节点前只校验目标绑定。此时拒绝会保留原修订号，宿主可重新绑定匹配的定义后继续。领取成功后才发现撤权时仍按中断规则核对。见[检查点回归测试](../../integrations/storage/sqlite/tests/checkpoint_bindings.rs)。
 - `advance_workflow` 接收上次确认的修订号。模型、工具、最终验收各占一个步骤，布尔分支只决定路径。每条路径最多经过一个模型节点。模型只返回值，不能指定动作。工具调用由计划生成，请求及同一调用编号的结果一次提交。与[默认 ToolLoop](tool-loop.md)分别保存，不能混用。
 - 返回的 WorkflowReport 包含本次片段的运行编号、事件、阶段和已提交进度。中间动作的 output 为 None，成功的 JSON 空值为 Some(Value::Null)。事件早于检查点提交产生，不能凭 ToolFinished 或 Ended 确认提交。
 - 宿主负责校验普通工具的只读语义和数据访问权限。写工具只通过显式 Write 节点提案和独立的审批入口分派。
