@@ -459,3 +459,6 @@ async fn grpc_length_and_json_expansion_limits_are_enforced_before_execution() {
         .insert(header::CONTENT_LENGTH, CALL.len().into());
     check(run(valid, |r| service.handle(r)).await, 0).await;
 }
+
+#[path = "unary/mailbox.rs"]
+mod mailbox_rpc;
