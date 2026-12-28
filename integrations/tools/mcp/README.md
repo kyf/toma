@@ -6,6 +6,12 @@
 
 尚未覆盖早期握手、OAuth、input_required、列表订阅或常驻服务端监听。当前适配器不自动授予远端权限，也不隔离远端服务。离线验证参见[协议测试](tests/protocol.rs)。
 
+## 响应字段与关联
+
+内置 HTTP JSON、SSE 事件和 stdio 行帧共用[原始报文解码器](src/wire.rs)。每个对象的字段名经 JSON 反转义后须唯一。遇到两个同名字段时即使值相同也返回 `Error::Protocol`。检查发生在匹配 ID、丢弃通知、校验工具 Schema 和交付结果之前，覆盖数组内的对象和嵌套元数据。stdio 遇到协议错误后停用该管道，不重放旧请求。
+
+合法响应仍可包含数组、空值、有符号数、浮点值和无符号整数，兄弟对象允许使用相同字段名。服务端请求仍限制为固定工具子集。自定义 Transport 直接返回已解析的 Value，须由实现方在读取原始字节时检查重复字段。参见[三种传输的共用样本](src/response_tests.rs)。
+
 ## Streamable HTTP
 
 按 [2026-07-28 的 HTTP 绑定](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) 实现单次请求子集。将 `Http::new(endpoint)?` 传给 `Client::new("finance", transport)?`。每次 POST 的头部与请求体使用相同协议版本、方法和工具名。超时 20 秒，禁用自动重试。请求体不超过 1 MiB，响应只接受状态码 200 和唯一的 Content-Type。

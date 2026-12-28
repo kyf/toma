@@ -149,7 +149,7 @@ pub(crate) async fn decode(mut reply: reqwest::Response, id: u64) -> Result<Valu
         }
         buf.extend_from_slice(&chunk);
     }
-    let message = serde_json::from_slice(&buf).map_err(|_| Error::Protocol)?;
+    let message = crate::wire::response(&buf)?;
     validate_response(&message, id)?;
     Ok(message)
 }
@@ -184,7 +184,7 @@ impl Events {
                 self.started = true;
             }
             if line.is_empty() && !self.data.is_empty() {
-                let msg: Value = serde_json::from_str(&self.data).map_err(|_| Error::Protocol)?;
+                let msg = crate::wire::response(self.data.as_bytes())?;
                 self.data.clear();
                 if msg.get("method").is_none() {
                     validate_response(&msg, id)?;
