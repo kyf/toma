@@ -54,3 +54,21 @@ async fn outbox_access_across_handles() -> Result<()> {
     let db = MemoryStore::default();
     mailbox::discovery::access(&db, &db.clone()).await
 }
+
+#[tokio::test]
+async fn flush_batch_pages() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::flush::pages(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn flush_batch_cancel() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::flush::cancel(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn flush_batch_revoke() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::flush::revoke(&db, &db.clone()).await
+}

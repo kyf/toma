@@ -344,14 +344,16 @@ pub async fn revoke_in_transaction(db: &dyn OutboxStore) -> Result<()> {
     Ok(())
 }
 
-// Drop the response after the real store commits. Consumers must consult
-// durable state rather than assuming that a transport error means rollback.
-struct LostReply<'a>(&'a dyn OutboxStore);
+// Inject a fault after the real store commits, before the caller gets a receipt.
+pub(crate) struct AfterCommit<'a, S: ?Sized> {
+    pub(crate) store: &'a S,
+    pub(crate) hook: &'a (dyn Fn() -> Result<()> + Send + Sync),
+}
 
 #[async_trait]
-impl InstanceStore for LostReply<'_> {
+impl<S: OutboxStore + ?Sized> InstanceStore for AfterCommit<'_, S> {
     async fn load_instance(&self, key: &InstanceKey) -> Result<Option<InstanceState>> {
-        self.0.load_instance(key).await
+        self.store.load_instance(key).await
     }
 
     async fn change_instance(
@@ -360,19 +362,27 @@ impl InstanceStore for LostReply<'_> {
         expected: u64,
         change: InstanceCommand,
     ) -> Result<InstanceState> {
-        self.0.change_instance(key, expected, change).await
+        self.store.change_instance(key, expected, change).await
     }
 }
 
 #[async_trait]
-impl OutboxStore for LostReply<'_> {
+impl<S: OutboxStore + ?Sized> OutboxStore for AfterCommit<'_, S> {
     async fn load_outbox(&self, key: &InstanceKey) -> Result<Option<OutboxState>> {
-        self.0.load_outbox(key).await
+        self.store.load_outbox(key).await
     }
 
     async fn change_outbox(&self, key: &InstanceKey, change: OutboxCommand) -> Result<OutboxState> {
-        self.0.change_outbox(key, change).await?;
-        Err(Error::Storage)
+        let committed = self.store.change_outbox(key, change).await?;
+        (self.hook)()?;
+        Ok(committed)
+    }
+}
+
+#[async_trait]
+impl<S: OutboxStore + InstanceIndex> InstanceIndex for AfterCommit<'_, S> {
+    async fn instance_keys(&self, range: &storage::InstanceRange) -> Result<Vec<String>> {
+        self.store.instance_keys(range).await
     }
 }
 
@@ -381,7 +391,10 @@ pub async fn lost_reply(db: &dyn OutboxStore, peer: &dyn OutboxStore) -> Result<
     let rt = Runtime::new(Count(calls.clone()));
     let p = pool(&rt, limits());
     let k = key("org");
-    let lost = LostReply(db);
+    let lost = AfterCommit {
+        store: db,
+        hook: &|| Err(Error::Storage),
+    };
     p.create_sleeping(db, &k, "chat", "v1").await?;
     assert_eq!(
         p.stage_event(&lost, &k, "one", "first", u64::MAX).await,
@@ -481,3 +494,6 @@ pub async fn failed_transfer_is_atomic(db: &dyn OutboxStore, peer: &dyn OutboxSt
 
 #[path = "discovery.rs"]
 pub mod discovery;
+
+#[path = "flush.rs"]
+pub mod flush;

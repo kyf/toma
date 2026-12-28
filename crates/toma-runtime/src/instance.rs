@@ -3,7 +3,7 @@ mod batch;
 mod discovery;
 mod durable;
 mod outbox;
-pub use outbox::{StagedEvent, StagedPage};
+pub use outbox::{FlushItem, FlushReport, StagedEvent, StagedPage};
 mod resumable;
 pub use resumable::{LoopApproval, LoopReport, WorkflowApproval, WorkflowReport};
 mod team;

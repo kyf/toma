@@ -51,9 +51,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         item.result?.run_result
     };
     dispatch().await?;
-    let mut page = pool.staged_events(&db, &scope, None, 8).await?;
-    let next = page.events.pop().ok_or(Error::Unavailable)?;
-    let received = pool.flush_event(&db, &next.key, &next.event_id).await?;
+    let mut page = pool.flush_batch(&db, &scope, None, 8, &token).await?;
+    assert!(!page.cancelled && page.next.is_none() && page.denied == 0);
+    let item = page.items.pop().ok_or(Error::Unavailable)?;
+    let next = item.event;
+    let received = item.result?;
     assert_eq!(received, OutboxStatus::Enqueued { revision: 5 });
     dispatch().await?;
     let duplicate = pool.flush_event(&db, &next.key, &next.event_id).await?;

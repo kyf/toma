@@ -7,9 +7,9 @@ use budget::ModelBinding;
 pub use budget::TokenBudget;
 pub use instance::{
     AgentInstance, AgentTemplate, BatchDelivery, BatchItem, BatchReport, DelegatedResult,
-    EventWorker, InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval,
-    LoopReport, QueuedEvent, QueuedPage, StagedEvent, StagedPage, StoredTeam, TaskStatus, Team,
-    TemplateId, WakeReport, WorkflowApproval, WorkflowReport,
+    EventWorker, FlushItem, FlushReport, InstanceCursor, InstanceLimits, InstancePool,
+    InstanceQuota, LoopApproval, LoopReport, QueuedEvent, QueuedPage, StagedEvent, StagedPage,
+    StoredTeam, TaskStatus, Team, TemplateId, WakeReport, WorkflowApproval, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
 pub use toma_observability::{AuditContext, AuditEvent, AuditKind};

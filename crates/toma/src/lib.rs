@@ -19,10 +19,11 @@ pub use toma_policy::Policy;
 pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
     AuditContext, AuditEvent, AuditKind, BatchDelivery, BatchItem, BatchReport, BudgetAccount,
-    Cancellation, DelegatedResult, EventInbox, EventWorker, InstanceCursor, InstanceLimits,
-    InstancePool, InstanceQuota, LoopApproval, LoopReport, ModelBudget, Preview, QueuedEvent,
-    QueuedPage, Runtime, Session, StagedEvent, StagedPage, StoredTeam, TaskStatus, Team,
-    TemplateId, TokenBudget, TokenRates, WakeReport, WorkflowApproval, WorkflowReport, WriteRun,
+    Cancellation, DelegatedResult, EventInbox, EventWorker, FlushItem, FlushReport, InstanceCursor,
+    InstanceLimits, InstancePool, InstanceQuota, LoopApproval, LoopReport, ModelBudget, Preview,
+    QueuedEvent, QueuedPage, Runtime, Session, StagedEvent, StagedPage, StoredTeam, TaskStatus,
+    Team, TemplateId, TokenBudget, TokenRates, WakeReport, WorkflowApproval, WorkflowReport,
+    WriteRun,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

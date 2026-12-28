@@ -235,6 +235,8 @@ Processing 只证明工作者取得过执行资格。等待超时、租户名额
 
 ## 17. 让宿主一次处理一页事件
 
+待发事件先入队，已入队的事件再执行。使用[发件示例](../../examples/event-outbox/README.md)中的 `pool.flush_batch(&store, &scope, cursor.as_ref(), 16, &cancel).await?`，最多检查 16 个实例，逐个转交最早的待发事件。返回的 `FlushReport` 包含本页可交付的各项结果、隐藏明细的数量、取消标志和下一页游标。查看每项 `result`，不能仅凭整页返回成功就确认所有收件。已入队意味着消息进入收件槽，尚未调用模型。
+
 如果业务只需要知道每项处理的结果，可用 `pool.dispatch_batch(&store, &scope, cursor.as_ref(), 16, 4, &cancel).await?`。这个调用最多检查 16 个实例，同时处理至多 4 个事件。扫描量和并发上限分别允许 1 至 64，实际并发还受当前实例池的租户名额限制。框架不会自行创建后台消费者。参见[工单示例](../../examples/event-batch/main.rs)。
 
 - 返回的 BatchReport.items 按完成顺序排列。使用每项的 event 关联原实例、事件 ID 和排队修订号。只在受信宿主内处理这些标识。每项各自重新鉴权和取得执行资格。一个事件投递失败不会取消同批其他事件。
