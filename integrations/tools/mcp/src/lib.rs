@@ -21,6 +21,7 @@ use std::{
 };
 pub use stdio::Stdio;
 pub use streamable::Http;
+use tokio::sync::{Semaphore, watch};
 use toma_core::{Error, Result, Scope, ToolSpec};
 use toma_tool::DynTool;
 
@@ -105,6 +106,8 @@ pub struct Client {
     bound_scope: Option<Scope>,
     namespace: String,
     next: AtomicU64,
+    scan: Semaphore,
+    catalog: watch::Sender<()>,
 }
 fn valid_name(s: &str) -> bool {
     !s.is_empty()
@@ -128,6 +131,8 @@ impl Client {
             bound_scope,
             namespace: namespace.into(),
             next: AtomicU64::new(1),
+            scan: Semaphore::new(1),
+            catalog: watch::Sender::new(()),
         }))
     }
     async fn rpc(&self, method: &str, mut params: Value) -> Result<Value> {
@@ -145,7 +150,21 @@ impl Client {
         }
         Ok(response["result"].take())
     }
+    /// Initial discovery and subsequent scans have the same revocation semantics.
+    /// See [Self::refresh] before reusing a client across registrations.
     pub async fn discover(self: &Arc<Self>) -> Result<Vec<RemoteTool>> {
+        self.refresh().await
+    }
+
+    /// Revoke this client's previous handles, then return a complete new list.
+    ///
+    /// The first poll invalidates even unchanged tools. A concurrent scan gets
+    /// Error::Conflict. Failure or cancellation never restores the old handles.
+    /// The host must vet the new definitions before registering them.
+    pub async fn refresh(self: &Arc<Self>) -> Result<Vec<RemoteTool>> {
+        let _scan = self.scan.try_acquire().map_err(|_| Error::Conflict)?;
+        self.catalog.send_replace(());
+        let revision = self.catalog.subscribe();
         let mut params = json!({});
         let mut tools = vec![];
         let mut names = HashSet::new();
@@ -165,6 +184,7 @@ impl Client {
                 }
                 tools.push(RemoteTool {
                     client: Arc::clone(self),
+                    revision: revision.clone(),
                     remote: remote.name,
                     input: compile_schema(&remote.input_schema)?,
                     output: remote
@@ -195,6 +215,8 @@ impl Client {
 
 pub struct RemoteTool {
     client: Arc<Client>,
+    // Never advance this receiver. A handle belongs to exactly one scan.
+    revision: watch::Receiver<()>,
     remote: String,
     input: jsonschema::Validator,
     output: Option<jsonschema::Validator>,
@@ -204,6 +226,7 @@ pub struct RemoteTool {
 #[async_trait]
 impl DynTool for RemoteTool {
     fn spec(&self) -> Result<ToolSpec> {
+        self.ensure_current()?;
         Ok(self.spec.clone())
     }
     async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
@@ -215,10 +238,32 @@ impl DynTool for RemoteTool {
 }
 
 impl RemoteTool {
+    fn ensure_current(&self) -> Result<()> {
+        if matches!(self.revision.has_changed(), Ok(false)) {
+            Ok(())
+        } else {
+            Err(Error::Denied)
+        }
+    }
+
     async fn invoke(&self, args: Value) -> Result<Value> {
+        self.ensure_current()?;
+        let mut revoked = self.revision.clone();
+        let result = tokio::select! {
+            biased;
+            _ = revoked.changed() => return Err(Error::Denied),
+            result = self.invoke_current(args) => result,
+        };
+        // A transport can complete in the same poll as revocation.
+        self.ensure_current()?;
+        result
+    }
+
+    async fn invoke_current(&self, args: Value) -> Result<Value> {
         if !args.is_object() || !self.input.is_valid(&args) {
             return Err(Error::InvalidInput);
         }
+        self.ensure_current()?;
         let mut result = self
             .client
             .rpc("tools/call", json!({"name":self.remote,"arguments":args}))

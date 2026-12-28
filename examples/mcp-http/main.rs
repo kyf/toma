@@ -15,7 +15,12 @@ async fn main() -> Result<()> {
     let reader = Scope::new("demo", "reader", "desk")?;
     let guest = Scope::new("guest", "reader", "desk")?;
     let permitted = reader.clone();
-    let catalog = Server::new(move |who, alias| *who == permitted && alias == "query").export(
+    let enabled = Arc::new(AtomicBool::new(true));
+    let visible = enabled.clone();
+    let catalog = Server::new(move |who, alias| {
+        *who == permitted && alias == "query" && visible.load(Ordering::SeqCst)
+    })
+    .export(
         "query",
         "Read the ticket number",
         Runtime::new(Echo),
@@ -48,10 +53,20 @@ async fn main() -> Result<()> {
         .as_str()
         .ok_or(Error::Protocol)?;
     let hidden = api.client("desk", "local-guest")?.discover().await?.len();
+    // Refresh the same client. Re-exporting the alias cannot revive an old handle.
+    enabled.store(false, Ordering::SeqCst);
+    assert!(client.refresh().await?.is_empty());
+    enabled.store(true, Ordering::SeqCst);
+    let fresh = client.refresh().await?.pop().ok_or(Error::Protocol)?;
+    assert_eq!(fresh.spec()?.name, "desk__query");
+    let stale = tool.call(&reader, args.clone()).await == Err(Error::Denied);
+    assert_eq!(fresh.call(&reader, args.clone()).await?, response);
+
+    // Server-side credentials are still checked independently of the catalog.
     active.store(false, Ordering::SeqCst);
-    let revoked = tool.call(&reader, args).await == Err(Error::Protocol);
+    let revoked = fresh.call(&reader, args).await == Err(Error::Protocol);
     println!(
-        "mcp-http visible={} output={output} guest={hidden} revoked={revoked}",
+        "mcp-http visible={} output={output} guest={hidden} revoked={revoked} stale={stale}",
         tools.len()
     );
     Ok(())

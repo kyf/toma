@@ -124,10 +124,17 @@ async fn reassigned_credential_cannot_reuse_an_existing_catalog() -> Result<()> 
     let reader = api.client("desk", "reader")?;
     let tool = reader.discover().await?.pop().unwrap();
     switched.store(true, SeqCst);
-    assert!(matches!(reader.discover().await, Err(Error::Protocol)));
+    // Before a new scan the server rejects the reassigned token. After a
+    // failed scan the handle itself is revoked, even if the token comes back.
     assert_eq!(
         tool.call(&actor(), json!({"input":"t"})).await,
         Err(Error::Protocol)
+    );
+    assert!(matches!(reader.discover().await, Err(Error::Protocol)));
+    switched.store(false, SeqCst);
+    assert_eq!(
+        tool.call(&actor(), json!({"input":"t"})).await,
+        Err(Error::Denied)
     );
     Ok(())
 }
