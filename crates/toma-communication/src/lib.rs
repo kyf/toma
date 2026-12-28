@@ -1,4 +1,6 @@
 //! In-process transport. Only trusted host code creates tenant routers and binds addresses.
+mod call;
+pub use call::{MailboxReply, RequestChannel};
 mod handoff;
 mod topic;
 pub use handoff::{LocalSession, SessionAction, SessionTurn};
@@ -17,6 +19,8 @@ use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::time::Instant;
 use toma_core::{Error, Result};
 
+const MAX_MESSAGE_BYTES: usize = 65_536;
+
 // A fresh marker for every bind. Holding it does not keep a channel open.
 // Message fields remain readable. Reply routing never trusts them in isolation.
 struct Route {
@@ -24,6 +28,7 @@ struct Route {
     destination: Arc<()>,
     request: Option<u64>,
     replied: AtomicBool,
+    direct: Option<call::ReplySlot>,
     expires: Option<Instant>,
 }
 #[derive(Clone)]
@@ -192,6 +197,9 @@ impl Mailbox {
         {
             return Err(Error::Denied);
         }
+        if let Some(slot) = &request.route.direct {
+            return slot.reply(self, request, body.into());
+        }
         if request.route.replied.load(Ordering::Relaxed) {
             return Err(Error::Conflict);
         }
@@ -209,7 +217,7 @@ impl Mailbox {
         request: Option<&Message>,
         expires: Option<Instant>,
     ) -> Result<u64> {
-        if body.len() > 65_536 {
+        if body.len() > MAX_MESSAGE_BYTES {
             return Err(Error::InvalidInput);
         }
         if expires.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -250,15 +258,21 @@ impl Mailbox {
                 destination: target.marker,
                 request: request.is_none().then_some(id),
                 replied: AtomicBool::new(false),
+                direct: None,
                 expires,
             },
         });
         Ok(id)
     }
-    /// Discard expired queue entries. Use a caller-side timeout to bound the receive wait.
+    /// Discard expired or cancelled queue entries. Use a caller-side timeout to bound the receive wait.
     pub async fn recv(&mut self) -> Option<Message> {
         while let Some(message) = self.rx.recv().await {
-            if !message.is_expired() {
+            if let Some(slot) = &message.route.direct
+                && self.router.live(&slot.source).is_err()
+            {
+                continue;
+            }
+            if !message.is_expired() && !message.is_cancelled() {
                 return Some(message);
             }
         }
