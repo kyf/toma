@@ -168,6 +168,12 @@ impl InstancePool<'_> {
                 .push(Turn::Assistant(Reply::Final(pair.answer.clone())));
         }
         root.control.check(key.scope())?;
+        // A default ToolLoop always starts a user turn by offering its tools.
+        // An unavailable binding must not consume an event or a sleeping turn.
+        // Never run a custom strategy speculatively to predict its first action.
+        if root.session.agent.strategy.is_none() {
+            root.check_tool_bindings()?;
+        }
         let claimed = store.change_instance(key, expected, claim).await?;
         if !claimed.is_claim_of(&old) {
             return Err(Error::Storage);

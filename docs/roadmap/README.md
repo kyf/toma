@@ -50,6 +50,8 @@
 - [x] [宿主触发的单批事件处理](../../examples/event-batch/README.md)限制扫描量与并发，逐项确认结果。取消时等待已开始的任务结束，保留未领取事件。
 - [x] [固定版本声明式模板](../../integrations/storage/sqlite/tests/templates.rs)持久化。SDK 与 TOML 复用规范化定义，恢复需重新验收定义和子模板清单，并绑定当前宿主授权。
 - [x] [默认 ToolLoop 的动作检查点](../architecture/tool-loop.md)在模型回复、工具结果和最终验收后提交，验证重启、竞争、撤权、过期、预算不扩大和不重放未确认动作。
+- [x] [动态工具与持久化领取](../../integrations/storage/sqlite/tests/checkpoint_bindings.rs)。首次保存计划、逐动作领取及默认 ToolLoop 的直接唤醒和事件投递均校验绑定。验证 SQLite 重开、原修订号接续和领取后撤权禁止重放。
+- [x] [ToolLoop 存储回执确认](../../integrations/storage/sqlite/tests/loops/ack.rs)。核对完整状态转换，拒绝同修订号的错误输入、领取条件、工具参数和结果、最终交付与中断核对证据。
 - [x] [中断动作核对终结](../../integrations/storage/sqlite/tests/loops/review.rs)绑定原领取修订号、步骤和动作。验证撤权、竞争、过期、重开与迟到回执。
 - [x] [最终交付恢复](../../integrations/storage/sqlite/tests/loops/output.rs)在当前权限和契约下读取已完成结果。验证交付前进程退出、并发重读、预算和步骤用尽、撤权及审计。
 - [x] [多步任务内显式挂起写入并审批](../../integrations/storage/sqlite/tests/loops/approval.rs)。模板、工具版本、原参数与宿主操作 ID 绑定，支持提交、批准、拒绝、撤回和重开核验。审批决定本身不执行写入。
