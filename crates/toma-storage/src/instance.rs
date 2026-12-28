@@ -105,6 +105,7 @@ struct Receipt {
     status: DeliveryStatus,
 }
 
+#[derive(Clone)]
 pub enum InstanceCommand {
     Create {
         name: String,

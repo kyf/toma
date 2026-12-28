@@ -25,6 +25,8 @@ cargo test --locked -p toma-storage-sqlite --test instances
 
 | 验收入口 | 可观察结果 |
 | --- | --- |
+| [实例提交回执](../../integrations/storage/sqlite/tests/instances/ack.rs) | 真实写入后返回同修订号的不同快照，或在交付前撤销模板权限。核对存储中保留的真实结果，拒绝交付错误回执 |
+| [发件箱回执](../../integrations/storage/sqlite/tests/instances/outbox_ack.rs) | 返回另一实例的回执、不同正文或期限、错误终态和不可能的入队修订，原 ID 仍可用于核对 |
 | [实例快照边界](../../crates/toma-storage/tests/instance_limits.rs) | 休眠与排队恰好预留时均能从修订 9 领取到修订 10。恢复时拒绝少留一个字节的快照，原始大小和紧凑编码分开计量 |
 | inbox、outbox | 稳定 ID、单槽背压、并发重投、失败与撤回终态、模型调用计数 |
 | lost_reply | 真实提交完成后向调用方返回错误。另一句柄按原 ID 查询和重试，完成后旧回执仍可读取，下一条消息保持不变 |

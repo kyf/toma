@@ -172,6 +172,17 @@ impl OutboxState {
         self.0.entries.iter().find(|e| e.id == id).map(|e| e.status)
     }
 
+    /// Verify an exact staging receipt without exposing a stored message body.
+    /// The deadline is the effective one after applying the recipient's limit.
+    pub fn matches_pending(&self, id: &str, input: &str, expires_at_ms: u64) -> bool {
+        self.0.entries.iter().any(|entry| {
+            entry.id == id
+                && entry.status == OutboxStatus::Pending
+                && entry.expires_at_ms == expires_at_ms
+                && entry.input.as_deref() == Some(input)
+        })
+    }
+
     /// IDs and absolute admission deadlines in staging order. No payloads.
     pub fn pending(&self) -> impl Iterator<Item = (&str, u64)> {
         self.0

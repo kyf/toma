@@ -304,3 +304,9 @@ mod worker;
 
 #[path = "instances/outbox.rs"]
 mod outbox;
+
+#[path = "instances/ack.rs"]
+mod ack;
+
+#[path = "instances/outbox_ack.rs"]
+mod outbox_ack;

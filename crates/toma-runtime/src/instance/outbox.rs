@@ -6,6 +6,13 @@ use toma_storage::{
     OutboxStatus, OutboxStore, TemplateId,
 };
 
+#[derive(Clone, Copy)]
+enum Request<'a> {
+    Stage { input: &'a str, expires_at_ms: u64 },
+    Transfer,
+    Withdraw,
+}
+
 /// A discovery hint only. Always reauthorize the transfer through flush_event.
 pub struct StagedEvent {
     pub key: InstanceKey,
@@ -171,9 +178,21 @@ impl InstancePool<'_> {
         recipient: &InstanceState,
     ) -> Result<Option<OutboxState>> {
         let saved = store.load_outbox(key).await?;
-        if let Some(ref outbox) = saved
-            && !outbox.belongs_to(key, recipient)?
-        {
+        if let Some(ref outbox) = saved {
+            Self::check_recipient(store, key, recipient, outbox).await?;
+        }
+        Ok(saved)
+    }
+
+    // A successful transfer can itself advance the inbox. Validate against
+    // the latest matching recipient before handing the admission revision out.
+    async fn check_recipient(
+        store: &dyn OutboxStore,
+        key: &InstanceKey,
+        recipient: &InstanceState,
+        outbox: &OutboxState,
+    ) -> Result<()> {
+        if !outbox.belongs_to(key, recipient)? {
             let latest = store.load_instance(key).await?.ok_or(Error::Storage)?;
             if latest.revision() <= recipient.revision()
                 || latest.name() != recipient.name()
@@ -183,7 +202,7 @@ impl InstancePool<'_> {
                 return Err(Error::Storage);
             }
         }
-        Ok(saved)
+        Ok(())
     }
 
     /// Discover staged IDs and deadlines after a restart. Expired entries
@@ -223,7 +242,7 @@ impl InstancePool<'_> {
         store: &dyn OutboxStore,
         key: &InstanceKey,
         id: &str,
-        prepare: impl FnOnce(&InstanceState, OutboxGuard) -> Result<OutboxCommand>,
+        request: Request<'_>,
     ) -> Result<OutboxStatus> {
         let recipient = self.recipient(store, key).await?;
         let target = TemplateId::new(recipient.name(), recipient.version())?;
@@ -233,12 +252,32 @@ impl InstancePool<'_> {
             .ok_or(Error::Denied)?
             .allowed
             .clone();
-        let change = prepare(&recipient, Box::new(move |scope| allowed(scope, None)))?;
+        let guard: OutboxGuard = Box::new(move |scope| allowed(scope, None));
+        let change = match request {
+            Request::Stage {
+                input,
+                expires_at_ms,
+            } => OutboxCommand::stage(key, &recipient, id, input, expires_at_ms, guard),
+            Request::Transfer => OutboxCommand::transfer(key, &recipient, id, guard),
+            Request::Withdraw => OutboxCommand::withdraw(key, &recipient, id, guard),
+        }?;
         let state = store.change_outbox(key, change).await?;
+        let checked = Self::check_recipient(store, key, &recipient, &state).await;
         if !self.template_allows_root(key.scope(), &recipient)? {
             return Err(Error::Denied);
         }
-        state.status(id).ok_or(Error::Storage)
+        checked?;
+        let status = state.status(id).ok_or(Error::Storage)?;
+        let matches = match request {
+            Request::Stage {
+                input,
+                expires_at_ms,
+            } => state.matches_pending(id, input, expires_at_ms.min(recipient.expires_at_ms())),
+            // A repeated transfer may return any prior terminal status.
+            Request::Transfer => status != OutboxStatus::Pending,
+            Request::Withdraw => status == OutboxStatus::Withdrawn,
+        };
+        matches.then_some(status).ok_or(Error::Storage)
     }
 
     /// Save an event for a provisioned instance even when the inbox is busy.
@@ -251,9 +290,15 @@ impl InstancePool<'_> {
         input: &str,
         expires_at_ms: u64,
     ) -> Result<OutboxStatus> {
-        self.commit_outbox(store, key, id, |r, guard| {
-            OutboxCommand::stage(key, r, id, input, expires_at_ms, guard)
-        })
+        self.commit_outbox(
+            store,
+            key,
+            id,
+            Request::Stage {
+                input,
+                expires_at_ms,
+            },
+        )
         .await
     }
 
@@ -265,10 +310,7 @@ impl InstancePool<'_> {
         key: &InstanceKey,
         id: &str,
     ) -> Result<OutboxStatus> {
-        self.commit_outbox(store, key, id, |r, guard| {
-            OutboxCommand::transfer(key, r, id, guard)
-        })
-        .await
+        self.commit_outbox(store, key, id, Request::Transfer).await
     }
 
     /// Only withdraw an undelivered outbox item. An enqueued message is now
@@ -279,9 +321,6 @@ impl InstancePool<'_> {
         key: &InstanceKey,
         id: &str,
     ) -> Result<OutboxStatus> {
-        self.commit_outbox(store, key, id, |r, guard| {
-            OutboxCommand::withdraw(key, r, id, guard)
-        })
-        .await
+        self.commit_outbox(store, key, id, Request::Withdraw).await
     }
 }

@@ -59,6 +59,7 @@
 - [x] [审批后继续循环](../../examples/approved-loop/README.md)。宿主同意后仅向模型回传终态，用原模型调用 ID 关联。验证重开、并发回传、多个操作、历史校验与步骤上限。
 - [x] [单次写入公共契约](../../tests/compatibility/README.md)可分别从内存与 SQLite 运行。创建和恢复统一验证首条提交的预留空间，测试失败写入不推进状态或事件。
 - [x] [收件与发件公共契约](../../tests/compatibility/README.md)验证提交后回执丢失、容量失败回滚、跨作用域隔离与锁内撤权。已结算事件重投不再写回快照，拒绝不可能的入队修订组合。
+- [x] [长期实例回执核验](../../integrations/storage/sqlite/tests/instances/ack.rs)。验证提交后撤权、同修订号快照错配、超大结果、撤回和中断核对，重开后不重复执行已结算事件。
 - [x] [长期实例容量恢复](../../crates/toma-storage/tests/instance_limits.rs)按领取前的状态核对预留字节。SQLite 重开测试验证拒绝超限快照、禁止调用模型、保留收发两端记录。
 - [ ] 在 PostgreSQL 的独立连接上执行公共契约，补充事务中断、重开、未知结果与损坏记录测试。
 - [x] [销售助手子进程测试](../../examples/sales-assistant/README.md)在写入前、写入后回执前、审批后退出再恢复，均不重复创建订单。写入状态未知时只核对。[HTTP 处理器](../../apps/toma-server/tests/writes.rs)也已复测这三个位置。
@@ -98,6 +99,7 @@
 - [x] [同机跨进程委派与额度结算](../../examples/stored-team/README.md)。验证 SQLite 双进程竞争、步骤扣减、模型预留和实际用量核对、迟到响应、取消、提交回执丢失、进程退出与作用域隔离。
 - [x] [进程内与同机 Unix 邮箱共用协议测试](../../integrations/communication/local/tests/mailbox.rs)。真实子进程验证限时请求、单次回复、背压、过期队列和大消息。另测重绑、跨租户拒绝、撤权、断开和错误帧。
 - [x] [长期实例同库发件与离线重投](../../examples/event-outbox/README.md)。验证双进程重开、同一入队回执、事务回滚、分页发现、收件去重、过期、撤权、撤回和跨作用域拒绝。
+- [x] [发件箱回执核验](../../integrations/storage/sqlite/tests/instances/outbox_ack.rs)。验证目标实例、暂存正文与期限、转交和撤回的终态及收件方修订号。
 - [x] [宿主按页转交离线事件](../../examples/event-outbox/README.md)。每个收件实例最多转交一条，逐项报告结果。验证独立背压、取消与未知提交结果、撤权后隐藏明细、子进程中断后接续和重投去重。
 - [x] [同机批量转交与唤醒](../../integrations/communication/local/tests/wake/flush.rs)。验证两条入队共用一次提示、部分成功、满管道和接收端离线、进程退出未通知、重启扫描与并发独占。
 - [x] [并发请求专用回复](../../crates/toma-communication/tests/call.rs)和[可选 Server 邮箱授权](../../apps/toma-server/tests/mailbox.rs)。验证乱序交付、单次回复、端点重绑、超时、断开、共享名额与撤权。
