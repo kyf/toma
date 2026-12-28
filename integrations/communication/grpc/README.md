@@ -46,4 +46,4 @@ let response = if request.uri().path() == toma_grpc::MAILBOX_PATH {
 
 ## 验收范围
 
-`cargo test --locked -p toma-grpc` 覆盖与 Embedded、HTTP 结果和步骤对照、跨协议共享名额、权限、取消、消息边界、异常输入、调用追踪和内存流上的 HTTP/2 往返。[跨语言验收](../../../examples/grpc-interop/README.md)由 Node.js 驱动单连接 Rust 回环子进程，独立编解码两种请求和响应，测试读入中及收件后的 HTTP/2 流重置。该入口仅用于验收。尚未提供常驻 gRPC 服务、第三方 SDK 联调、写入恢复 RPC、流式 RPC、跨主机邮箱验证或自动重试。
+`cargo test --locked -p toma-grpc` 覆盖与 Embedded、HTTP 结果和步骤对照、跨协议共享名额、权限、取消、消息边界、异常输入、调用追踪和内存流上的 HTTP/2 往返。[跨语言验收](../../../examples/grpc-interop/README.md)由 Node.js 驱动单连接 Rust 回环子进程，独立编解码两种请求和响应，测试读入中及收件后的 HTTP/2 流重置。另由 Python grpcio-tools 从同一份协议生成客户端，使用 grpcio 通过真实 HTTP/2 调用两个方法。两种客户端仅用于验收。尚未提供常驻 gRPC 服务、写入恢复 RPC、流式 RPC、跨主机邮箱验证或自动重试。

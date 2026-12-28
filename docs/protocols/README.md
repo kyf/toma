@@ -9,7 +9,7 @@
 | 边界 | 约定 | 验收反例 |
 | --- | --- | --- |
 | 原生 Rust | 强类型输入输出，注册时生成 Schema，运行前反序列化，业务服务用 Scope 鉴权 | 不允许模型提供身份覆盖宿主 |
-| [gRPC 单次运行](../../integrations/communication/grpc/README.md) | HTTP/2 与 Protobuf，方法为 `/toma.v1.Agent/Run`，仅传入别名和输入，读取尾部 grpc-status 后交付 | 拒绝压缩、重复消息和未知字段。身份与并发额度沿用原 HTTP 处理器，错误不带业务正文 |
+| [gRPC 单次运行与邮箱](../../integrations/communication/grpc/README.md) | HTTP/2 与 Protobuf，方法为 `/toma.v1.Agent/Run` 和 `/toma.v1.Mailbox/Request`。仅传入导出别名和文本，读取尾部 grpc-status 后交付 | 拒绝压缩、重复消息和未知字段。身份与并发额度沿用原 HTTP 处理器，错误不带业务正文 |
 | [HTTP/1.1](../../integrations/communication/http1/README.md) | 固定 Host、单请求连接、固定长度、限时收发，宿主选择普通入口和单次写入恢复入口。追踪仅向获准的下游传播 | Host 和追踪头均不能授予权限。异常报文不分派，写入结果未知时不自动重放 |
 | [MCP](https://modelcontextprotocol.io/specification/latest/server/tools) | Client 先接入 tools/list、tools/call，按服务限定命名空间，处理分页和变化。stdio 与 Streamable HTTP 分开实现。[嵌入式 MCP Server](../../integrations/tools/mcp/README.md) 仅导出显式选择的 Agent。[HTTP 处理器](../../examples/mcp-http/README.md)按宿主凭据逐次验权，使用固定版本和单条 JSON 应答 | 连接失败、协议版本不兼容、重复定义、isError 或错误关联 ID 不得当作成功 |
 | [Agent Skills](https://agentskills.io/specification) | 先索引名称描述，再按需加载 SKILL.md 正文，最后读取 references、assets、scripts。外部目录固定版本并校验路径 | allowed-tools 不可自行授权，拒绝目录穿越，脚本独立经过策略和沙盒 |
@@ -36,7 +36,7 @@
 - 实例地址包含租户和实例 ID。Router 从绑定端点确定发送者，不能只相信载荷中的 from。Mailbox 有界，明确处理拥塞、离线和过期。消息投递和业务完成分别确认。
 - 信封携带消息 ID、收发地址、Task、关联 ID、Trace、时间、有效期、版本和结构化载荷。回复绑定原请求。[当前本地邮箱](../../integrations/communication/local/README.md)为每次地址绑定分配独立身份，过期或地址复用后拒绝迟到回复。持久化传输按至少一次投递设计，使用收件箱去重、事务发件箱和状态版本控制。
 - 请求响应保留调用方。委派产生独立子 Task 并返回进度和成果。移交变更会话处理者，需要双方确认并保证单一所有者。发布订阅按主题授权。Team 明确管理者、成员、可委派边和汇总规则。
-- 默认上下文隔离，可按字段选择传递或授权共享工作区。共享成果引用同样要检查访问权限。已支持本地 Tokio 和同机 Unix 连接。[gRPC 单次运行](../../integrations/communication/grpc/README.md)只提供调用入口。跨主机邮箱、NATS、持久化事件流及 A2A 待扩展。
+- 默认上下文隔离，可按字段选择传递或授权共享工作区。共享成果引用同样要检查访问权限。已支持本地 Tokio 和同机 Unix 连接。[gRPC 邮箱](../../integrations/communication/grpc/README.md)按完整作用域导出固定通道。请求和回复各持有同一路由器分配的 uint64 标识，按请求独立交付。调用方断开后禁止交付迟到回复。已验证范围限本机回环。跨主机邮箱、NATS、持久化事件流及 A2A 待扩展。
 - 根 Task 统一预留并结算子任务 Token、费用、时间、实例数量和调用深度。创建前验证模板版本与授权，检查祖先链，限制扇出。父任务取消向下传播，超时和重复结果不得重复计费或触发写入。
 
 [本地 Team](../../examples/team-delegation/README.md)由管理实例持有，委派由宿主直接调用，任务 ID 在该 Team 生命周期内唯一。管理实例和成员共用一棵实例树，运行时逐动作检查权限、步骤、取消与截止时间。宿主明确选取输入和汇总内容，表中只记录任务 ID 和执行状态。模型已预留额度按账户规则处理。

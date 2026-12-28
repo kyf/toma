@@ -1,4 +1,4 @@
-//! Single-connection Echo fixture for the Node.js cross-language check.
+//! Single-connection Echo fixture for the Node.js and Python clients.
 use hyper::{server::conn::http2, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use std::{
@@ -96,19 +96,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let handle = async {
             while let Some(message) = worker.recv().await {
                 assert_eq!(message.from, "portal");
-                if message.body == "hold-for-reset" {
+                let reset = message.body == "hold-for-reset";
+                if reset || message.body == "hold-for-deadline" {
                     // Synchronize with the supervisor after receipt, without
                     // sending any credential or application data down the pipe.
-                    println!("mailbox-received");
+                    println!(
+                        "{}",
+                        if reset {
+                            "mailbox-received"
+                        } else {
+                            "mailbox-waiting"
+                        }
+                    );
                     std::io::stdout().flush().unwrap();
                     while !message.is_cancelled() && !message.is_expired() {
                         tokio::time::sleep(Duration::from_millis(5)).await;
                     }
-                    assert_eq!(
-                        worker.reply(&message, "late"),
-                        Err(toma::Error::Unavailable)
-                    );
-                    println!("mailbox-cancelled");
+                    let late = worker.reply(&message, "late");
+                    if reset {
+                        assert_eq!(late, Err(toma::Error::Unavailable));
+                        println!("mailbox-cancelled");
+                    } else {
+                        // The client may reset the stream as its own timer fires.
+                        assert!(matches!(
+                            late,
+                            Err(toma::Error::Timeout | toma::Error::Unavailable)
+                        ));
+                        println!("mailbox-finished");
+                    }
                     std::io::stdout().flush().unwrap();
                 } else {
                     worker

@@ -1,4 +1,6 @@
-# 用 Node.js 验证 Rust gRPC 单次运行与邮箱
+# 验证 Rust gRPC 单次运行与邮箱
+
+## Node.js 独立报文实现
 
 在仓库根目录用 Node.js 20 及以上版本执行以下命令。需要稳定版 Rust 和绑定本机临时端口的权限，无需 npm 安装、模型账号或外部服务。
 
@@ -20,4 +22,20 @@ node examples/grpc-interop/run.mjs
 
 只需验证固定字节时运行 `node examples/grpc-interop/run.mjs --vectors-only`。固定样本包含超过 JavaScript 安全整数范围的 uint64、空回复、错误 ID 顺序、非法 UTF-8 和截断长度。该模式不会编译 Rust 或创建连接。
 
-此示例只实现本次需要的 Protobuf 字段，使用 Node.js 内置 HTTP/2 模块和明文回环连接。未验证第三方 gRPC SDK、TLS、远程代理或生产服务。取消等待不能撤销已执行的操作。
+此示例只实现本次需要的 Protobuf 字段，使用 Node.js 内置 HTTP/2 模块和明文回环连接。两个场景都未接入 TLS、远程代理或生产服务。取消等待不能撤销已执行的操作。
+
+## 从协议生成 Python 客户端
+
+用 Python 3.12 创建独立环境，安装[示例依赖](requirements.txt)。首次准备需要可用的软件包源或本地 wheel 缓存。Rust 业务应用和 Node.js 场景都不依赖这些包。
+
+```bash
+python3 -m venv target/grpc-python
+target/grpc-python/bin/python -m pip install --only-binary=:all: -r examples/grpc-interop/requirements.txt
+target/grpc-python/bin/python examples/grpc-interop/run.py
+```
+
+[Python 验收程序](run.py)用 grpcio-tools 编译仓库里的 agent.proto，生成文件只保存在本次临时目录。通过生成的 AgentStub 和 MailboxStub 调用同一个 Rust 子进程。连接只允许本机回环，禁用 HTTP 代理和自动重试。身份令牌由父进程随机生成，经管道交给 Rust，再作为调用元数据传递。
+
+- 正常调用核对 JSON 输出、实际步骤、工单文本和请求回复 ID。使用 SDK 的错误类型校验无效凭据、未导出的邮箱、空正文和并发上限。
+- 收件后由调用方主动取消，再单独验证 1 秒时限到期。客户端和宿主可能先后观察到超时，收件端须拒绝迟到回复。两次均以无效身份试探共享名额是否已释放，最后在原连接上再次成功请求。
+- 该示例不发布 Python 包，也不对未知执行结果自动重试。它验证 grpcio 的调用兼容性，不代表跨主机身份、传输加密或多语言 SDK 已完成。

@@ -437,9 +437,15 @@
 - 新增[六项集成测试](../../integrations/communication/grpc/tests/unary/mailbox.rs)和 [Node.js 回环场景](../../examples/grpc-interop/README.md)。客户端在收到宿主收件信号后重置流，再验证迟到回复失败和同一连接继续可用。只涉及可信本机回环，不覆盖 TLS、跨主机身份或第三方 SDK。
 - 本地 Node.js 语法和固定报文校验通过，包括超过安全整数范围的 ID、非法 UTF-8 和长度错误。本地缺少 prost，完整编译、测试和回环执行以当前提交的 GitHub Actions 记录为准。
 
+## 2026-12-28 · 用协议生成 gRPC 验收客户端
+
+- [邮箱适配器 CI](https://github.com/kyf/toma/actions/runs/52246385151)通过 556 项 Rust 测试、37 个 Rust 示例、两个 Python 本机服务场景、Node.js 的运行与邮箱回环、CLI 和文档检查。收件后重置流已验证，重复回复和迟到回复均被拒绝。
+- [Python 示例](../../examples/grpc-interop/README.md)用独立环境里的 grpcio-tools 从仓库协议生成两个客户端。通过同一条本机连接核对成功回复、权限错误、无效参数、共享名额、主动取消、超时和再次请求。只使用一次性令牌与固定样本，不读取业务数据或发布客户端。
+- 本地通过 Python 语法、Node.js 固定样本、Rust 格式和文档检查。离线缓存缺少 grpcio 和 prost。完整执行结果以对应的 GitHub Actions 和合并记录为准。
+
 ## 下一个可独立验收的增量
 
-1. 沿 M4 与 M5 补充独立 gRPC 客户端互通验收。使用同一协议文件，验证两种方法、错误尾部、截止时间和取消后的名额归还。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
+1. 沿 M4 验证多个已授权身份在同一 HTTP/2 连接并发访问同名邮箱。覆盖跨作用域隔离、一方撤权或断开时另一方仍能完成、受限名额归还和端点重绑。跨主机部署和 PostgreSQL 的独立连接事务仍需各自的真实验收。
 2. Q02、Q03 明确后补齐真实隔离与模型验证。
 
 其余范围见[路线图](README.md)。无法决定的外部选项在[未决清单](questions.md)保留。
