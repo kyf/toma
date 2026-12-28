@@ -43,6 +43,7 @@
 | [订单状态的只读 HTTP 查询](http-lookup/README.md) | `cargo run --locked -p toma-http --example http-lookup` |
 | [MCP 工具调用](mcp-agent/main.rs) | `cargo run --locked -p toma-mcp --example mcp-agent` |
 | [MCP HTTP 授权调用](mcp-http/README.md) | `cargo run --locked -p toma-mcp --example mcp-http` |
+| [MCP HTTP 独立客户端回环](mcp-http/README.md) | `python3 examples/mcp-http/run.py` |
 | [编程助手的补丁交付](coding-agent/README.md) | `cargo run --locked -p toma-storage-temporary --example coding-agent` |
 | [隔离执行](sandbox-agent/main.rs) | `cargo run --locked -p toma-wasmtime --example sandbox-agent` |
 

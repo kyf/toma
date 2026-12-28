@@ -7,7 +7,7 @@
 - `Http1::serve_one(io, dispatch)` 接受一个由宿主取得的 Tokio 异步双向流。可以使用已受保护的连接。并发名额不足立即返回 `Busy`，随后关闭传入的流。宿主负责决定哪些连接可以进入。
 - `Http1::serve_loopback(listener, stop, dispatch)` 驱动宿主绑定的本机 TCP 监听器，拒绝非回环地址。每个循环最多保留指定数量的活动连接，达到上限时暂停接收。停止信号就绪时关闭监听器，等待已接收连接在原期限内收尾。没有脱离宿主生命周期的后台任务。
 
-参阅[本机往返示例](../../../examples/http-loopback/main.rs)。只提供普通运行时可传入 `|request| server.handle(request)`。另行启用写入恢复时请在分派函数中按路径匹配 `/v1/writes/resume`，再调用 `handle_write_resume`。复用同一 Server、作用域解析和持久操作映射。详见[写入测试](../../../apps/toma-server/tests/writes.rs)。
+参阅[本机往返示例](../../../examples/http-loopback/main.rs)和 [MCP HTTP 回环宿主](../../../examples/mcp-http/README.md)。只提供普通运行时可传入 `|request| server.handle(request)`。另行启用写入恢复时请在分派函数中按路径匹配 `/v1/writes/resume`，再调用 `handle_write_resume`。复用同一 Server、作用域解析和持久操作映射。详见[写入测试](../../../apps/toma-server/tests/writes.rs)。
 
 ## 支持范围
 
