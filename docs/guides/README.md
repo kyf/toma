@@ -522,6 +522,16 @@ let hint = queued.notification;
 
 返回 Ok 表示事件已经入库。提示丢失或管道满时，恢复后只需调用 `sender.request_scan()`。若入队本身返回错误，先按原实例键和事件 ID 核对状态。事件是否处理完成以持久记录为准。[完整测试](../../integrations/communication/local/tests/wake.rs)包含独立子进程提交和接收者离线两条路径。
 
+若要转交已暂存的离线发件，使用同一发送端的批量接口。它使用发送端绑定的作用域，每页最多发出一个提示。
+
+```rust
+let batch = sender.flush_batch(&pool, &store, None, 8, &cancel).await?;
+let report = batch.report;
+let hint = batch.notification;
+```
+
+逐项处理 report.items，按第 17 节处理取消、撤权和后续页。hint 为 None 时没有可见的入队回执，不能据此重新提交。若提示发送失败，保留原提交结果，单独请求扫描。接收方启动时仍要扫描持久收件，覆盖发送进程在提交和提示之间退出的情况。
+
 ## 30. 独立保存审计事件并按期清理
 
 第 19 节中的同步回调只做有界入队。宿主在单独的异步消费者里使用下面的接口。先从已认证的任务映射取得 AuditContext、原运行 ID 和不可更改的保留截止时间。不要直接按请求或模型传入的代号开放查询或删除能力。

@@ -30,7 +30,7 @@
 | cancelled | 扫描时取消可直接返回 Cancelled。转交期间取消会等当前项结束，停止后续尝试，丢弃游标。恢复时从头扫描 |
 | next | 未取消时用它接续发件扫描，空页也要检查。游标推进不代表此前所有事件均已转交 |
 
-框架不自动重试，不创建后台任务。调用方应等待 Future 结束，若强行丢弃它，最后一次提交结果可能未知。入队后可用 `dispatch_batch` 执行，或由宿主通过同一作用域下的 `EventInbox::request_scan` 通知已有消费者。发件与收件的游标分别保存。
+框架不自动重试，不创建后台任务。调用方应等待 Future 结束，若强行丢弃它，最后一次提交结果可能未知。入队后可用 `dispatch_batch` 执行，或由宿主通过同一作用域下的 `EventInbox::request_scan` 通知已有消费者。发件与收件的游标分别保存。同一台 Unix 主机上，宿主可用 [UnixWakeSender::flush_batch](../../integrations/communication/local/README.md) 代为转交并在本页有入队回执时通知另一进程。
 
 参见[公共批量转交测试](../../tests/compatibility/flush.rs)及 [SQLite 中断恢复测试](../../integrations/storage/sqlite/tests/instances/outbox.rs)。
 

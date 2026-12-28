@@ -91,6 +91,7 @@
 - [x] [进程内与同机 Unix 邮箱共用协议测试](../../integrations/communication/local/tests/mailbox.rs)。真实子进程验证限时请求、单次回复、背压、过期队列和大消息。另测重绑、跨租户拒绝、撤权、断开和错误帧。
 - [x] [长期实例同库发件与离线重投](../../examples/event-outbox/README.md)。验证双进程重开、同一入队回执、事务回滚、分页发现、收件去重、过期、撤权、撤回和跨作用域拒绝。
 - [x] [宿主按页转交离线事件](../../examples/event-outbox/README.md)。每个收件实例最多转交一条，逐项报告结果。验证独立背压、取消与未知提交结果、撤权后隐藏明细、子进程中断后接续和重投去重。
+- [x] [同机批量转交与唤醒](../../integrations/communication/local/tests/wake/flush.rs)。验证两条入队共用一次提示、部分成功、满管道和接收端离线、进程退出未通知、重启扫描与并发独占。
 - [ ] 按需求扩展跨主机 gRPC 邮箱、NATS 和 A2A，验证授权边界和兼容性。
 
 ## M5 · 服务化和生态
