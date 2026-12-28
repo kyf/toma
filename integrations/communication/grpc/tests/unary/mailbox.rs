@@ -251,3 +251,6 @@ async fn concurrent_streams_keep_their_own_replies_in_reverse_order() {
     assert_eq!(b.body, "工单 B");
     assert!(a.request_id < b.request_id && b.reply_id < a.reply_id);
 }
+
+#[path = "multiplex.rs"]
+mod multiplex;
