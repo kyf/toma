@@ -20,7 +20,7 @@ fn controls(active: Arc<AtomicBool>) -> oneshot::Receiver<()> {
     // command stops the listener. There is no control route on the socket.
     std::thread::spawn(move || {
         let mut command = [0];
-        if std::io::stdin().read_exact(&mut command).is_ok() && command == [b'R'] {
+        if std::io::stdin().read_exact(&mut command).is_ok() && command[0] == b'R' {
             active.store(false, Ordering::SeqCst);
             println!("revoked");
             if std::io::stdout().flush().is_ok() {
