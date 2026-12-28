@@ -57,6 +57,7 @@ check_example toma-storage-sqlite sales-assistant $'WaitingApproval\nCompleted o
 check_example toma-http http-lookup $'sales {"state":"shipped"}\nguest denied'
 check_example toma-mcp mcp-agent '"pong"'
 check_example toma-mcp mcp-http 'mcp-http visible=1 output=ticket-7 guest=0 revoked=true'
+python3 examples/mcp-http/run.py
 check_example toma-storage-temporary coding-agent 'fix.patch revision=2 review=accepted cleaned=true'
 check_example toma-wasmtime domain-eval 'domains-v1 passed=6/6'
 check_example toma-wasmtime sandbox-agent '42'

@@ -4,7 +4,7 @@
 
 [示例](../../../examples/mcp-agent/main.rs)使用本地 Transport 实现。Http 只接受可信宿主预先配置的 HTTPS 端点。拒绝重定向和 URL 内嵌身份。宿主须限定目标地址及允许发送的数据，不向模型开放 URL 配置。发现时离线编译 inputSchema 和可选的 outputSchema。接受 JSON Schema 2020-12 或省略方言，支持文档内引用，禁止联网和文件检索。正则采用线性匹配引擎，不接受需要回溯的扩展语法。无效输入在发送 tools/call 前返回 InvalidInput。声明了输出契约时会校验 structuredContent。响应顶层 _meta 不进入模型结果。服务端仍需独立鉴权和业务校验。
 
-尚未覆盖早期握手、OAuth、input_required、列表订阅或服务端网络监听。当前适配器不自动授予远端权限，也不隔离远端服务。离线验证参见[协议测试](tests/protocol.rs)。
+尚未覆盖早期握手、OAuth、input_required、列表订阅或常驻服务端监听。当前适配器不自动授予远端权限，也不隔离远端服务。离线验证参见[协议测试](tests/protocol.rs)。
 
 ## Streamable HTTP
 
@@ -24,7 +24,7 @@
 - 请求与响应各限 1 MiB。至多读取 4096 个数据帧，校验声明长度和实际长度。并发上限可设为 1 至 1024，时限大于零且不超过 300 秒。处理器超时返回 408，满载返回 429，凭据错误返回 401。HTTP 错误正文为空，成功传输使用 200，工具和业务失败仍按 JSON-RPC 处理。所有响应禁止缓存。
 - 取消处理 Future 会释放本次名额、丢弃未结束的运行。已经开始的外部动作可能仍然生效。运行时与传输均不自动重试。宿主必须对阻塞任务和外部资源单独实施隔离与回收。
 
-[处理器测试](tests/endpoint.rs)验证客户端往返、协议、授权与资源限制。[连接测试](../../communication/http1/tests/mcp.rs)将处理器挂到本仓库 HTTP/1.1 适配器，使用内存双向流。两者均不访问外部服务。
+[处理器测试](tests/endpoint.rs)验证客户端往返、协议、授权与资源限制。[连接测试](../../communication/http1/tests/mcp.rs)将处理器挂到本仓库 HTTP/1.1 适配器，使用内存双向流。另有[独立 Python 回环客户端](../../../examples/mcp-http/README.md)，在本机 TCP 临时端口验证授权发现、调用、断开回收、传输中收回凭据和停止接收。均不访问外部业务服务。
 
 ## 受控 stdio 管道
 

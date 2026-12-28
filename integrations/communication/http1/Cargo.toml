@@ -24,3 +24,7 @@ toma.workspace = true
 toma-mcp = { path = "../../tools/mcp" }
 toma-mock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+
+[[example]]
+name = "mcp-loopback"
+path = "../../../examples/mcp-http/loopback.rs"
