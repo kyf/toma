@@ -14,5 +14,6 @@ toma-core.workspace = true
 async-trait.workspace = true
 
 [dev-dependencies]
+toma.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

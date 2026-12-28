@@ -4,74 +4,13 @@ use std::{
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
-use storage::{OutboxCommand, OutboxState};
-
-async fn contract(store: &dyn OutboxStore, peer: &dyn OutboxStore) -> Result<()> {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let rt = Runtime::new(Count(calls.clone()));
-    let p = pool(&rt, limits());
-    let k = key("org");
-    let state = p.create_sleeping(store, &k, "chat", "v1").await?;
-    for id in ["one", "two"] {
-        assert_eq!(
-            p.stage_event(store, &k, id, id, u64::MAX).await?,
-            OutboxStatus::Pending
-        );
-    }
-    assert_eq!(
-        p.pending_outbox(peer, &k).await?,
-        vec![
-            ("one".to_string(), state.expires_at_ms()),
-            ("two".to_string(), state.expires_at_ms())
-        ]
-    );
-    assert_eq!(
-        p.stage_event(peer, &k, "one", "changed", u64::MAX).await,
-        Err(Error::Conflict)
-    );
-    assert_eq!(p.flush_event(peer, &k, "unknown").await, Err(Error::Denied));
-    let ack = OutboxStatus::Enqueued { revision: 2 };
-    let (left, right) = tokio::join!(
-        p.flush_event(store, &k, "one"),
-        p.flush_event(peer, &k, "one")
-    );
-    assert_eq!(left?, ack);
-    assert_eq!(right?, ack);
-    assert_eq!(p.flush_event(peer, &k, "two").await, Err(Error::Full));
-    assert_eq!(
-        p.withdraw_staged_event(store, &k, "one").await,
-        Err(Error::Conflict)
-    );
-    let queued = peer.load_instance(&k).await?.unwrap();
-    assert_eq!(queued.revision(), 2);
-    assert_eq!(queued.pending_event(), Some(("one", "one")));
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let result = p
-        .deliver_event(store, &k, 2, "one", &Cancellation::default())
-        .await?;
-    assert_eq!(result.report.output?, json!(1));
-    assert_eq!(p.flush_event(peer, &k, "one").await?, ack);
-    assert_eq!(
-        p.flush_event(peer, &k, "two").await?,
-        OutboxStatus::Enqueued { revision: 5 }
-    );
-    assert_eq!(p.outbox_status(store, &k, "one").await?, Some(ack));
-    assert!(p.pending_outbox(store, &k).await?.is_empty());
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        peer.load_instance(&k).await?.unwrap().pending_event(),
-        Some(("two", "two"))
-    );
-    Ok(())
-}
+use storage::OutboxState;
 
 #[tokio::test]
-async fn same_contract_in_memory_and_two_sqlite_connections() -> Result<()> {
-    let mem = MemoryStore::default();
-    contract(&mem, &mem.clone()).await?;
+async fn outbox_across_two_connections() -> Result<()> {
     let dir = tempdir().unwrap();
     let file = dir.path().join("events.db");
-    contract(
+    mailbox::outbox(
         &SqliteStore::open(&file).await?,
         &SqliteStore::open(&file).await?,
     )
@@ -144,6 +83,58 @@ async fn failure_between_inbox_and_receipt_rolls_back_both() -> Result<()> {
         p.flush_event(&reopened, &k, "x").await?,
         OutboxStatus::Enqueued { revision: 2 }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn replay_of_settled_events_does_not_write_either_table() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("replay.db");
+    let store = SqliteStore::open(&file).await?;
+    let runtime = Runtime::new(Echo);
+    let p = pool(&runtime, limits());
+    let k = key("org");
+    p.create_sleeping(&store, &k, "chat", "v1").await?;
+    for id in ["sent", "cancelled", "next"] {
+        p.stage_event(&store, &k, id, "body", u64::MAX).await?;
+    }
+    let ack = p.flush_event(&store, &k, "sent").await?;
+    p.withdraw_staged_event(&store, &k, "cancelled").await?;
+    p.deliver_event(&store, &k, 2, "sent", &Cancellation::default())
+        .await?;
+    let reopened = SqliteStore::open(&file).await?;
+    Connection::open(&file)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_inbox_update BEFORE UPDATE ON toma_instances_v1
+         BEGIN SELECT RAISE(ABORT,'unexpected inbox write'); END;
+         CREATE TRIGGER no_outbox_update BEFORE UPDATE ON toma_outboxes_v1
+         BEGIN SELECT RAISE(ABORT,'unexpected outbox write'); END;",
+        )
+        .unwrap();
+    // Both triggers are live. New work must fail while replay remains read-only.
+    assert_eq!(
+        p.flush_event(&reopened, &k, "next").await,
+        Err(Error::Storage)
+    );
+    assert_eq!(
+        p.withdraw_staged_event(&reopened, &k, "next").await,
+        Err(Error::Storage)
+    );
+    assert_eq!(p.flush_event(&reopened, &k, "sent").await, Ok(ack));
+    assert_eq!(
+        p.flush_event(&reopened, &k, "cancelled").await?,
+        OutboxStatus::Withdrawn
+    );
+    assert_eq!(
+        p.withdraw_staged_event(&reopened, &k, "cancelled").await?,
+        OutboxStatus::Withdrawn
+    );
+    assert_eq!(
+        p.outbox_status(&store, &k, "next").await?,
+        Some(OutboxStatus::Pending)
+    );
+    assert_eq!(store.load_instance(&k).await?.unwrap().revision(), 4);
     Ok(())
 }
 
@@ -247,49 +238,13 @@ async fn expired_and_conflicting_direct_messages_never_override_the_inbox() -> R
 
 #[tokio::test]
 async fn scope_binding_and_revocation_block_transfers_and_inspection() -> Result<()> {
-    let db = MemoryStore::default();
-    let rt = Runtime::new(Echo);
-    let gate = Arc::new(AtomicBool::new(true));
-    let live = gate.clone();
-    let template = AgentTemplate::new(Agent::builder("chat").build()?, "v1", move |_, _| {
-        live.load(Ordering::SeqCst)
-    })?;
-    let p = InstancePool::new(&rt, limits())?.register(template)?;
-    let k = key("org");
-    let s = p.create_sleeping(&db, &k, "chat", "v1").await?;
-    p.stage_event(&db, &k, "a", "one", u64::MAX).await?;
-    for other in [
-        key("else"),
-        InstanceKey::new(Scope::new("org", "a", "conversation")?, k.id())?,
-        InstanceKey::new(Scope::new("org", "user", "new")?, k.id())?,
-        InstanceKey::new(k.scope().clone(), "different")?,
-    ] {
-        p.create_sleeping(&db, &other, "chat", "v1").await?;
-        p.stage_event(&db, &other, "a", "two", u64::MAX).await?;
-        let foreign = OutboxCommand::transfer(&k, &s, "a", Box::new(|_| true))?;
-        assert!(matches!(
-            db.change_outbox(&other, foreign).await,
-            Err(Error::Denied)
-        ));
-        assert_eq!(db.load_instance(&other).await?.unwrap().revision(), 1);
-    }
-    gate.store(false, Ordering::SeqCst);
-    assert_eq!(p.pending_outbox(&db, &k).await, Err(Error::Denied));
-    assert_eq!(
-        p.stage_event(&db, &k, "b", "two", u64::MAX).await,
-        Err(Error::Denied)
-    );
-    assert_eq!(p.flush_event(&db, &k, "a").await, Err(Error::Denied));
-    assert_eq!(
-        p.withdraw_staged_event(&db, &k, "a").await,
-        Err(Error::Denied)
-    );
-    gate.store(true, Ordering::SeqCst);
-    assert_eq!(
-        p.flush_event(&db, &k, "a").await?,
-        OutboxStatus::Enqueued { revision: 2 }
-    );
-    Ok(())
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("scope.db");
+    mailbox::isolate(
+        &SqliteStore::open(&path).await?,
+        &SqliteStore::open(&path).await?,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -430,33 +385,75 @@ async fn closing_an_instance_never_reopens_or_executes_a_staged_message() -> Res
 async fn revocation_after_the_runtime_read_is_checked_again_in_the_transaction() -> Result<()> {
     let dir = tempdir().unwrap();
     let db = SqliteStore::open(dir.path().join("auth.db")).await?;
+    mailbox::revoke_in_transaction(&db).await
+}
+
+#[tokio::test]
+async fn lost_replies_never_duplicate_or_replace_an_event() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("lost.db");
+    {
+        let first = SqliteStore::open(&file).await?;
+        let peer = SqliteStore::open(&file).await?;
+        mailbox::lost_reply(&first, &peer).await?;
+    }
+    let reopened = SqliteStore::open(&file).await?;
     let k = key("org");
     let runtime = Runtime::new(Echo);
-    let original = pool(&runtime, limits());
-    original.create_sleeping(&db, &k, "chat", "v1").await?;
-    original
-        .stage_event(&db, &k, "staged", "pending", u64::MAX)
+    let p = pool(&runtime, limits());
+    assert_eq!(
+        p.flush_event(&reopened, &k, "one").await?,
+        OutboxStatus::Enqueued { revision: 2 }
+    );
+    assert_eq!(
+        reopened.load_instance(&k).await?.unwrap().pending_event(),
+        Some(("two", "next"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_transfer_preserves_both_snapshots() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("full.db");
+    mailbox::failed_transfer_is_atomic(
+        &SqliteStore::open(&file).await?,
+        &SqliteStore::open(&file).await?,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn impossible_admission_receipts_are_never_returned_or_rewritten() -> Result<()> {
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("receipts.db");
+    let store = SqliteStore::open(&file).await?;
+    let rt = Runtime::new(Echo);
+    let p = pool(&rt, limits());
+    let k = key("org");
+    p.create_sleeping(&store, &k, "chat", "v1").await?;
+    p.wake(&store, &k, 1, "direct turn", &Cancellation::default())
         .await?;
-    // Grant only the initial authorization. A check solely after commit
-    // would hide the receipt but leave the event queued.
-    for operation in ["stage", "flush", "withdraw"] {
-        let first = AtomicBool::new(true);
-        let template = AgentTemplate::new(Agent::builder("chat").build()?, "v1", move |_, _| {
-            first.swap(false, Ordering::SeqCst)
-        })?;
-        let pool = InstancePool::new(&runtime, limits())?.register(template)?;
-        let outcome = match operation {
-            "stage" => pool.stage_event(&db, &k, "second", "new", u64::MAX).await,
-            "flush" => pool.flush_event(&db, &k, "staged").await,
-            _ => pool.withdraw_staged_event(&db, &k, "staged").await,
-        };
-        assert_eq!(outcome, Err(Error::Denied));
-        assert_eq!(original.outbox_status(&db, &k, "second").await?, None);
-        assert_eq!(
-            original.outbox_status(&db, &k, "staged").await?,
-            Some(OutboxStatus::Pending)
-        );
-        assert_eq!(db.load_instance(&k).await?.unwrap().revision(), 1);
+    p.stage_event(&store, &k, "x", "input", u64::MAX).await?;
+    assert_eq!(
+        p.flush_event(&store, &k, "x").await?,
+        OutboxStatus::Enqueued { revision: 4 }
+    );
+    let original = store.load_outbox(&k).await?.unwrap().encode()?;
+    let mut doc: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    let db = Connection::open(&file).unwrap();
+    for forged in [2, 3] {
+        doc["entries"][0]["status"]["Enqueued"]["revision"] = json!(forged);
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        db.execute("UPDATE toma_outboxes_v1 SET checkpoint=?1", [&bytes])
+            .unwrap();
+        assert_eq!(p.outbox_status(&store, &k, "x").await, Err(Error::Storage));
+        assert_eq!(p.flush_event(&store, &k, "x").await, Err(Error::Storage));
+        let saved: Vec<u8> = db
+            .query_row("SELECT checkpoint FROM toma_outboxes_v1", [], |r| r.get(0))
+            .unwrap();
+        assert!(saved == bytes);
+        assert_eq!(store.load_instance(&k).await?.unwrap().revision(), 4);
     }
     Ok(())
 }

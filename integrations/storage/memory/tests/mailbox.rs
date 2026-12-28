@@ -1,0 +1,39 @@
+#[path = "../../../../tests/compatibility/mailbox.rs"]
+mod mailbox;
+
+use toma::Result;
+use toma_storage_memory::MemoryStore;
+
+#[tokio::test]
+async fn stable_ids_backpressure_and_terminal_receipts() {
+    mailbox::inbox(&MemoryStore::default()).await;
+}
+
+#[tokio::test]
+async fn outbox_across_two_handles() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::outbox(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn scope_binding_and_revocation_block_transfers_and_inspection() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::isolate(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn revocation_is_checked_inside_the_lock() -> Result<()> {
+    mailbox::revoke_in_transaction(&MemoryStore::default()).await
+}
+
+#[tokio::test]
+async fn lost_replies_never_duplicate_or_replace_an_event() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::lost_reply(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn oversized_transfer_preserves_both_snapshots() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::failed_transfer_is_atomic(&db, &db.clone()).await
+}

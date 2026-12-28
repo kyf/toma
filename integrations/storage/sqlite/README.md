@@ -18,7 +18,7 @@ InstanceIndex 复用实例主键的二进制顺序。按租户、主体和会话
 
 toma_outboxes_v1 使用完整实例键关联已存在的长期实例。格式 1 每条记录保存接收模板、修订号、稳定的事件 ID、绝对入队期限、状态和待发正文。每次暂存或从待发转为终态时递增修订号。读取会检查条数、重复 ID、回执修订号、正文与状态的一致性。发件快照上限 1 MiB，每个待发项额外保留 64 字节给终态回执，最多 1024 个 ID。
 
-投递使用 BEGIN IMMEDIATE 锁定当前写事务，先获取受权实例和发件记录，再核对目标与权限。实例入队与发件回执同事务写入，失败则一起回滚。旧版读写方不了解发件表，启用前升级全部写入方。宿主保护本地文件与备份，禁止回退旧库恢复可用容量。运行 `cargo test --locked -p toma-storage-sqlite --test instances outbox::` 验证[故障回滚和重开](tests/instances/outbox.rs)。参见[离线发件示例](../../../examples/event-outbox/README.md)。
+投递使用 BEGIN IMMEDIATE 锁定当前写事务，先获取受权实例和发件记录，再核对目标与权限。实例入队与发件回执同事务写入，失败则一起回滚。已结算事件的重投仍取得事务锁并核验权限。若发件箱修订号没有变化，将直接交付原结果，不更新两张表。比对实例时按收件顺序检查所有已知入队修订号，遇到不可能的组合返回 Storage，并保留原记录。详见[公共契约](../../../tests/compatibility/README.md)。旧版读写方不了解发件表，启用前升级全部写入方。宿主保护本地文件与备份，禁止回退旧库恢复可用容量。运行 `cargo test --locked -p toma-storage-sqlite --test instances outbox::` 验证[故障回滚和重开](tests/instances/outbox.rs)。参见[离线发件示例](../../../examples/event-outbox/README.md)。
 
 ## 模型预算记录
 

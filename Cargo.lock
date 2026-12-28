@@ -2447,6 +2447,7 @@ dependencies = [
  "async-trait",
  "serde_json",
  "tokio",
+ "toma",
  "toma-core",
  "toma-memory",
  "toma-storage",

@@ -143,20 +143,29 @@ fn now_ms() -> Result<u64> {
 
 impl OutboxState {
     pub fn belongs_to(&self, key: &InstanceKey, recipient: &InstanceState) -> Result<bool> {
-        Ok(recipient.belongs_to(key)?
-            && self.0.key == key.encoded()?
-            && self.0.template.name == recipient.name()
-            && self.0.template.version == recipient.version()
-            && self.0.entries.iter().all(|entry| {
-                entry.expires_at_ms <= recipient.expires_at_ms()
-                    && match entry.status {
-                        OutboxStatus::Enqueued { revision } => {
-                            revision <= recipient.revision()
-                                && recipient.delivery_status(&entry.id).is_some()
-                        }
-                        _ => true,
-                    }
-            }))
+        if !recipient.belongs_to(key)?
+            || self.0.key != key.encoded()?
+            || self.0.template.name != recipient.name()
+            || self.0.template.version != recipient.version()
+        {
+            return Ok(false);
+        }
+        let mut admissions = std::collections::HashMap::new();
+        for entry in &self.0.entries {
+            if entry.expires_at_ms > recipient.expires_at_ms() {
+                return Ok(false);
+            }
+            if let OutboxStatus::Enqueued { revision } = entry.status {
+                admissions.insert(entry.id.as_str(), revision);
+            }
+        }
+        Ok(recipient.matches_admissions(admissions))
+    }
+
+    /// Revision of the entire ledger, distinct from an inbox admission receipt.
+    /// Every mutation increments it. A terminal replay leaves it unchanged.
+    pub fn revision(&self) -> u64 {
+        self.0.revision
     }
 
     pub fn status(&self, id: &str) -> Option<OutboxStatus> {
@@ -326,7 +335,9 @@ impl OutboxState {
 }
 
 /// Implementations must persist the two outputs of advance in one transaction
-/// or neither. Never route across stores, even if the instance keys match.
+/// or neither. Check authorization even on replay. When the ledger revision
+/// is unchanged, return the existing receipt without rewriting either record.
+/// Never route across stores, even if the instance keys match.
 #[async_trait]
 pub trait OutboxStore: InstanceStore {
     async fn load_outbox(&self, key: &InstanceKey) -> Result<Option<OutboxState>>;

@@ -196,17 +196,22 @@ impl Record {
             && review.event_id.as_deref() == event_id
     }
 
-    fn valid_inbox(&self) -> bool {
+    // Remove enqueue transitions and an optional close directly from Processing.
+    // Revision one is creation. Every finished turn then accounts for two steps.
+    fn turn_revision(&self) -> Option<u64> {
         let count = self.receipts.len() + usize::from(self.pending.is_some());
-        if count > MAX_EVENT_IDS || !self.valid_review() {
-            return false;
+        if count > MAX_EVENT_IDS {
+            return None;
         }
-        // Remove the extra enqueue transitions and any closure directly from Processing.
         let extra = count as u64 + u64::from(self.interruption.is_some());
-        let Some(base) = self.revision.checked_sub(extra) else {
+        self.revision.checked_sub(extra).filter(|&n| n > 0)
+    }
+
+    fn valid_inbox(&self) -> bool {
+        let Some(base) = self.turn_revision() else {
             return false;
         };
-        if base == 0
+        if !self.valid_review()
             || base.is_multiple_of(2)
                 != matches!(
                     self.phase,
@@ -328,6 +333,53 @@ impl InstanceState {
     }
     pub fn belongs_to(&self, key: &InstanceKey) -> Result<bool> {
         Ok(self.0.key == key.encoded()?)
+    }
+
+    /// Verify all known admission revisions together in inbox order. Direct
+    /// turns leave no event ID and direct enqueues need no outbox record.
+    pub(crate) fn matches_admissions(
+        &self,
+        mut admissions: std::collections::HashMap<&str, u64>,
+    ) -> bool {
+        if admissions.is_empty() {
+            return true;
+        }
+        let Some(base) = self.0.turn_revision() else {
+            return false;
+        };
+        let finished = (base - 1) / 2;
+        let settled = |status| matches!(status, DeliveryStatus::Completed | DeliveryStatus::Failed);
+        let events = self.0.receipts.iter().filter(|r| settled(r.status)).count() as u64;
+        let Some(direct) = finished.checked_sub(events) else {
+            return false;
+        };
+        let receipts = self
+            .0
+            .receipts
+            .iter()
+            .map(|r| (r.id.as_str(), settled(r.status)));
+        let pending = self.0.pending.iter().map(|p| (p.id.as_str(), false));
+        let mut prior = 0;
+        for (index, (id, done)) in receipts.chain(pending).enumerate() {
+            let Some(at) = admissions.remove(id) else {
+                continue;
+            };
+            // Create + enqueue, plus enqueue/claim/park for each earlier event.
+            // All other increments before admission must be pairs of direct turns.
+            let Some(extra) = at.checked_sub(2 + 3 * index as u64) else {
+                return false;
+            };
+            let before = extra / 2;
+            if !extra.is_multiple_of(2)
+                || before < prior
+                || before > direct
+                || (!done && before != direct)
+            {
+                return false;
+            }
+            prior = before;
+        }
+        admissions.is_empty()
     }
 
     /// Check that taking the slot changed only the phase and revision.
