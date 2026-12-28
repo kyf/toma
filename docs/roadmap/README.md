@@ -40,7 +40,7 @@
 - [x] 固定版本模板、独立的内存会话、临时实例、子实例权限收缩与租户名额回收。
 - [x] [长期实例](../../examples/sleeping-instance/README.md)按轮次休眠和唤醒，重开 SQLite 验证模板版本、身份、历史、并发独占、有效期与剩余步骤。
 - [x] [持久收件](../../integrations/storage/sqlite/tests/instances/inbox.rs)绑定固定实例、事件 ID 和修订号。内存与 SQLite 均验证重复投递、失败回执与关闭撤回，SQLite 重开后验证竞争和处理中断。
-- [x] [受权分页查询](../../integrations/storage/sqlite/tests/instances/discovery.rs)按租户、主体、会话发现排队事件，重启后无须预存实例与事件 ID。发现不取得执行资格。
+- [x] [受权分页查询](../../tests/compatibility/discovery.rs)按租户、主体、会话发现收发事件，重启后无须预存实例与事件 ID。两种后端验证跨句柄翻页、游标隔离、读取期间撤权与并发入队。发现不取得执行资格。
 - [x] [宿主触发的单批事件处理](../../examples/event-batch/README.md)限制扫描量与并发，逐项确认结果。取消时等待已开始的任务结束，保留未领取事件。
 - [x] [固定版本声明式模板](../../integrations/storage/sqlite/tests/templates.rs)持久化。SDK 与 TOML 复用规范化定义，恢复需重新验收定义和子模板清单，并绑定当前宿主授权。
 - [x] [默认 ToolLoop 的动作检查点](../architecture/tool-loop.md)在模型回复、工具结果和最终验收后提交，验证重启、竞争、撤权、过期、预算不扩大和不重放未确认动作。

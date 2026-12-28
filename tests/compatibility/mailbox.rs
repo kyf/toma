@@ -478,3 +478,6 @@ pub async fn failed_transfer_is_atomic(db: &dyn OutboxStore, peer: &dyn OutboxSt
     );
     Ok(())
 }
+
+#[path = "discovery.rs"]
+pub mod discovery;

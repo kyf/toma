@@ -37,3 +37,20 @@ async fn oversized_transfer_preserves_both_snapshots() -> Result<()> {
     let db = MemoryStore::default();
     mailbox::failed_transfer_is_atomic(&db, &db.clone()).await
 }
+
+#[tokio::test]
+async fn bounded_pages_can_be_empty_after_filtering() {
+    mailbox::discovery::filtered(&MemoryStore::default()).await;
+}
+
+#[tokio::test]
+async fn discoveries_across_handles() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::discovery::changes(&db, &db.clone()).await
+}
+
+#[tokio::test]
+async fn outbox_access_across_handles() -> Result<()> {
+    let db = MemoryStore::default();
+    mailbox::discovery::access(&db, &db.clone()).await
+}

@@ -33,8 +33,20 @@ cargo test --locked -p toma-storage-sqlite --test instances
 
 [入队修订验证](../../crates/toma-storage/tests/admission.rs)枚举直接唤醒与收件执行的先后顺序，按实际可达的状态检查回执组合。SQLite 还使用临时库触发器验证两个写入之间出错时一起回滚，以及重复读取已结算回执无需更新记录。跨进程重开和故障注入见[专项用例](../../integrations/storage/sqlite/tests/instances/outbox.rs)。
 
+## 授权分页发现
+
+[发现用例](discovery.rs)由 mailbox 模块引入，执行上述两条后端命令即可。测试适配器统计实例快照和发件箱的实际读取次数，发现路径若试图写入则测试失败。
+
+| 验收入口 | 可观察结果 |
+| --- | --- |
+| filtered | 限额按扫描过的实例计。无权、过期、休眠、处理中和已关闭的实例不会出现在事件列表中，空页仍能继续 |
+| changes | 收发两端均可换句柄翻页。作用域改变时拒绝游标，不读取快照。游标之后新增的实例出现在后续页，之前新增的需从头扫描 |
+| access | 撤权后不读取发件箱。读取期间撤权也不交付结果或暴露发件箱错误。并发入队后能读到下一个待发 ID |
+
+[SQLite 重开](../../integrations/storage/sqlite/tests/instances/discovery.rs)另验已撤权实例的异常发件箱不影响后续页的受权实例，授权恢复后损坏数据报错并保留原值。
+
 ## 接入后端
 
 在适配器的 `tests/contract.rs` 中包含此模块。每个用例使用全新的测试库或独立命名空间，传入访问同一份空存储的两个句柄。示例见[内存](../../integrations/storage/memory/tests/contract.rs)和 [SQLite](../../integrations/storage/sqlite/tests/contract.rs)。持久化后端还需单独测试重开读取、异常中断、损坏记录和未来格式，不能用模拟成功代替真实数据库结果。
 
-当前公共入口覆盖单次写入与实例收发消息。工作流、分页发现、模板和预算等其他契约仍按各模块单独验证。其他兼容性要求见[开发标准](../../docs/development/README.md)。
+当前公共入口覆盖单次写入、实例收发消息与分页发现。工作流、模板和预算等其他契约仍按各模块单独验证。其他兼容性要求见[开发标准](../../docs/development/README.md)。
