@@ -13,6 +13,17 @@ use std::{
     time::Duration,
 };
 
+use tokio::time::Instant;
+
+pub const MAILBOX_PATH: &str = "/toma.v1.Mailbox/Request";
+const MAX_MAILBOX_WAIT: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy)]
+enum Rpc {
+    Run,
+    Mailbox,
+}
+
 pub const RUN_PATH: &str = "/toma.v1.Agent/Run";
 const MAX_MESSAGE: usize = 64 * 1024;
 const PREFIX: usize = 5;
@@ -40,6 +51,25 @@ pub struct RunResponse {
     pub output_json: Vec<u8>,
     #[prost(uint32, tag = "2")]
     pub steps: u32,
+}
+
+#[derive(Clone, PartialEq, Message, Serialize)]
+pub struct MailboxRequest {
+    #[prost(string, tag = "1")]
+    pub mailbox: String,
+    #[prost(string, tag = "2")]
+    pub body: String,
+}
+
+#[derive(Clone, PartialEq, Message, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailboxReply {
+    #[prost(uint64, tag = "1")]
+    pub request_id: u64,
+    #[prost(uint64, tag = "2")]
+    pub reply_id: u64,
+    #[prost(string, tag = "3")]
+    pub body: String,
 }
 
 #[derive(Deserialize)]
@@ -84,8 +114,8 @@ fn timeout(value: &str) -> Result<Duration, u16> {
     }
 }
 
-fn metadata<B>(request: &Request<B>) -> Result<(Option<Duration>, Option<usize>), u16> {
-    if request.uri().path() != RUN_PATH || request.uri().query().is_some() {
+fn metadata<B>(request: &Request<B>, path: &str) -> Result<(Option<Duration>, Option<usize>), u16> {
+    if request.uri().path() != path || request.uri().query().is_some() {
         return Err(UNIMPLEMENTED);
     }
     let h = request.headers();
@@ -114,7 +144,11 @@ fn metadata<B>(request: &Request<B>) -> Result<(Option<Duration>, Option<usize>)
     Ok((deadline, length))
 }
 
-async fn decode<B: Body<Data = Bytes>>(body: B, length: Option<usize>) -> Result<Bytes, u16> {
+async fn decode<B: Body<Data = Bytes>>(
+    body: B,
+    length: Option<usize>,
+    rpc: Rpc,
+) -> Result<Bytes, u16> {
     let mut body = std::pin::pin!(body);
     let mut wire = Vec::new();
     let mut frames = 0;
@@ -145,13 +179,30 @@ async fn decode<B: Body<Data = Bytes>>(body: B, length: Option<usize>) -> Result
     if wire.len() != PREFIX + size {
         return Err(INVALID_ARGUMENT);
     }
-    let message = RunRequest::decode(&wire[PREFIX..]).map_err(|_| INVALID_ARGUMENT)?;
-    // Both fields are required, nonempty strings. Prost drops unknown and
-    // duplicate singular fields, so a size change indicates noncanonical input.
-    if message.encoded_len() != size || message.agent.is_empty() || message.input.is_empty() {
-        return Err(INVALID_ARGUMENT);
+    let payload = &wire[PREFIX..];
+    // Both messages require two nonempty fields. Unknown or repeated fields
+    // and nonminimal varints increase wire size over canonical re-encoding.
+    let json = match rpc {
+        Rpc::Run => {
+            let message = RunRequest::decode(payload).map_err(|_| INVALID_ARGUMENT)?;
+            if message.encoded_len() != size || message.agent.is_empty() || message.input.is_empty()
+            {
+                return Err(INVALID_ARGUMENT);
+            }
+            serde_json::to_vec(&message)
+        }
+        Rpc::Mailbox => {
+            let message = MailboxRequest::decode(payload).map_err(|_| INVALID_ARGUMENT)?;
+            if message.encoded_len() != size
+                || message.mailbox.is_empty()
+                || message.body.is_empty()
+            {
+                return Err(INVALID_ARGUMENT);
+            }
+            serde_json::to_vec(&message)
+        }
     }
-    let json = serde_json::to_vec(&message).map_err(|_| INTERNAL)?;
+    .map_err(|_| INTERNAL)?;
     if json.len() > MAX_MESSAGE {
         return Err(RESOURCE_EXHAUSTED);
     }
@@ -188,7 +239,7 @@ fn translate(status: StatusCode) -> u16 {
     }
 }
 
-async fn encode(response: Response<Full<Bytes>>) -> Result<Response<ResponseBody>, u16> {
+async fn encode(response: Response<Full<Bytes>>, rpc: Rpc) -> Result<Response<ResponseBody>, u16> {
     if response.status() != StatusCode::OK {
         return Err(translate(response.status()));
     }
@@ -201,18 +252,36 @@ async fn encode(response: Response<Full<Bytes>>) -> Result<Response<ResponseBody
     if data.len() > 1024 * 1024 {
         return Err(RESOURCE_EXHAUSTED);
     }
-    let output: Output = serde_json::from_slice(&data).map_err(|_| INTERNAL)?;
-    let response = RunResponse {
-        output_json: serde_json::to_vec(&output.output).map_err(|_| INTERNAL)?,
-        steps: output.steps,
+    let wire = match rpc {
+        Rpc::Run => {
+            let output: Output = serde_json::from_slice(&data).map_err(|_| INTERNAL)?;
+            frame(RunResponse {
+                output_json: serde_json::to_vec(&output.output).map_err(|_| INTERNAL)?,
+                steps: output.steps,
+            })?
+        }
+        Rpc::Mailbox => {
+            let message: MailboxReply = serde_json::from_slice(&data).map_err(|_| INTERNAL)?;
+            if message.request_id == 0 || message.reply_id <= message.request_id {
+                return Err(INTERNAL);
+            }
+            if message.body.len() > MAX_MESSAGE {
+                return Err(RESOURCE_EXHAUSTED);
+            }
+            frame(message)?
+        }
     };
+    let mut result = reply(0, wire);
+    *result.extensions_mut() = parts.extensions;
+    Ok(result)
+}
+
+fn frame(response: impl Message) -> Result<Bytes, u16> {
     let mut wire = BytesMut::with_capacity(PREFIX + response.encoded_len());
     wire.put_u8(0);
     wire.put_u32(response.encoded_len() as u32);
     response.encode(&mut wire).map_err(|_| INTERNAL)?;
-    let mut result = reply(0, wire.freeze());
-    *result.extensions_mut() = parts.extensions;
-    Ok(result)
+    Ok(wire.freeze())
 }
 
 /// Mount only on the authenticated host's HTTP/2 service. Use a shared
@@ -226,6 +295,35 @@ where
     B: Body<Data = Bytes> + Send + 'static,
     F: Future<Output = Response<Full<Bytes>>>,
 {
+    unary(request, Rpc::Run, |req, _| dispatch(req)).await
+}
+
+/// Mount only on MAILBOX_PATH. Forward the absolute deadline to
+/// Server::handle_mailbox. Drop the future if the HTTP/2 stream is reset.
+pub async fn mailbox<B, F>(
+    request: Request<B>,
+    dispatch: impl FnOnce(Request<RequestBody>, Instant) -> F,
+) -> Response<ResponseBody>
+where
+    B: Body<Data = Bytes> + Send + 'static,
+    F: Future<Output = Response<Full<Bytes>>>,
+{
+    unary(request, Rpc::Mailbox, |req, deadline| {
+        dispatch(req, deadline.unwrap_or_else(Instant::now))
+    })
+    .await
+}
+
+async fn unary<B, F>(
+    request: Request<B>,
+    rpc: Rpc,
+    dispatch: impl FnOnce(Request<RequestBody>, Option<Instant>) -> F,
+) -> Response<ResponseBody>
+where
+    B: Body<Data = Bytes> + Send + 'static,
+    F: Future<Output = Response<Full<Bytes>>>,
+{
+    let start = Instant::now();
     if request.method() != Method::POST
         || request.version() != Version::HTTP_2
         || !matches!(
@@ -238,9 +336,25 @@ where
         *response.version_mut() = request.version();
         return response;
     }
-    let (deadline, length) = match metadata(&request) {
+    let (path, endpoint) = match rpc {
+        Rpc::Run => (RUN_PATH, "/v1/runs"),
+        Rpc::Mailbox => (MAILBOX_PATH, "/v1/mailbox/request"),
+    };
+    let (limit, length) = match metadata(&request, path) {
         Ok(value) => value,
         Err(code) => return failure(code),
+    };
+    let limit = match rpc {
+        Rpc::Run => limit,
+        Rpc::Mailbox => Some(limit.unwrap_or(MAX_MAILBOX_WAIT).min(MAX_MAILBOX_WAIT)),
+    };
+    let deadline = match limit {
+        Some(duration) => match start.checked_add(duration) {
+            Some(at) if at > Instant::now() => Some(at),
+            Some(_) => return failure(DEADLINE_EXCEEDED),
+            None => return failure(INVALID_ARGUMENT),
+        },
+        None => None,
     };
     let (parts, body) = request.into_parts();
     // Poll the body only from inside the handler's credential and quota checks.
@@ -248,7 +362,7 @@ where
     let rejected = Arc::new(OnceLock::new());
     let reason = rejected.clone();
     let input = StreamBody::new(stream::once(async move {
-        decode(body, length)
+        decode(body, length, rpc)
             .await
             .map(Frame::data)
             .inspect_err(|code| {
@@ -256,10 +370,10 @@ where
             })
     }))
     .boxed_unsync();
-    let mut req = Request::post("/v1/runs")
+    let mut req = Request::post(endpoint)
         .header(header::CONTENT_TYPE, "application/json")
         .body(input)
-        .expect("constant run request");
+        .expect("constant adapter path");
     // Preserve repeated credentials so the original handler can reject ambiguity.
     for name in ["authorization", "traceparent"] {
         for value in parts.headers.get_all(name) {
@@ -267,17 +381,17 @@ where
         }
     }
     let work = async move {
-        let response = dispatch(req).await;
+        let response = dispatch(req, deadline).await;
         if let Some(&code) = rejected.get() {
             return failure(code);
         }
-        encode(response).await.unwrap_or_else(failure)
+        encode(response, rpc).await.unwrap_or_else(failure)
     };
     match deadline {
-        Some(limit) if limit.is_zero() => failure(DEADLINE_EXCEEDED),
-        Some(limit) => tokio::time::timeout(limit, work)
-            .await
-            .unwrap_or_else(|_| failure(DEADLINE_EXCEEDED)),
+        Some(at) => match tokio::time::timeout_at(at, work).await {
+            Ok(response) if Instant::now() < at => response,
+            _ => failure(DEADLINE_EXCEEDED),
+        },
         None => work.await,
     }
 }

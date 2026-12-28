@@ -15,3 +15,18 @@ message RunResponse {
   bytes output_json = 1; // One serialized JSON value.
   uint32 steps = 2;
 }
+
+service Mailbox {
+  rpc Request(MailboxRequest) returns (MailboxReply);
+}
+
+message MailboxRequest {
+  string mailbox = 1; // A host export alias. Neither endpoint is client-selected.
+  string body = 2;
+}
+
+message MailboxReply {
+  uint64 request_id = 1; // Router-assigned. Never use as a durable operation ID.
+  uint64 reply_id = 2;
+  string body = 3;
+}
