@@ -106,6 +106,23 @@ impl<T: WriteTool> WriteRun<'_, T> {
         Ok(state)
     }
 
+    // A successful transport response alone does not confirm this transition.
+    // Never retry on a receipt mismatch. The transaction may already be durable.
+    async fn commit(
+        &self,
+        key: &RunKey,
+        current: Option<&RunState>,
+        change: Transition,
+    ) -> Result<RunState> {
+        let revision = current.map_or(0, RunState::revision);
+        let expected = RunState::advance(key, current, revision, change.clone())?;
+        let saved = self.store.commit(key, revision, change).await?;
+        if saved != expected {
+            return Err(Error::Storage);
+        }
+        Ok(saved)
+    }
+
     /// Submit immutable, typed arguments. Use a stable host-selected operation ID.
     /// The deadline is Unix time in milliseconds. No external operation is issued here.
     pub async fn submit(
@@ -130,7 +147,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
         if expired(&intent)? {
             return Err(Error::Denied);
         }
-        self.store.commit(key, 0, Transition::Submit(intent)).await
+        self.commit(key, None, Transition::Submit(intent)).await
     }
 
     /// Consume the exact host-reviewed snapshot. The callback checks the authenticated
@@ -151,7 +168,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
             return Err(Error::Denied);
         }
         let state = self.load(key).await?;
-        if reviewed.revision() != state.revision() || reviewed.intent() != state.intent() {
+        if reviewed != &state {
             return Err(Error::Conflict);
         }
         if state.phase() != RunPhase::WaitingApproval {
@@ -170,7 +187,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
                 ApprovalDecision::Reject => Transition::Reject { actor },
             }
         };
-        self.store.commit(key, state.revision(), change).await
+        self.commit(key, Some(&state), change).await
     }
 
     /// Withdraw a pending or approved operation before its reservation. A cancellation
@@ -180,12 +197,10 @@ impl<T: WriteTool> WriteRun<'_, T> {
             return Err(Error::Denied);
         }
         let state = self.load(key).await?;
-        if reviewed.revision() != state.revision() || reviewed.intent() != state.intent() {
+        if reviewed != &state {
             return Err(Error::Conflict);
         }
-        self.store
-            .commit(key, state.revision(), Transition::Cancel)
-            .await
+        self.commit(key, Some(&state), Transition::Cancel).await
     }
 
     /// A pending write is never replayed, even on cancellation, timeout or missing receipt.
@@ -227,10 +242,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
             RunPhase::WaitingApproval | RunPhase::Approved
         ) && expired(state.intent())?
         {
-            return self
-                .store
-                .commit(key, state.revision(), Transition::Expire)
-                .await;
+            return self.commit(key, Some(&state), Transition::Expire).await;
         }
         let operation_id = key.operation_id(&state.intent().call)?;
         let context = WriteContext {
@@ -247,19 +259,11 @@ impl<T: WriteTool> WriteRun<'_, T> {
             Ok(())
         };
         ready()?;
-        let (revision, receipt) = match state.phase() {
+        let (reserved, receipt) = match state.phase() {
             RunPhase::Approved => {
                 let reserved = self
-                    .store
-                    .commit(key, state.revision(), Transition::ReserveWrite)
+                    .commit(key, Some(&state), Transition::ReserveWrite)
                     .await?;
-                if !reserved.belongs_to(key)?
-                    || reserved.phase() != RunPhase::Reconciling
-                    || reserved.intent() != state.intent()
-                    || reserved.actor() != state.actor()
-                {
-                    return Err(Error::Storage);
-                }
                 // Recheck after the storage await. Any uncertainty leaves the fence in place.
                 let input = self.authorize(key, reserved.intent())?;
                 check()?;
@@ -267,7 +271,7 @@ impl<T: WriteTool> WriteRun<'_, T> {
                     return Err(Error::Denied);
                 }
                 ready()?;
-                (reserved.revision(), self.tool.write(context, input).await?)
+                (reserved, self.tool.write(context, input).await?)
             }
             RunPhase::Reconciling => {
                 check()?;
@@ -275,12 +279,16 @@ impl<T: WriteTool> WriteRun<'_, T> {
                 let Some(receipt) = self.tool.lookup(context, input).await? else {
                     return Ok(state);
                 };
-                (state.revision(), receipt)
+                (state, receipt)
             }
             _ => return Ok(state),
         };
-        self.store
-            .commit(key, revision, Transition::Complete { receipt })
-            .await
+        let saved = self
+            .commit(key, Some(&reserved), Transition::Complete { receipt })
+            .await?;
+        self.authorize(key, saved.intent())?;
+        check()?;
+        ready()?;
+        Ok(saved)
     }
 }
