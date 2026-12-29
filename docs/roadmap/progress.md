@@ -513,6 +513,12 @@
 - [业务验收](../../examples/business-acceptance/README.md)使用合成业务输入和 Responses 协议样本。销售和教育可单独执行。完整模式还要求编程 Agent 的工件在隔离的 MCP 进程中完成限定补丁、编译和测试，随后按版本复核交付。保留显式真实模型入口。本轮没有使用真实客户、外部模型凭证、第三方 MCP 服务或生产部署。
 - [首轮完整通过的 CI](https://github.com/kyf/toma/actions/runs/52433883094)记录 616 项 Rust 测试、容器内 Python 和 Node.js 探针、三个业务场景、六个离线基线样本和跨语言通信。后续增加查证与交付撤权、批次取消与自定义策略测试，最新结果见 PR。
 
+## 2026-12-29 · 模型接入地址与方舟方案
+
+- [5 个联网适配器](../../integrations/providers/README.md)支持按实例绑定 API 前缀。默认地址保持原样，HTTP 限回环。OpenAI 示例和真实模型业务验收可显式加载环境配置，固定样本路径不读取模型环境变量。
+- [方舟方案](../guides/volcengine-ark.md)记录北京区的协议选择、接入点标识、配置和验证边界。[探针](../../integrations/providers/openai/examples/ark.rs)独立使用方舟凭据，需要显式选择真实请求。
+- 本地离线子工作区的相关 6 个包通过 34 项测试、Clippy 和严格 Rustdoc。回环网关验证普通及流式请求、凭据隔离、重定向拒绝。另用本机服务执行两个 OpenAI 示例并检查异常配置，未调用外部模型。完整本地脚本因缺少 prost 停止，工作区和容器结果以本次 PR 的 CI 为准。
+
 ## 交接后的验收
 
 由业务方按[交接指南](../../examples/business-acceptance/README.md)验证授权模型、目标平台和业务系统。分别记录真实用量、授权范围、版本以及故障恢复证据。第三方服务联调、真实项目验证和许可证选择仍保留在[未决清单](questions.md)。PostgreSQL 独立连接事务、跨主机协作和正式发布见[路线图](README.md)。

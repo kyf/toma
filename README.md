@@ -46,7 +46,7 @@ async fn main() -> Result<()> {
 }
 ```
 
-Echo 只回显输入。换成真实提供者时，宿主保管凭证。工具需要先在 Runtime 注册，再通过 Agent 的白名单选择。运行中的同名工具无法偷偷替换隔离方式。
+Echo 只回显输入。换成真实提供者时，宿主保管凭证。5 个联网适配器均可按实例[设置 Base URL](integrations/providers/README.md)，另有[火山方舟接入方案](docs/guides/volcengine-ark.md)。工具需要先在 Runtime 注册，再通过 Agent 的白名单选择。运行中的同名工具无法偷偷替换隔离方式。
 
 | 入口 | 现在可以验证 | 当前限制 |
 | --- | --- | --- |

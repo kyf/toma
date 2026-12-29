@@ -30,7 +30,7 @@ bash scripts/check-container.sh
 
 ## 换用真实模型
 
-以下操作需要已授权的 API 账户，会发送固定测试问题、合成查询结果、课程材料和算术代码，并可能计费。请通过安全的环境变量注入方式配置 OPENAI_API_KEY 和 OPENAI_MODEL。避免把密钥写入 TOML、命令历史、仓库或 CI 日志。选用支持 Responses 文本、函数及流式输出且无需回传推理项的模型。
+以下操作需要已授权的 API 账户，会发送固定测试问题、合成查询结果、课程材料和算术代码，并可能计费。请通过安全的环境变量注入方式配置 OPENAI_API_KEY 和 OPENAI_MODEL。使用兼容服务时可同时设置 `OPENAI_BASE_URL`，例如 `https://gateway.example/api/v3`。两个命令均会把该服务配套的密钥和测试数据发到此前缀下的 `/responses`。默认离线验收不读取这三个变量。[火山方舟](../../docs/guides/volcengine-ark.md)的独立文本示例只读取方舟变量，没有工具与流式验收。避免把密钥写入 TOML、命令历史、仓库或 CI 日志。选用支持 Responses 文本、函数及流式输出且无需回传推理项的模型。
 
 ```bash
 cargo run --locked -p toma-openai --example responses -- --live

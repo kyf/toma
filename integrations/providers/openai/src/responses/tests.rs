@@ -5,6 +5,44 @@ use std::sync::{
 };
 use toma::{Action, Agent, DynTool, Runtime, Scope, ToolSpec};
 
+#[test]
+fn ark_prefix_changes_only_the_destination() -> Result<()> {
+    let build = |provider: &Responses| {
+        provider
+            .request(
+                ModelRequest {
+                    instructions: "",
+                    history: &[Turn::User("ping".into())],
+                    tools: &[],
+                },
+                false,
+            )?
+            .build()
+            .map_err(|_| Error::Model)
+    };
+    let provider = Responses::new("ep-example", "fixture", 1024)?;
+    let original = build(&provider)?;
+    let ark = build(&provider.with_base_url("https://ark.cn-beijing.volces.com/api/v3/")?)?;
+    assert_eq!(
+        original.url().as_str(),
+        "https://api.openai.com/v1/responses"
+    );
+    assert_eq!(
+        ark.url().as_str(),
+        "https://ark.cn-beijing.volces.com/api/v3/responses"
+    );
+    assert_eq!(ark.headers(), original.headers());
+    assert_eq!(
+        ark.body().unwrap().as_bytes(),
+        original.body().unwrap().as_bytes()
+    );
+    assert!(matches!(
+        Responses::new("ep-test", "fixture", 42)?.with_base_url("http://gateway.example"),
+        Err(Error::Config(_))
+    ));
+    Ok(())
+}
+
 fn call(name: &str, id: &str) -> Value {
     json!({"type":"function_call","id":format!("fc_{id}"),"status":"completed","name":name,"call_id":id,"arguments":"{}"})
 }

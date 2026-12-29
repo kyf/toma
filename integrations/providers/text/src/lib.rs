@@ -1,4 +1,6 @@
-//! Transport helpers for text-only integrations. No API keys or URLs from model turns.
+//! Transport helpers for model providers. No API keys or URLs from model turns.
+mod endpoint;
+pub use endpoint::Endpoint;
 use reqwest::{Client, Request, Response, header::HeaderValue};
 use serde_json::Value;
 use std::{num::NonZeroU32, time::Duration};
@@ -10,6 +12,13 @@ const LIMIT: usize = 4 * 1024 * 1024;
 pub fn client(local: bool) -> Result<Client> {
     Client::builder()
         .https_only(!local)
+        .resolve_to_addrs(
+            "localhost",
+            &[
+                (std::net::Ipv4Addr::LOCALHOST, 0).into(),
+                (std::net::Ipv6Addr::LOCALHOST, 0).into(),
+            ],
+        )
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())

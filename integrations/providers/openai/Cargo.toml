@@ -14,7 +14,8 @@ reqwest.workspace = true
 serde_json.workspace = true
 toma-core.workspace = true
 toma-model.workspace = true
+toma-text-transport.workspace = true
 
 [dev-dependencies]
 toma.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net", "io-util"] }

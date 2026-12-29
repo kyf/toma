@@ -2376,6 +2376,7 @@ dependencies = [
  "toma",
  "toma-core",
  "toma-model",
+ "toma-text-transport",
 ]
 
 [[package]]

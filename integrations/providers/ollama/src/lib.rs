@@ -7,7 +7,7 @@ use toma_model::{ModelProvider, ModelRequest};
 use toma_text_transport as wire;
 
 pub struct Ollama {
-    client: reqwest::Client,
+    endpoint: wire::Endpoint,
     model: String,
     max: NonZeroU32,
 }
@@ -16,10 +16,16 @@ impl Ollama {
     pub fn new(model: &str, max_output_tokens: u32) -> Result<Self> {
         let max = wire::validate(model, max_output_tokens)?;
         Ok(Self {
-            client: wire::client(true)?,
+            endpoint: wire::Endpoint::new("http://127.0.0.1:11434")?,
             model: model.to_owned(),
             max,
         })
+    }
+
+    /// Override the host-owned API prefix. The adapter appends `/api/chat`.
+    pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
+        self.endpoint = wire::Endpoint::new(base.as_ref())?;
+        Ok(self)
     }
 
     fn request(&self, request: ModelRequest<'_>) -> Result<reqwest::Request> {
@@ -31,8 +37,8 @@ impl Ollama {
             messages.insert(0, json!({"role":"system","content":request.instructions}));
         }
         let body = json!({"model":self.model,"messages":messages,"stream":false,"think":false,"options":{"num_predict":self.max.get()}});
-        self.client
-            .post("http://127.0.0.1:11434/api/chat")
+        self.endpoint
+            .post(&["api", "chat"])?
             .json(&body)
             .build()
             .map_err(|_| Error::Model)
@@ -61,7 +67,7 @@ impl ModelProvider for Ollama {
 
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
         let req = self.request(request)?;
-        decode(&wire::send(&self.client, req).await?)
+        decode(&self.endpoint.send(req).await?)
     }
 }
 
@@ -71,7 +77,24 @@ mod tests {
     use toma_core::Turn;
 
     #[test]
-    fn fixed_destination_history_and_output_limit() -> Result<()> {
+    fn custom_prefix_preserves_protocol_and_credentials() -> Result<()> {
+        let adapter =
+            Ollama::new("test-model", 42)?.with_base_url("https://gateway.example/team/api-v2/")?;
+        let request = adapter.request(ModelRequest {
+            instructions: "",
+            history: &[Turn::User("hi".into())],
+            tools: &[],
+        })?;
+        assert_eq!(
+            request.url().as_str(),
+            "https://gateway.example/team/api-v2/api/chat"
+        );
+        assert!(!request.headers().contains_key("authorization"));
+        Ok(())
+    }
+
+    #[test]
+    fn default_destination_history_and_output_limit() -> Result<()> {
         let adapter = Ollama::new("test-model", 42)?;
         assert_eq!(adapter.max_output_tokens(), NonZeroU32::new(42));
         assert!(!adapter.capabilities().tool_calling);
