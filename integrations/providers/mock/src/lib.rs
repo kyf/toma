@@ -42,7 +42,7 @@ impl ModelProvider for Scripted {
             .history
             .iter()
             .rev()
-            .take_while(|turn| !matches!(turn, Turn::User(_)))
+            .take_while(|turn| !matches!(turn, Turn::User(_) | Turn::UserParts(_)))
             .filter(|turn| matches!(turn, Turn::Assistant(_)))
             .count();
         self.0.get(offset).cloned().ok_or(Error::Model)

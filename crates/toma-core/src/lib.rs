@@ -106,9 +106,49 @@ pub enum Reply {
     Final(Value),
 }
 
+/// A host-provided input. Byte buffers are never interpreted as paths.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub enum MediaSource {
+    Url(String),
+    FileId(String),
+    Bytes { mime: String, data: Vec<u8> },
+}
+
+// Avoid exposing signed URLs, uploaded handles or media in diagnostic output.
+impl std::fmt::Debug for MediaSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MediaSource([redacted])")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageDetail {
+    Auto,
+    Low,
+    High,
+    Original,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ContentPart {
+    Text(String),
+    Image {
+        source: MediaSource,
+        detail: ImageDetail,
+    },
+    File {
+        source: MediaSource,
+        filename: Option<String>,
+    },
+    Audio(MediaSource),
+    Video(MediaSource),
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Turn {
     User(String),
+    UserParts(Vec<ContentPart>),
     Assistant(Reply),
     ToolResult { call_id: String, output: Value },
 }

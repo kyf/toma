@@ -1,6 +1,6 @@
 # 模型接入地址
 
-宿主在构造联网适配器时选择协议、Base URL、模型标识和配套凭据。每个实例可独立设置 `.with_base_url(...)?`。沿用 `new(...)?` 会使用下表默认值，不读取进程环境。地址是 API 前缀，可含端口、租户路径和版本。适配器只追加表中后缀，末尾斜杠可省略。
+宿主在构造联网适配器时选择协议、Base URL、模型标识和配套凭据。每个实例可独立设置 `.with_base_url(...)?`。沿用 `new(...)?` 会使用下表默认值，不读取进程环境。地址是 API 前缀，可含端口、租户路径和版本。Agent 入口追加表中后缀，OpenAI 宿主 API 按操作选择路径，末尾斜杠可省略。
 
 | 适配器 | 默认 Base URL | 自动追加 |
 | --- | --- | --- |
@@ -14,12 +14,13 @@
 
 ```rust
 use toma::{Agent, Runtime};
-use toma_openai::{OpenAi, Responses};
+use toma_openai::{OpenAi, Responses, ark::Ark};
 
 let default = OpenAi::new(model, gateway_key)?
     .with_base_url("https://gateway.example/ai/v1")?;
 let ark = Responses::new(ark_model, ark_key, 1024)?
-    .with_base_url("https://ark.cn-beijing.volces.com/api/v3")?;
+    .with_base_url("https://ark.cn-beijing.volces.com/api/v3")?
+    .ark(Ark::default());
 let runtime = Runtime::new(default).model("ark-text", ark)?;
 let agent = Agent::builder("support").model("ark-text").build()?;
 ```

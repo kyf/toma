@@ -213,7 +213,10 @@ impl InstancePool<'_> {
             .run_segment(
                 root.session.agent,
                 key.scope(),
-                state.history().to_vec(),
+                (
+                    state.history().to_vec(),
+                    &mut toma_model::ModelState::default(),
+                ),
                 cancel,
                 SegmentOptions {
                     previews: None,

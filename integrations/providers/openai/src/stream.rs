@@ -25,8 +25,8 @@ impl Function {
         })
     }
     fn finish(self) -> Result<ToolCall> {
-        let arguments: Value =
-            serde_json::from_str(&self.arguments).map_err(|_| Error::Protocol)?;
+        let arguments: Value = toma_core::parse_unique_json::<true>(self.arguments.as_bytes())
+            .map_err(|_| Error::Protocol)?;
         if !arguments.is_object() {
             return Err(Error::Protocol);
         }
@@ -46,6 +46,7 @@ fn required(v: &Value) -> Result<&str> {
 #[derive(Default)]
 struct Completion {
     has_text: bool,
+    has_reasoning: bool,
     call: Option<Function>,
     end: Option<StreamEnd>,
 }
@@ -54,7 +55,8 @@ impl Completion {
         if self.end.is_some() {
             return Err(Error::Protocol);
         }
-        let chunk: Value = serde_json::from_str(frame).map_err(|_| Error::Protocol)?;
+        let chunk: Value =
+            toma_core::parse_unique_json::<true>(frame.as_bytes()).map_err(|_| Error::Protocol)?;
         if chunk.get("error").is_some() {
             return Err(Error::Model);
         }
@@ -76,6 +78,10 @@ impl Completion {
             return Err(Error::Protocol);
         }
 
+        self.has_reasoning |= super::has_reasoning(delta);
+        if self.has_reasoning && (self.call.is_some() || !delta["tool_calls"].is_null()) {
+            return Err(Error::UnsupportedModel);
+        }
         if !delta["content"].is_null() {
             let text = delta["content"].as_str().ok_or(Error::Protocol)?;
             if !text.is_empty() {
@@ -241,6 +247,25 @@ mod tests {
             }))
         );
         assert!(sink.0.is_empty());
+    }
+    #[tokio::test]
+    async fn reasoning_cannot_be_silently_discarded_before_dispatch() {
+        let call =
+            json!({"index":0,"type":"function","id":"c","function":{"name":"f","arguments":"{}"}});
+        let message = json!({"role":"assistant","reasoning_content":"private","tool_calls":[call]});
+        assert_eq!(
+            crate::decode(json!({"choices":[{"finish_reason":"tool_calls","message":message}]})),
+            Err(Error::UnsupportedModel)
+        );
+        let wire = frame(json!({"reasoning_content":"private"}), Value::Null)
+            + &frame(json!({"tool_calls":[call]}), json!("tool_calls"))
+            + DONE;
+        let mut preview = Buffer::default();
+        assert_eq!(
+            Decoder::default().feed(wire.as_bytes(), &mut preview).await,
+            Err(Error::UnsupportedModel)
+        );
+        assert!(preview.0.is_empty());
     }
     #[tokio::test]
     async fn invalid_or_partial_data_cannot_complete() {

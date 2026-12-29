@@ -1,8 +1,12 @@
-//! Minimal Chat Completions adapter. No redirects or retries.
+//! Chat Completions, Responses and host-owned OpenAI API operations. No redirects or retries.
+pub mod api;
+pub mod ark;
+mod content;
+mod options;
 pub mod responses;
 mod stream;
 use async_trait::async_trait;
-pub use responses::Responses;
+pub use responses::{Continuation, Responses};
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
@@ -11,6 +15,8 @@ use toma_text_transport::Endpoint;
 
 pub struct OpenAi {
     endpoint: Endpoint,
+    options: options::Options,
+    ark: Option<ark::Ark>,
     model: String,
     key: String,
     max_completion_tokens: Option<NonZeroU32>,
@@ -26,6 +32,8 @@ impl OpenAi {
             model,
             key,
             max_completion_tokens: None,
+            options: options::Options::default(),
+            ark: None,
         })
     }
 
@@ -59,8 +67,25 @@ impl OpenAi {
         Ok(self)
     }
 
+    /// Set a supported Chat tuning field. Routing, credentials, tools and limits are reserved.
+    pub fn option(mut self, key: &str, value: Value) -> Result<Self> {
+        self.options.add(key, value, false)?;
+        Ok(self)
+    }
+
+    pub fn json_schema(self, name: &str, schema: Value) -> Result<Self> {
+        self.option(
+            "response_format",
+            json!({"type":"json_schema","json_schema":options::schema(name,schema)?}),
+        )
+    }
+
     fn body(&self, req: ModelRequest<'_>, stream: bool) -> Result<Value> {
         let mut body = encode(&self.model, req)?;
+        self.options.apply(&mut body);
+        if let Some(ark) = self.ark {
+            ark.chat(&mut body)?;
+        }
         if let Some(limit) = self.max_completion_tokens {
             body["max_completion_tokens"] = json!(limit.get());
         }
@@ -92,6 +117,7 @@ fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
     }
     for turn in req.history {
         messages.push(match turn {
+            Turn::UserParts(parts)=>json!({"role":"user","content":content::parts(parts,false)?}),
             Turn::User(text)=>json!({"role":"user","content":text}),
             Turn::Assistant(Reply::Call(c))=>json!({"role":"assistant","tool_calls":[{
                 "type":"function","id":c.id,"function":{"name":c.name,"arguments":c.arguments.to_string()}
@@ -108,6 +134,20 @@ fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
         })).collect());
     }
     Ok(req_body)
+}
+
+// Chat's normalized assistant turn cannot carry vendor reasoning state back.
+fn has_reasoning(v: &Value) -> bool {
+    [
+        "reasoning_content",
+        "encrypted_content",
+        "reasoning_details",
+    ]
+    .iter()
+    .any(|key| {
+        let value = &v[*key];
+        !value.is_null() && value != "" && !value.as_array().is_some_and(Vec::is_empty)
+    })
 }
 
 fn decode(reply: Value) -> Result<Reply> {
@@ -139,6 +179,9 @@ fn decode(reply: Value) -> Result<Reply> {
             Ok(Reply::Final(json!(text)))
         }
         Some("tool_calls") => {
+            if has_reasoning(message) {
+                return Err(Error::UnsupportedModel);
+            }
             let [call] = message["tool_calls"]
                 .as_array()
                 .ok_or(Error::Protocol)?
@@ -152,9 +195,13 @@ fn decode(reply: Value) -> Result<Reply> {
                 return Err(Error::Protocol);
             }
             let function = &call["function"];
-            let arguments: Value =
-                serde_json::from_str(function["arguments"].as_str().ok_or(Error::Protocol)?)
-                    .map_err(|_| Error::Protocol)?;
+            let arguments: Value = toma_core::parse_unique_json::<true>(
+                function["arguments"]
+                    .as_str()
+                    .ok_or(Error::Protocol)?
+                    .as_bytes(),
+            )
+            .map_err(|_| Error::Protocol)?;
             if !arguments.is_object() {
                 return Err(Error::Protocol);
             }
@@ -196,6 +243,9 @@ impl OpenAi {
 
 #[async_trait]
 impl ModelProvider for OpenAi {
+    fn accepts_parts(&self) -> bool {
+        true
+    }
     fn stream_support(&self) -> toma_model::StreamSupport {
         toma_model::StreamSupport::TextAndTools
     }
@@ -239,7 +289,7 @@ impl ModelProvider for OpenAi {
             }
             bytes.extend_from_slice(&chunk);
         }
-        decode(serde_json::from_slice(&bytes).map_err(|_| Error::Protocol)?)
+        decode(toma_core::parse_unique_json::<true>(&bytes).map_err(|_| Error::Protocol)?)
     }
 }
 

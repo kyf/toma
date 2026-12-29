@@ -1,60 +1,65 @@
-# 火山方舟接入方案
+# 火山方舟接入与验证
 
-## 建议与当前状态
+## 结论
 
-先用 [Responses](../../integrations/providers/openai/README.md) 验证北京区的纯文本请求。若目标模型只提供 Chat Completions，就显式改用 `OpenAi`。两者分别验收，失败时不自动切换协议、账户或地区。现有适配器已支持按实例配置[接入前缀](../../integrations/providers/README.md)，本次验证了请求构造和本机模拟网关。方舟真实账户、模型及账单仍待验证。
+截至 2026-12-29，Toma 的 [OpenAI 适配器](../../integrations/providers/openai/README.md)可以复用方舟的 Chat Completions 和 Responses 协议。只换 Base URL 适合两端字段完全相同的请求。需要思考控制、显式缓存和视频等差异时，在同一适配器上启用 [Ark 配置](../../integrations/providers/openai/src/ark.rs)。不根据域名猜测协议，也不在失败后切换账户或重发工具。
 
-| 选择 | 示例 | 由谁管理 |
+当前证据来自官方文档、合成报文和本机网关。没有调用真实模型。不能承诺所有方舟模型、版本、推理接入点或供应商工具均兼容。方舟官方还说明向量模型不支持直接使用 OpenAI API，Responses 对部分接入方式有限制。不能由文本成功推断其他接口或模型成功。
+
+## 接入
+
+```rust
+use toma::{Agent, Runtime};
+use toma_openai::{Continuation, Responses, ark::{Ark, BEIJING}};
+
+let provider = Responses::new(ark_model, ark_key, 2048)?
+    .with_base_url(BEIJING)?
+    .ark(Ark::default())
+    .continuation(Continuation::Replay);
+let runtime = Runtime::new(provider);
+let agent = Agent::builder("support").build()?;
+let mut session = runtime.session(&agent, scope, 8)?;
+let answer = session.send("请用一句话解释多轮对话。").await.output?;
+```
+
+- 北京前缀为 `https://ark.cn-beijing.volces.com/api/v3`，无需再拼 `/v1`。适配器追加 `/responses` 或 `/chat/completions`。选择已开通的 Model ID 或推理接入点 ID（`ep-…`），按环境和版本记录。
+- 仅使用该服务专属凭据。启用 `.ark(...)` 不会修改地址或密钥。Chat 用 `OpenAi::new(model, key)?.with_base_url(BEIJING)?.ark(Ark::default())`。多服务应用用 `Runtime::model` 和 Agent 别名隔离实例。
+- 需要方舟显式缓存时，只有在获准存储并接受费用后，才把上面的两项改为 `.ark(Ark::default().explicit_cache()).continuation(Continuation::PreviousResponse)`。可按支持情况通过 `.thinking(true)` 或 `.thinking(false)` 控制思考。未配置时沿用模型行为。
+
+## 按能力验收
+
+| 能力 | 当前实现与离线检查 | 真实接入点还需验证 |
 | --- | --- | --- |
-| 协议与地区 | OpenAI 兼容，北京区 `https://ark.cn-beijing.volces.com/api/v3` | 受信宿主选择适配器与前缀 |
-| 操作 | `POST /api/v3/responses` 或 `POST /api/v3/chat/completions` | 适配器追加操作路径，前缀中无需再写 `/v1` |
-| 目标 | `model` 填已开通的 Model ID，或自定义推理接入点 ID `ep-…` | 首次验证可用 Model ID。生产建议按环境绑定接入点，分别控制版本、限流和监控 |
-| 凭据 | `Authorization: Bearer …` | 示例只从 `ARK_API_KEY` 读取方舟密钥。不要将其他供应商的密钥交给方舟 |
-| 业务选择 | `Runtime::model("ark-text", provider)?` 和 `Agent::builder("support").model("ark-text")` | Agent 根据别名选择。模型轮次、工具参数及检查点均无需保存凭据和地址 |
+| 普通对话 | Chat 模式将首条 developer 指令写成 system 并省略 store。Responses 默认明确发送 store=false | 角色、输出上限、存储策略和用量。思考会占用输出额度 |
+| 流式与函数 | SSE 检查完整终态，函数按 call_id 回传。方舟 Responses 省略 parallel_tool_calls 和非严格的 strict，拒绝强制 strict。Runtime 仍检查批量权限 | 事件顺序、截断、参数分片、工具可用性、是否返回并行调用。不能只看结束标记 |
+| 推理回放 | Replay 在本地保留输出项原序、推理项 ID 和 encrypted_content，方舟不主动发送 OpenAI 专用 include。缺少所需状态会停止。Chat 无法保留推理数据时先拒绝工具调用 | 验证具体版本是否返回密文、明文或仅摘要。只返回摘要时不能重建密文 |
+| 服务端续接 | PreviousResponse 显式设置 store=true，后续携带 previous_response_id 和增量输入。会话清空、历史裁剪或前缀变化后重新建链 | 校验可用期限、权限、存储和删除。过期不自动重试，清空本地记录不会删除远端响应 |
+| 显式缓存 | 需选择服务端续接。写入 caching.type=enabled，首轮把指令放入 system 消息，后续复用，不与顶层 instructions 混用。拒绝链中改变指令 | 核对模型资格、缓存命中量、计费与到期行为。隐式缓存另行核对 |
+| 图片与其他媒体 | 统一 ContentPart。方舟 Responses 的视频使用 input_video（URL、字节或文件 ID），OpenAI 使用 input_video_reference。方舟也可传音频 URL | 按模型测试图片识别、清晰度、格式、时长、文件 ID 权限和地域 |
+| 托管工具与其他服务 | 受信宿主可通过 provider.api() 发送原始 JSON 并读取完整事件。此路径不自动转换 Ark 字段，也不派发本地工具 | 搜索、代码、联网、MCP 等托管工具按方舟各自协议单独审核。不能推断 Conversations、WebSocket 或嵌入等服务互通 |
 
-同一地区另有 Anthropic 兼容前缀 `https://ark.cn-beijing.volces.com/api/compatible`。如需该协议，单独检查版本头、鉴权和消息块。目前 Toma 的 Anthropic 适配器只接收纯文本。
+普通 Session 跨轮只保留成功的用户和回答。中间工具消息在当轮内参与续接，跨轮历史发生变化会重建上下文。不要跨租户共享 ModelState。持久化检查点和自定义策略暂不启用续接。更完整的边界见[会话状态](../../integrations/providers/openai/src/responses/state.rs)。
 
-## 首次验证
+## 验证命令
 
-在授权环境中安全注入 `ARK_API_KEY` 和 `ARK_MODEL`。后者是本示例选择的环境变量名。确认账户权限与费用后再运行。
+`cargo test --locked -p toma-openai` 无需密钥。[回环测试](../../integrations/providers/openai/tests/base_url.rs)覆盖两种配置的相同工具循环、缓存指令、会话隔离与回滚等。
+
+真实验证会产生费用。安全注入 `ARK_MODEL` 和 `ARK_API_KEY` 后，先用[单次探针](../../integrations/providers/openai/examples/ark.rs)做普通 Responses 请求。再按需选择[独立探针](../../integrations/providers/openai/examples/compatibility.rs)，每次运行一个场景。对照 OpenAI 时，将第二个示例的参数 ark 换成 openai，使用独立的 `OPENAI_MODEL` 和 `OPENAI_API_KEY`。探针固定使用各自官方地址，不读取自定义网关配置。
 
 ```bash
 cargo run --locked -p toma-openai --example ark -- --live
+cargo run --locked -p toma-openai --example compatibility -- --live ark chat
+cargo run --locked -p toma-openai --example compatibility -- --live ark stream
+cargo run --locked -p toma-openai --example compatibility -- --live ark image
+cargo run --locked -p toma-openai --example compatibility -- --live ark tools
 ```
 
-[示例](../../integrations/providers/openai/examples/ark.rs)使用北京区 Responses 发送一条合成测试指令，要求只回答 `TOMA_OK`，输出预算 1024 tokens。成功时只打印 `ark responses text=ok`。它不会读取 `OPENAI_*`，也不会发送工具、文件或真实业务数据。缺少参数或配置时在本地停止。未获得预期文本时应分别排查权限、响应结构、模型输出及思考消耗的额度。
+图片是内嵌纯色方块。工具场景只检查无参数的 lookup 调用并在内存中构造合成结果。需另外授权远端存储的双轮场景使用 `--live ark stored`，会保留远端响应，不启用显式缓存。探针只打印通过标记。未得到指定文本也会失败，应先区分模型偏离指令、权限、用量和协议错误。
 
-## 分步验收
-
-| 阶段 | 核对内容 | 失败处理 |
-| --- | --- | --- |
-| 普通文本 | 先用上面的示例。核对模型版本、`status=completed`、文本、实际存储状态和用量。Toma 发送 `store:false`，由宿主重放历史 | 方舟文档给出的存储默认值为 true。不得把关闭响应存储等同于关闭所有缓存或平台日志 |
-| 多轮与工具 | 以一个只读查询开始。用 `function_call.call_id` 关联 `function_call_output`，保留调用及结果。验证第二轮答案，再测多个工具。核对 `strict` 与 `parallel_tool_calls` 是否被目标接入点接受且生效 | 禁止以输出项 `id` 替代 `call_id`。如需回传思考项，当前无状态适配器会拒绝携带推理项的工具回复。不得丢弃所需上下文继续执行 |
-| 流式 | 对照普通结果，核对 SSE 事件名称、顺序号、输出项 ID、函数分片和完整终态。测试截断、取消与错误 | 方舟文档描述流以 `[DONE]` 结束。Toma Responses 在 `response.completed` 核对完整结果。只有结束标记无法证明工具参数已完整，不允许派发 |
-| 业务 | 针对已通过前述测试的同一模型版本，按[业务验收指南](../../examples/business-acceptance/README.md)执行三领域检查。记录脱敏的请求标识、版本、耗时、实际用量和费用 | 401/403 先查权限，429 先查限流。拒绝自动重放工具或跨供应商重发。核对销售幂等、教育引用、编程沙盒三项结果 |
-
-方舟与 OpenAI 的协议兼容度需要按接口、模型版本和功能组合记录。特别是 `max_output_tokens` 包含思考消耗。Toma 当前会在有指令时发送 `instructions`，方舟文档说明该字段与显式缓存有兼容限制。首版不使用 `previous_response_id` 或显式缓存。
-
-## 多轮推理的设计边界
-
-方舟的[Agent 调用说明](https://console.volcengine.com/ark/region:cn-beijing/docs/agent-model-invocation-practice)区分多种推理状态格式。同一模型换版本也可能改变要求。当前 [ModelRequest](../../crates/toma-model/src/lib.rs) 只有指令、历史和工具，[Turn](../../crates/toma-core/src/lib.rs) 没有放置供应商续接状态的字段。单纯替换地址不能解决这类模型的多轮调用。
-
-建议先用无需回传推理项的模型版本验收工具，再按数据授权范围选择一种方式。
-
-- **宿主维护历史**。保留 `store:false`。对需要密文回放的模型，将原始推理项 ID、`encrypted_content` 和顺序存入仅适配器可读的续接状态。下一轮按原顺序重放最近一条用户消息后的全部推理项、函数请求及结果。仅有摘要时不能恢复密文。该状态不进入工具参数、预览或审计正文。
-- **方舟维护历史**。只有在允许云端存储时，才新增显式的 `store:true` 与 `previous_response_id` 选项。续接句柄须绑定作用域、会话和接入点，具备过期和撤销处理。禁止在句柄过期后静默重放已执行过的动作。
-
-两种方式均为后续设计。若要实现，先在模型边界增加可选的续接状态输入与输出，并让检查点同时保存经授权的状态引用。一个 Provider 可同时服务多个会话，不能在实例上缓存一个全局的“上一次回复”。目前的[离线反例](../../integrations/providers/openai/src/responses/tests.rs)验证了携带推理项的工具回复和未完成就收到 `[DONE]` 的函数流均不会交给运行时执行。
-
-## 何时增加专用实现
-
-1. **仅地址、模型和密钥变化**。继续用现有适配器和独立别名。选择 Chat 时还要验证 `developer` 角色、`store`、`max_completion_tokens` 和工具消息是否受支持。
-2. **需要方舟特有参数或事件转换**。在 `integrations/providers` 内实现方舟专用配置和编解码，复用共享传输。仅开放已验证的类型化选项，例如按模型支持范围设置 `thinking.type` 或 `reasoning.effort`，不允许任意 JSON 覆盖地址、鉴权、工具或预算。
-3. **需要供应商状态、内置工具或多模态**。再引入独立的 `ModelProvider` 实现和专项测试。续接状态需绑定租户、会话、模型版本及接入点。禁止把远端内置工具视为本地已授权动作。Runtime 继续负责审批、预算、工具派发及沙盒，避免按域名分支。
+通过功能检查后，按[业务交接指南](../../examples/business-acceptance/README.md)验证同一模型版本。记录地区、模型与版本、接口、脱敏的请求标识、终态、耗时、实际用量和费用。注意业务示例使用自己的 Provider 配置，不会通过 Base URL 自动启用 Ark。
 
 ## 方舟官方依据
 
-- [产品简介](https://console.volcengine.com/ark/region:cn-beijing/docs/product-overview?projectName=default)与[兼容 OpenAI SDK](https://console.volcengine.com/ark/region:cn-beijing/docs/compatible-with-openai-sdk)
-- [模型接入常见问题](https://console.volcengine.com/ark/region:cn-beijing/docs/go-live-faq)说明协议地址与推理接入点 ID
-- [创建 Response](https://console.volcengine.com/ark/region:cn-beijing/docs/create-model-responses-api)与[文本生成](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-text-generation)
-- [Responses 工具调用](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-tool-calling)、[Chat 函数调用](https://console.volcengine.com/ark/region:cn-beijing/docs/function-calling)与[迁移至 Responses API](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-migration)
+- [兼容 OpenAI SDK](https://console.volcengine.com/ark/region:cn-beijing/docs/compatible-with-openai-sdk)与[模型接入常见问题](https://console.volcengine.com/ark/region:cn-beijing/docs/go-live-faq)
+- [创建 Response](https://console.volcengine.com/ark/region:cn-beijing/docs/create-model-responses-api)、[Agent 调用实践](https://console.volcengine.com/ark/region:cn-beijing/docs/agent-model-invocation-practice)与[上下文缓存](https://console.volcengine.com/ark/region:cn-beijing/docs/context-cache)
+- [Responses 工具调用](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-tool-calling)与[Chat 函数调用](https://console.volcengine.com/ark/region:cn-beijing/docs/function-calling)

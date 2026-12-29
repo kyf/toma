@@ -8,17 +8,16 @@ use toma::{Action, Agent, DynTool, Runtime, Scope, ToolSpec};
 #[test]
 fn ark_prefix_changes_only_the_destination() -> Result<()> {
     let build = |provider: &Responses| {
-        provider
-            .request(
-                ModelRequest {
-                    instructions: "",
-                    history: &[Turn::User("ping".into())],
-                    tools: &[],
-                },
-                false,
-            )?
-            .build()
-            .map_err(|_| Error::Model)
+        let body = provider.body(
+            &ModelRequest {
+                instructions: "",
+                history: &[Turn::User("ping".into())],
+                tools: &[],
+            },
+            false,
+            &ModelState::default(),
+        )?;
+        provider.request(&body)?.build().map_err(|_| Error::Model)
     };
     let provider = Responses::new("ep-example", "fixture", 1024)?;
     let original = build(&provider)?;
@@ -353,4 +352,74 @@ async fn a_custom_strategy_cannot_be_bypassed_with_a_batch() {
         Err(Error::UnsupportedModel)
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn output_and_function_schemas_are_separate_from_routing() -> Result<()> {
+    let schema = json!({"type":"object","properties":{},"additionalProperties":false});
+    let specs = [ToolSpec {
+        name: "lookup".into(),
+        description: "probe".into(),
+        input_schema: schema.clone(),
+    }];
+    let p = Responses::new("m", "k", 512)?
+        .strict_functions()
+        .json_schema("result", schema)?
+        .option("prompt_cache_retention", json!("24h"))?;
+    let data = p.body(
+        &ModelRequest {
+            instructions: "policy",
+            history: &[Turn::User("u".into())],
+            tools: &specs,
+        },
+        false,
+        &ModelState::default(),
+    )?;
+    assert_eq!(data["tools"][0]["strict"], true);
+    assert_eq!(data["text"]["format"]["strict"], true);
+    assert_eq!(data["text"]["format"]["type"], "json_schema");
+    assert_eq!(data["prompt_cache_retention"], "24h");
+    assert_eq!(data["store"], false);
+    Ok(())
+}
+
+#[test]
+fn replay_keeps_phase_and_rejects_missing_state_and_foreign_cursors() -> Result<()> {
+    let p = Responses::new("m", "k", 256)?.continuation(Continuation::Replay);
+    let mut state = ModelState::default();
+    let h = [Turn::User("u".into())];
+    let req = ModelRequest {
+        history: &h,
+        instructions: "",
+        tools: &[],
+    };
+    let req_body = p.body(&req, false, &state)?;
+    let mut comment = message();
+    comment["phase"] = json!("commentary");
+    comment["id"] = json!("status");
+    let mut doc = response(json!([comment,{"type":"reasoning","id":"rs"},call("f","id")]));
+    let result = checked_output(&doc, false, true)?;
+    assert_eq!(
+        p.advance(&mut state, &req, req_body.clone(), &doc, &result),
+        Err(Error::UnsupportedModel)
+    );
+    doc["output"][1]["encrypted_content"] = json!("opaque");
+    p.advance(&mut state, &req, req_body, &doc, &result)?;
+    let other = Responses::new("m", "k", 256)?.continuation(Continuation::Replay);
+    assert_eq!(
+        other.body(&req, false, &state),
+        Err(Error::InvalidTransition)
+    );
+    let h = [
+        h[0].clone(),
+        Turn::Assistant(result.single()?),
+        Turn::ToolResult {
+            call_id: "id".into(),
+            output: json!(1),
+        },
+    ];
+    let next = p.body(&ModelRequest { history: &h, ..req }, false, &state)?;
+    assert_eq!(next["input"][1], comment);
+    assert_eq!(next["input"][2]["encrypted_content"], "opaque");
+    Ok(())
 }

@@ -163,3 +163,458 @@ async fn custom_endpoint_does_not_follow_redirects() {
     .await
     .unwrap();
 }
+
+use toma::{Agent, ContentPart, ImageDetail, MediaSource, Runtime, Scope};
+use toma_model::ModelState;
+use toma_openai::{Continuation, api::Operation};
+
+fn complete(id: &str, text: &str) -> Value {
+    json!({"id":id,"status":"completed","output":[{"id":"msg","type":"message","phase":"final_answer","role":"assistant","content":[{"type":"output_text","text":text}]}]})
+}
+fn packet(mime: &str, data: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}",
+        data.len()
+    )
+}
+async fn response<T>(
+    listener: &TcpListener,
+    doc: Value,
+    send: impl Future<Output = T>,
+) -> (Value, T) {
+    let reply = packet("application/json", &doc.to_string());
+    timeout(Duration::from_secs(4), async {
+        tokio::join!(respond(listener, "/v1/responses", "fixture", &reply), send)
+    })
+    .await
+    .unwrap()
+}
+async fn setup(mode: Continuation) -> (TcpListener, Responses) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = Responses::new("gpt-fixture", "fixture", 2048)
+        .unwrap()
+        .with_base_url(format!("http://{}/v1", listener.local_addr().unwrap()))
+        .unwrap()
+        .continuation(mode);
+    (listener, p)
+}
+
+#[tokio::test]
+async fn sessions_only_advance_on_success_and_never_share_or_revive_trimmed_ids() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let agent = Agent::builder("probe").instructions("rules").build()?;
+    let runtime = Runtime::new(p);
+    let mut a = runtime.session(&agent, Scope::new("a", "user", "one")?, 1)?;
+    let mut b = runtime.session(&agent, Scope::new("b", "user", "one")?, 3)?;
+    let image = ContentPart::Image {
+        source: MediaSource::FileId("file-1".into()),
+        detail: ImageDetail::High,
+    };
+    let (first, r) = response(
+        &listener,
+        complete("r1", "one"),
+        a.send_parts(vec![ContentPart::Text("describe".into()), image]),
+    )
+    .await;
+    assert_eq!(r.output?, "one");
+    assert_eq!(first["store"], true);
+    assert_eq!(
+        first["input"][0]["content"][1],
+        json!({"type":"input_image","detail":"high","file_id":"file-1"})
+    );
+    let (other, r) = response(&listener, complete("b1", "ok"), b.send("hello")).await;
+    assert!(other["previous_response_id"].is_null());
+    r.output?;
+    let (retry, r) = response(
+        &listener,
+        json!({"id":"bad","status":"incomplete"}),
+        a.send("second"),
+    )
+    .await;
+    assert!(r.output.is_err());
+    assert_eq!(retry["previous_response_id"], "r1");
+    let (next, r) = response(&listener, complete("r2", "two"), a.send("second")).await;
+    assert_eq!(r.output?, "two");
+    assert_eq!(next, retry);
+    assert_eq!(next["input"], json!([{"role":"user","content":"second"}]));
+    assert_eq!(next["instructions"], "rules");
+    let (third, r) = response(&listener, complete("r3", "three"), a.send("third")).await;
+    r.output?;
+    assert!(third["previous_response_id"].is_null());
+    assert_eq!(third["input"].as_array().unwrap().len(), 3);
+    assert!(!third.to_string().contains("file-1"));
+    b.clear();
+    let (new, r) = response(&listener, complete("b2", "ok"), b.send("again")).await;
+    r.output?;
+    assert!(new["previous_response_id"].is_null());
+    Ok(())
+}
+
+fn function() -> Value {
+    json!({"type":"function_call","name":"lookup","id":"fc_1","call_id":"call_1","arguments":"{}","status":"completed"})
+}
+fn reasoning() -> Value {
+    json!({"type":"reasoning","id":"rs_1","encrypted_content":"opaque","summary":[]})
+}
+
+#[tokio::test]
+async fn replay_preserves_order_and_previous_sends_only_matching_tool_results() -> Result<()> {
+    for mode in [Continuation::Replay, Continuation::PreviousResponse] {
+        let (listener, p) = setup(mode).await;
+        let p = p
+            .option("reasoning", json!({"effort":"high"}))?
+            .option("prompt_cache_key", json!("synthetic"))?;
+        let mut state = ModelState::default();
+        let mut history = vec![Turn::User("hello".into())];
+        let doc = json!({"id":"r1","status":"completed","output":[reasoning(),function()]});
+        let (first, result) =
+            response(&listener, doc, p.generate_in(request(&history), &mut state)).await;
+        assert_eq!(first["reasoning"]["effort"], "high");
+        let call = result?.single()?;
+        history.push(Turn::Assistant(call));
+        history.push(Turn::ToolResult {
+            call_id: "wrong".into(),
+            output: json!({"ok":true}),
+        });
+        assert!(matches!(
+            p.generate_in(request(&history), &mut state).await,
+            Err(Error::Protocol)
+        ));
+        history.pop();
+        history.push(Turn::ToolResult {
+            call_id: "call_1".into(),
+            output: json!({"ok":true}),
+        });
+        let (next, result) = response(
+            &listener,
+            complete("r2", "done"),
+            p.generate_in(request(&history), &mut state),
+        )
+        .await;
+        assert_eq!(result?.single()?, Reply::Final(json!("done")));
+        let output =
+            json!({"type":"function_call_output","call_id":"call_1","output":"{\"ok\":true}"});
+        if mode == Continuation::Replay {
+            assert_eq!(first["include"], json!(["reasoning.encrypted_content"]));
+            assert_eq!(next["store"], false);
+            assert_eq!(
+                next["input"],
+                json!([first["input"][0], reasoning(), function(), output])
+            );
+        } else {
+            assert_eq!(next["input"], json!([output]));
+            assert_eq!(next["previous_response_id"], "r1");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn live_stream_continuation_waits_for_validated_terminal() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let events = [
+        json!({"type":"response.created","response":{"id":"r1"}}),
+        json!({"type":"response.reasoning_summary_text.delta","delta":"not a preview"}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg","type":"message","phase":"final_answer"}}),
+        json!({"type":"response.output_text.delta","output_index":0,"item_id":"msg","content_index":0,"delta":"ok"}),
+        json!({"type":"response.completed","response":complete("r1","ok")}),
+    ];
+    let mut wire = String::new();
+    for (n, mut e) in events.into_iter().enumerate() {
+        e["sequence_number"] = n.into();
+        wire.push_str(&format!("data: {e}\r\n\r\n"))
+    }
+    let reply = packet("text/event-stream", &wire);
+    let mut state = ModelState::default();
+    let mut sink = Text::default();
+    let mut h = vec![Turn::User("u".into())];
+    let (_, res) = tokio::join!(
+        respond(&listener, "/v1/responses", "fixture", &reply),
+        p.stream_in(request(&h), &mut sink, &mut state)
+    );
+    res?;
+    assert_eq!(sink.0, "ok");
+    h.extend([
+        Turn::Assistant(Reply::Final(json!("ok"))),
+        Turn::User("next".into()),
+    ]);
+    let (data, out) = response(
+        &listener,
+        complete("r2", "end"),
+        p.generate_in(request(&h), &mut state),
+    )
+    .await;
+    out?;
+    assert_eq!(data["previous_response_id"], "r1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_wire_preserves_builtin_tools_metadata_and_usage_without_dispatch() -> Result<()> {
+    let (listener, p) = setup(Continuation::Stateless).await;
+    let api = p.api();
+    let doc = json!({"id":"r","status":"completed","output":[{"type":"web_search_call","status":"completed"}],"usage":{"input_tokens":117,"output_tokens":12}});
+    let body = json!({"input":"hello","tools":[{"type":"web_search"}],"background":true,"store":true,"metadata":{"key":"v"}});
+    let (sent, res) = response(
+        &listener,
+        doc.clone(),
+        api.call(Operation::Respond, body.clone(), &[]),
+    )
+    .await;
+    assert_eq!(res?, doc);
+    assert_eq!(sent["tools"], body["tools"]);
+    assert_eq!(sent["model"], "gpt-fixture");
+    assert!(matches!(
+        api.call(
+            Operation::Respond,
+            json!({"previous_response_id":"p","conversation":"c"}),
+            &[]
+        )
+        .await,
+        Err(Error::InvalidInput)
+    ));
+    let (_, result) = response(
+        &listener,
+        doc,
+        p.generate(request(&[Turn::User("hi".into())])),
+    )
+    .await;
+    assert_eq!(result, Err(Error::Protocol));
+    Ok(())
+}
+
+#[tokio::test]
+async fn server_sent_events_are_lossless_and_reject_truncation() -> Result<()> {
+    let (listener, p) = setup(Continuation::Stateless).await;
+    for terminal in [true, false] {
+        let a = json!({"type":"response.web_search_call.in_progress","item_id":"ws","sequence_number":1});
+        let b = json!({"type":"response.completed","response":complete("r","完成"),"sequence_number":2});
+        let mut wire = format!(": heartbeat\r\nevent: progress\r\ndata: {a}\r\n\r\n");
+        if terminal {
+            wire.push_str(&format!("data: {b}\n\n"))
+        }
+        let reply = packet("text/event-stream", &wire);
+        let api = p.api();
+        let (sent, events) = tokio::join!(
+            respond(&listener, "/v1/responses", "fixture", &reply),
+            api.stream(Operation::Respond, json!({"input":"check"}), &[])
+        );
+        let mut events = events?;
+        assert_eq!(sent["stream"], true);
+        assert_eq!(events.next_event().await?, Some(a));
+        if terminal {
+            assert_eq!(events.next_event().await?, Some(b));
+            assert_eq!(events.next_event().await?, None)
+        } else {
+            assert_eq!(events.next_event().await, Err(Error::Protocol))
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn responses_socket_forwards_incremental_events_and_lane_ids() -> Result<()> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{accept_async, tungstenite::Message};
+    let (listener, p) = setup(Continuation::Stateless).await;
+    let serve = async {
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(tcp).await.unwrap();
+        for i in 1..=2 {
+            let doc: Value =
+                serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(doc["type"], "response.create");
+            assert_eq!(doc["stream_id"], "main");
+            assert_eq!(doc["store"], false);
+            assert_eq!(doc["model"], "gpt-fixture");
+            if i == 2 {
+                assert_eq!(doc["previous_response_id"], "r1")
+            }
+            let e = json!({"type":"response.completed","stream_id":"main","response":complete(&format!("r{i}"),"ok")});
+            ws.send(Message::text(e.to_string())).await.unwrap();
+        }
+        let _ = ws.next().await;
+    };
+    let send = async {
+        let mut ws = p.api().socket().await?;
+        assert_eq!(
+            ws.create(json!({"stream":true})).await,
+            Err(Error::InvalidInput)
+        );
+        ws.create(json!({"input":"first","stream_id":"main"}))
+            .await?;
+        let e = ws.next_event().await?;
+        ws.create(
+            json!({"input":"second","stream_id":"main","previous_response_id":e["response"]["id"]}),
+        )
+        .await?;
+        assert_eq!(ws.next_event().await?["response"]["id"], "r2");
+        ws.close().await
+    };
+    timeout(Duration::from_secs(5), async {
+        tokio::try_join!(
+            async {
+                serve.await;
+                Ok(())
+            },
+            send
+        )
+    })
+    .await
+    .unwrap()?;
+    Ok(())
+}
+
+use toma_openai::ark::Ark;
+
+struct Lookup;
+#[async_trait]
+impl toma::DynTool for Lookup {
+    fn spec(&self) -> Result<toma::ToolSpec> {
+        Ok(toma::ToolSpec {
+            name: "lookup".into(),
+            description: "Synthetic lookup".into(),
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+        })
+    }
+    async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
+        assert_eq!(scope.tenant, "a");
+        assert_eq!(args, json!({}));
+        Ok(json!({"answer":42}))
+    }
+}
+
+#[tokio::test]
+async fn both_profiles_run_the_same_tool_loop_with_encrypted_history() -> Result<()> {
+    for ark in [false, true] {
+        let (listener, mut p) = setup(Continuation::Replay).await;
+        if ark {
+            p = p.ark(Ark::default().thinking(true))
+        }
+        let app = Runtime::new(p).tool(Lookup)?;
+        let agent = Agent::builder("probe").tool("lookup").build()?;
+        let scope = Scope::new("a", "test", "one")?;
+        let first = json!({"id":"resp-1","status":"completed","output":[reasoning(),function()]});
+        let server = async {
+            let mut seen = vec![];
+            for document in [first, complete("resp-2", "42")] {
+                let reply = packet("application/json", &document.to_string());
+                seen.push(respond(&listener, "/v1/responses", "fixture", &reply).await);
+            }
+            seen
+        };
+        let (seen, r) = timeout(Duration::from_secs(5), async {
+            tokio::join!(server, app.run(&agent, &scope, "query"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.output?, "42");
+        let data = &seen[1];
+        assert_eq!(data["input"][1], reasoning());
+        assert_eq!(data["input"][2], function());
+        assert_eq!(data["input"][3]["call_id"], "call_1");
+        assert_eq!(data["input"][3]["output"], "{\"answer\":42}");
+        assert_eq!(data["store"], false);
+        if ark {
+            assert_eq!(data["thinking"]["type"], "enabled");
+            assert!(data.get("include").is_none());
+            assert!(data.get("parallel_tool_calls").is_none());
+            assert!(data["tools"][0].get("strict").is_none());
+        } else {
+            assert!(data.get("thinking").is_none());
+            assert_eq!(data["include"][0], "reasoning.encrypted_content");
+            assert_eq!(data["parallel_tool_calls"], false);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ark_cache_requires_opt_in_and_seeds_system_once() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let p = p.ark(Ark::default().thinking(false).explicit_cache());
+    let mut state = ModelState::default();
+    let mut h = vec![Turn::UserParts(vec![
+        ContentPart::Video(MediaSource::Url("https://media.example/intro.mp4".into())),
+        ContentPart::Audio(MediaSource::Url("https://media.example/intro.wav".into())),
+    ])];
+    let (sent, r) = response(
+        &listener,
+        complete("a1", "ok"),
+        p.generate_in(
+            ModelRequest {
+                instructions: "fixed",
+                ..request(&h)
+            },
+            &mut state,
+        ),
+    )
+    .await;
+    r?;
+    assert_eq!(sent["input"][0], json!({"role":"system","content":"fixed"}));
+    assert_eq!(sent["input"][1]["content"][0]["type"], "input_video");
+    assert_eq!(sent["input"][1]["content"][1]["type"], "input_audio");
+    assert_eq!(sent["thinking"]["type"], "disabled");
+    assert!(sent.get("instructions").is_none());
+    assert_eq!(sent["caching"]["type"], "enabled");
+    assert_eq!(sent["store"], true);
+    h.extend([
+        Turn::Assistant(Reply::Final("ok".into())),
+        Turn::User("next".into()),
+    ]);
+    assert_eq!(
+        p.generate_in(
+            ModelRequest {
+                instructions: "changed",
+                ..request(&h)
+            },
+            &mut state
+        )
+        .await,
+        Err(Error::InvalidTransition)
+    );
+    let (next, r) = response(
+        &listener,
+        complete("a2", "yes"),
+        p.generate_in(
+            ModelRequest {
+                instructions: "fixed",
+                ..request(&h)
+            },
+            &mut state,
+        ),
+    )
+    .await;
+    r?;
+    assert_eq!(next["input"], json!([{"role":"user","content":"next"}]));
+    assert_eq!(next["previous_response_id"], "a1");
+    assert_eq!(next["caching"]["type"], "enabled");
+    let p = Responses::new("m", "k", 42)?.ark(Ark::default().explicit_cache());
+    assert!(matches!(
+        p.generate(request(&h)).await,
+        Err(Error::Config(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ark_chat_is_explicit_and_does_not_retarget_credentials() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = OpenAi::new("ep-fixture", "fixture")?
+        .with_base_url(format!("http://{}/api/v3", listener.local_addr().unwrap()))?
+        .ark(Ark::default().thinking(false));
+    let reply=packet("application/json",&json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}).to_string());
+    let h = [Turn::User("query".into())];
+    let (sent, r) = tokio::join!(
+        respond(&listener, "/api/v3/chat/completions", "fixture", &reply),
+        p.generate(ModelRequest {
+            instructions: "policy",
+            ..request(&h)
+        })
+    );
+    assert_eq!(r?, Reply::Final("ok".into()));
+    assert_eq!(sent["messages"][0]["role"], "system");
+    assert_eq!(sent["thinking"]["type"], "disabled");
+    assert!(sent.get("store").is_none());
+    Ok(())
+}

@@ -1,4 +1,4 @@
-//! Stateless Responses API for text and ordinary function tools.
+//! Responses API with explicit per-session continuation and tool dispatch.
 use super::{OpenAi, function_name};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -9,16 +9,25 @@ use toma_model::{
 };
 
 mod events;
+mod state;
+pub use state::Continuation;
+use toma_model::ModelState;
 #[cfg(test)]
 mod tests;
 const LIMIT: usize = 4 * 1024 * 1024;
 
 pub struct Responses {
-    transport: OpenAi,
+    pub(crate) transport: OpenAi,
     batch: bool,
+    strict: bool,
+    mode: Continuation,
+    owner: std::sync::Arc<()>,
 }
 
 impl Responses {
+    pub(crate) fn reset_binding(&mut self) {
+        self.owner = std::sync::Arc::new(());
+    }
     pub fn new(model: impl Into<String>, key: impl Into<String>, max_output: u32) -> Result<Self> {
         Self::from_transport(OpenAi::new(model, key)?, max_output)
     }
@@ -32,12 +41,16 @@ impl Responses {
         Ok(Self {
             transport: transport.max_completion_tokens(max_output)?,
             batch: false,
+            strict: false,
+            mode: Continuation::Stateless,
+            owner: std::sync::Arc::new(()),
         })
     }
 
     /// Override the API prefix, including any version. Appends `/responses`.
     pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
         self.transport = self.transport.with_base_url(base)?;
+        self.reset_binding();
         Ok(self)
     }
 
@@ -47,29 +60,35 @@ impl Responses {
         self
     }
 
-    fn request(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::RequestBuilder> {
-        let body = encode(
-            &self.transport.model,
-            self.max_output_tokens()
-                .ok_or(Error::Config("missing limit".into()))?,
-            request,
-            stream,
-            self.batch,
-        )?;
+    /// Stateful modes use a Runtime session or the explicit ModelState methods.
+    pub fn continuation(mut self, mode: Continuation) -> Self {
+        self.mode = mode;
+        self.reset_binding();
+        self
+    }
+    pub fn strict_functions(mut self) -> Self {
+        self.strict = true;
+        self
+    }
+    pub fn option(mut self, key: &str, value: Value) -> Result<Self> {
+        self.transport.options.add(key, value, true)?;
+        Ok(self)
+    }
+    pub fn json_schema(self, name: &str, schema: Value) -> Result<Self> {
+        let mut value = super::options::schema(name, schema)?;
+        value["type"] = "json_schema".into();
+        self.option("text", json!({"format":value}))
+    }
+    fn request(&self, body: &Value) -> Result<reqwest::RequestBuilder> {
         Ok(self
             .transport
             .endpoint
             .post(&["responses"])?
             .bearer_auth(&self.transport.key)
-            .json(&body))
+            .json(body))
     }
-
-    async fn send(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::Response> {
-        let response = self
-            .request(request, stream)?
-            .send()
-            .await
-            .map_err(|_| Error::Model)?;
+    async fn send(&self, body: &Value, stream: bool) -> Result<reqwest::Response> {
+        let response = self.request(body)?.send().await.map_err(|_| Error::Model)?;
         if !response.status().is_success() {
             return Err(Error::Model);
         }
@@ -99,6 +118,17 @@ pub fn encode(
     stream: bool,
     batch: bool,
 ) -> Result<Value> {
+    encode_for(model, cap, req, stream, batch, false)
+}
+
+fn encode_for(
+    model: &str,
+    cap: NonZeroU32,
+    req: ModelRequest<'_>,
+    stream: bool,
+    batch: bool,
+    ark: bool,
+) -> Result<Value> {
     let mut input = Vec::new();
     let mut outstanding = None;
     let mut seen = HashSet::new();
@@ -107,6 +137,7 @@ pub fn encode(
             return Err(Error::Protocol);
         }
         input.push(match turn {
+            Turn::UserParts(parts)=>json!({"role":"user","content":super::content::response_parts(parts,ark)?}),
             Turn::User(s)=>json!({"role":"user","content":s}),
             Turn::Assistant(Reply::Final(value))=> json!({"role":"assistant","content":value.as_str().map(str::to_owned).unwrap_or_else(||value.to_string())}),
             Turn::Assistant(Reply::Call(c))=>{
@@ -167,6 +198,10 @@ pub fn decode(bytes: &[u8], batch: bool) -> Result<ModelTurn<Reply>> {
 }
 
 fn output(response: &Value, batch: bool) -> Result<ModelTurn<Reply>> {
+    checked_output(response, batch, false)
+}
+
+fn checked_output(response: &Value, batch: bool, continuing: bool) -> Result<ModelTurn<Reply>> {
     if response["status"] != "completed"
         || !response["error"].is_null()
         || !response["incomplete_details"].is_null()
@@ -183,7 +218,22 @@ fn output(response: &Value, batch: bool) -> Result<ModelTurn<Reply>> {
             return Err(Error::Protocol);
         }
         match item["type"].as_str() {
-            Some("message") if item["role"] == "assistant" && text.is_none() => {
+            Some("message")
+                if item["role"] == "assistant" && item["phase"] == "commentary" && continuing =>
+            {
+                if !item["content"].as_array().is_some_and(|p| {
+                    !p.is_empty()
+                        && p.iter()
+                            .all(|v| v["type"] == "output_text" && v["text"].is_string())
+                }) {
+                    return Err(Error::Protocol);
+                }
+            }
+            Some("message")
+                if item["role"] == "assistant"
+                    && text.is_none()
+                    && (item["phase"].is_null() || item["phase"] == "final_answer") =>
+            {
                 let [part] = item["content"]
                     .as_array()
                     .ok_or(Error::Protocol)?
@@ -218,7 +268,7 @@ fn output(response: &Value, batch: bool) -> Result<ModelTurn<Reply>> {
         }
     }
     // Stateless history cannot preserve reasoning items required for a follow-up.
-    if reasoning && !calls.is_empty() {
+    if reasoning && !calls.is_empty() && !continuing {
         return Err(Error::UnsupportedModel);
     }
     match (text, calls.len()) {
@@ -231,6 +281,12 @@ fn output(response: &Value, batch: bool) -> Result<ModelTurn<Reply>> {
 
 #[async_trait]
 impl ModelProvider for Responses {
+    fn uses_continuation(&self) -> bool {
+        self.mode != Continuation::Stateless
+    }
+    fn accepts_parts(&self) -> bool {
+        true
+    }
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities { tool_calling: true }
     }
@@ -244,7 +300,18 @@ impl ModelProvider for Responses {
         self.generate_turn(req).await?.single()
     }
     async fn generate_turn(&self, req: ModelRequest<'_>) -> Result<ModelTurn<Reply>> {
-        let mut resp = self.send(req, false).await?;
+        if self.uses_continuation() {
+            return Err(Error::UnsupportedModel);
+        }
+        self.generate_in(req, &mut ModelState::default()).await
+    }
+    async fn generate_in(
+        &self,
+        req: ModelRequest<'_>,
+        state: &mut ModelState,
+    ) -> Result<ModelTurn<Reply>> {
+        let body = self.body(&req, false, state)?;
+        let mut resp = self.send(&body, false).await?;
         let mut bytes = vec![];
         while let Some(chunk) = resp.chunk().await.map_err(|_| Error::Model)? {
             if chunk.len() > LIMIT - bytes.len() {
@@ -252,7 +319,10 @@ impl ModelProvider for Responses {
             }
             bytes.extend_from_slice(&chunk);
         }
-        decode(&bytes, self.batch)
+        let doc = parse(&bytes)?;
+        let result = checked_output(&doc, self.batch, self.uses_continuation())?;
+        self.advance(state, &req, body, &doc, &result)?;
+        Ok(result)
     }
     async fn stream(&self, req: ModelRequest<'_>, sink: &mut dyn DeltaSink) -> Result<StreamEnd> {
         self.stream_turn(req, sink).await?.single()
@@ -262,10 +332,27 @@ impl ModelProvider for Responses {
         req: ModelRequest<'_>,
         sink: &mut dyn DeltaSink,
     ) -> Result<ModelTurn<StreamEnd>> {
-        let mut resp = self.send(req, true).await?;
-        let mut events = events::Decoder::default();
+        if self.uses_continuation() {
+            return Err(Error::UnsupportedModel);
+        }
+        self.stream_in(req, sink, &mut ModelState::default()).await
+    }
+    async fn stream_in(
+        &self,
+        req: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+        state: &mut ModelState,
+    ) -> Result<ModelTurn<StreamEnd>> {
+        let body = self.body(&req, true, state)?;
+        let mut resp = self.send(&body, true).await?;
+        let mut events = events::Decoder::new(self.uses_continuation());
         while let Some(chunk) = resp.chunk().await.map_err(|_| Error::Model)? {
             if let Some(end) = events.feed(&chunk, self.batch, sink).await? {
+                if self.uses_continuation() {
+                    let doc = events.terminal().ok_or(Error::Protocol)?;
+                    let turn = checked_output(doc, self.batch, true)?;
+                    self.advance(state, &req, body, doc, &turn)?;
+                }
                 return Ok(end);
             }
         }

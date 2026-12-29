@@ -180,6 +180,7 @@ impl LoopState {
         }
         match self.0.history.last()? {
             Turn::User(_) | Turn::ToolResult { .. } => Some(ActionKind::Model),
+            Turn::UserParts(_) => None,
             Turn::Assistant(Reply::Call(_)) => Some(ActionKind::Tool),
             Turn::Assistant(Reply::Final(_)) => Some(ActionKind::Complete),
         }
