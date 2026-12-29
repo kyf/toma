@@ -464,3 +464,157 @@ async fn responses_socket_forwards_incremental_events_and_lane_ids() -> Result<(
     .unwrap()?;
     Ok(())
 }
+
+use toma_openai::ark::Ark;
+
+struct Lookup;
+#[async_trait]
+impl toma::DynTool for Lookup {
+    fn spec(&self) -> Result<toma::ToolSpec> {
+        Ok(toma::ToolSpec {
+            name: "lookup".into(),
+            description: "Synthetic lookup".into(),
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+        })
+    }
+    async fn call(&self, scope: &Scope, args: Value) -> Result<Value> {
+        assert_eq!(scope.tenant, "a");
+        assert_eq!(args, json!({}));
+        Ok(json!({"answer":42}))
+    }
+}
+
+#[tokio::test]
+async fn both_profiles_run_the_same_tool_loop_with_encrypted_history() -> Result<()> {
+    for ark in [false, true] {
+        let (listener, mut p) = setup(Continuation::Replay).await;
+        if ark {
+            p = p.ark(Ark::default().thinking(true))
+        }
+        let app = Runtime::new(p).tool(Lookup)?;
+        let agent = Agent::builder("probe").tool("lookup").build()?;
+        let scope = Scope::new("a", "test", "one")?;
+        let first = json!({"id":"resp-1","status":"completed","output":[reasoning(),function()]});
+        let server = async {
+            let mut seen = vec![];
+            for document in [first, complete("resp-2", "42")] {
+                let reply = packet("application/json", &document.to_string());
+                seen.push(respond(&listener, "/v1/responses", "fixture", &reply).await);
+            }
+            seen
+        };
+        let (seen, r) = timeout(Duration::from_secs(5), async {
+            tokio::join!(server, app.run(&agent, &scope, "query"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(r.output?, "42");
+        let data = &seen[1];
+        assert_eq!(data["input"][1], reasoning());
+        assert_eq!(data["input"][2], function());
+        assert_eq!(data["input"][3]["call_id"], "call_1");
+        assert_eq!(data["input"][3]["output"], "{\"answer\":42}");
+        assert_eq!(data["store"], false);
+        if ark {
+            assert_eq!(data["thinking"]["type"], "enabled");
+            assert!(data.get("include").is_none());
+            assert!(data.get("parallel_tool_calls").is_none());
+            assert!(data["tools"][0].get("strict").is_none());
+        } else {
+            assert!(data.get("thinking").is_none());
+            assert_eq!(data["include"][0], "reasoning.encrypted_content");
+            assert_eq!(data["parallel_tool_calls"], false);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ark_cache_requires_opt_in_and_seeds_system_once() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let p = p.ark(Ark::default().thinking(false).explicit_cache());
+    let mut state = ModelState::default();
+    let mut h = vec![Turn::UserParts(vec![
+        ContentPart::Video(MediaSource::Url("https://media.example/intro.mp4".into())),
+        ContentPart::Audio(MediaSource::Url("https://media.example/intro.wav".into())),
+    ])];
+    let (sent, r) = response(
+        &listener,
+        complete("a1", "ok"),
+        p.generate_in(
+            ModelRequest {
+                instructions: "fixed",
+                ..request(&h)
+            },
+            &mut state,
+        ),
+    )
+    .await;
+    r?;
+    assert_eq!(sent["input"][0], json!({"role":"system","content":"fixed"}));
+    assert_eq!(sent["input"][1]["content"][0]["type"], "input_video");
+    assert_eq!(sent["input"][1]["content"][1]["type"], "input_audio");
+    assert_eq!(sent["thinking"]["type"], "disabled");
+    assert!(sent.get("instructions").is_none());
+    assert_eq!(sent["caching"]["type"], "enabled");
+    assert_eq!(sent["store"], true);
+    h.extend([
+        Turn::Assistant(Reply::Final("ok".into())),
+        Turn::User("next".into()),
+    ]);
+    assert_eq!(
+        p.generate_in(
+            ModelRequest {
+                instructions: "changed",
+                ..request(&h)
+            },
+            &mut state
+        )
+        .await,
+        Err(Error::InvalidTransition)
+    );
+    let (next, r) = response(
+        &listener,
+        complete("a2", "yes"),
+        p.generate_in(
+            ModelRequest {
+                instructions: "fixed",
+                ..request(&h)
+            },
+            &mut state,
+        ),
+    )
+    .await;
+    r?;
+    assert_eq!(next["input"], json!([{"role":"user","content":"next"}]));
+    assert_eq!(next["previous_response_id"], "a1");
+    assert_eq!(next["caching"]["type"], "enabled");
+    let p = Responses::new("m", "k", 42)?.ark(Ark::default().explicit_cache());
+    assert!(matches!(
+        p.generate(request(&h)).await,
+        Err(Error::Config(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn ark_chat_is_explicit_and_does_not_retarget_credentials() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = OpenAi::new("ep-fixture", "fixture")?
+        .with_base_url(format!("http://{}/api/v3", listener.local_addr().unwrap()))?
+        .ark(Ark::default().thinking(false));
+    let reply=packet("application/json",&json!({"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}).to_string());
+    let h = [Turn::User("query".into())];
+    let (sent, r) = tokio::join!(
+        respond(&listener, "/api/v3/chat/completions", "fixture", &reply),
+        p.generate(ModelRequest {
+            instructions: "policy",
+            ..request(&h)
+        })
+    );
+    assert_eq!(r?, Reply::Final("ok".into()));
+    assert_eq!(sent["messages"][0]["role"], "system");
+    assert_eq!(sent["thinking"]["type"], "disabled");
+    assert!(sent.get("store").is_none());
+    Ok(())
+}

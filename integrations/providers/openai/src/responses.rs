@@ -25,6 +25,9 @@ pub struct Responses {
 }
 
 impl Responses {
+    pub(crate) fn reset_binding(&mut self) {
+        self.owner = std::sync::Arc::new(());
+    }
     pub fn new(model: impl Into<String>, key: impl Into<String>, max_output: u32) -> Result<Self> {
         Self::from_transport(OpenAi::new(model, key)?, max_output)
     }
@@ -47,7 +50,7 @@ impl Responses {
     /// Override the API prefix, including any version. Appends `/responses`.
     pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
         self.transport = self.transport.with_base_url(base)?;
-        self.owner = std::sync::Arc::new(());
+        self.reset_binding();
         Ok(self)
     }
 
@@ -60,7 +63,7 @@ impl Responses {
     /// Stateful modes use a Runtime session or the explicit ModelState methods.
     pub fn continuation(mut self, mode: Continuation) -> Self {
         self.mode = mode;
-        self.owner = std::sync::Arc::new(());
+        self.reset_binding();
         self
     }
     pub fn strict_functions(mut self) -> Self {
@@ -115,6 +118,17 @@ pub fn encode(
     stream: bool,
     batch: bool,
 ) -> Result<Value> {
+    encode_for(model, cap, req, stream, batch, false)
+}
+
+fn encode_for(
+    model: &str,
+    cap: NonZeroU32,
+    req: ModelRequest<'_>,
+    stream: bool,
+    batch: bool,
+    ark: bool,
+) -> Result<Value> {
     let mut input = Vec::new();
     let mut outstanding = None;
     let mut seen = HashSet::new();
@@ -123,7 +137,7 @@ pub fn encode(
             return Err(Error::Protocol);
         }
         input.push(match turn {
-            Turn::UserParts(parts)=>json!({"role":"user","content":super::content::parts(parts,true)?}),
+            Turn::UserParts(parts)=>json!({"role":"user","content":super::content::response_parts(parts,ark)?}),
             Turn::User(s)=>json!({"role":"user","content":s}),
             Turn::Assistant(Reply::Final(value))=> json!({"role":"assistant","content":value.as_str().map(str::to_owned).unwrap_or_else(||value.to_string())}),
             Turn::Assistant(Reply::Call(c))=>{
@@ -307,7 +321,7 @@ impl ModelProvider for Responses {
         }
         let doc = parse(&bytes)?;
         let result = checked_output(&doc, self.batch, self.uses_continuation())?;
-        self.advance(state, req.history, body, &doc, &result)?;
+        self.advance(state, &req, body, &doc, &result)?;
         Ok(result)
     }
     async fn stream(&self, req: ModelRequest<'_>, sink: &mut dyn DeltaSink) -> Result<StreamEnd> {
@@ -337,7 +351,7 @@ impl ModelProvider for Responses {
                 if self.uses_continuation() {
                     let doc = events.terminal().ok_or(Error::Protocol)?;
                     let turn = checked_output(doc, self.batch, true)?;
-                    self.advance(state, req.history, body, doc, &turn)?;
+                    self.advance(state, &req, body, doc, &turn)?;
                 }
                 return Ok(end);
             }

@@ -1,5 +1,6 @@
 //! Chat Completions, Responses and host-owned OpenAI API operations. No redirects or retries.
 pub mod api;
+pub mod ark;
 mod content;
 mod options;
 pub mod responses;
@@ -15,6 +16,7 @@ use toma_text_transport::Endpoint;
 pub struct OpenAi {
     endpoint: Endpoint,
     options: options::Options,
+    ark: Option<ark::Ark>,
     model: String,
     key: String,
     max_completion_tokens: Option<NonZeroU32>,
@@ -31,6 +33,7 @@ impl OpenAi {
             key,
             max_completion_tokens: None,
             options: options::Options::default(),
+            ark: None,
         })
     }
 
@@ -80,6 +83,9 @@ impl OpenAi {
     fn body(&self, req: ModelRequest<'_>, stream: bool) -> Result<Value> {
         let mut body = encode(&self.model, req)?;
         self.options.apply(&mut body);
+        if let Some(ark) = self.ark {
+            ark.chat(&mut body)?;
+        }
         if let Some(limit) = self.max_completion_tokens {
             body["max_completion_tokens"] = json!(limit.get());
         }
@@ -130,6 +136,20 @@ fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
     Ok(req_body)
 }
 
+// Chat's normalized assistant turn cannot carry vendor reasoning state back.
+fn has_reasoning(v: &Value) -> bool {
+    [
+        "reasoning_content",
+        "encrypted_content",
+        "reasoning_details",
+    ]
+    .iter()
+    .any(|key| {
+        let value = &v[*key];
+        !value.is_null() && value != "" && !value.as_array().is_some_and(Vec::is_empty)
+    })
+}
+
 fn decode(reply: Value) -> Result<Reply> {
     if reply.get("error").is_some() {
         return Err(Error::Model);
@@ -159,6 +179,9 @@ fn decode(reply: Value) -> Result<Reply> {
             Ok(Reply::Final(json!(text)))
         }
         Some("tool_calls") => {
+            if has_reasoning(message) {
+                return Err(Error::UnsupportedModel);
+            }
             let [call] = message["tool_calls"]
                 .as_array()
                 .ok_or(Error::Protocol)?

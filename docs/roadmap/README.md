@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 定义 | SDK、TOML、模型别名、固定版本模板、ToolLoop 与 Workflow 模板持久化、受权父子实例、长期身份、离线 CLI | 配置迁移与自定义策略版本绑定 |
 | 运行 | 临时 Run、默认 ToolLoop 与固定工作流逐动作恢复和最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、固定工作流、布尔分支与交付前审批、步骤上限、超时、取消、元数据事件、带背压的流式预览、Linux 同机跨进程实例配额 | 完整多步恢复、跨主机配额 |
-| 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、Responses 文本与函数流及串行多工具、Ollama、Anthropic 和 Gemini 的纯文本请求和响应、输出上限 | 真实服务联调、多模态、模型路由 |
+| 模型 | Echo、Scripted、流式能力预检、OpenAI 多模态输入、函数流与多工具、推理回放、会话续接、宿主 API、方舟配置、Ollama、Anthropic 和 Gemini 的纯文本请求和响应、输出上限 | 真实服务按版本联调、供应商工具专项验收、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、固定地址的只读 HTTP 查询、工具 ID 对应、WriteTool 申请与审批、循环内挂起、审批、独占写入、凭证核对与状态回传 | 批量审批 |
 | 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、显式刷新与目录差异审核、旧引用撤销、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出与可挂载 HTTP 处理器 | 脚本、外部服务与 TLS 联调 |
 | 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约、Linux Docker 固定脚本与 MCP 绑定 | 通用平台进程、MicroVM、远端后端 |

@@ -40,17 +40,23 @@ fn data(mime: &str, bytes: &[u8]) -> Result<String> {
 }
 
 pub(super) fn parts(parts: &[ContentPart], responses: bool) -> Result<Value> {
+    encode_parts(parts, responses, false)
+}
+pub(super) fn response_parts(parts: &[ContentPart], ark: bool) -> Result<Value> {
+    encode_parts(parts, true, ark)
+}
+fn encode_parts(parts: &[ContentPart], responses: bool, ark: bool) -> Result<Value> {
     if parts.is_empty() {
         return Err(Error::InvalidInput);
     }
     parts
         .iter()
-        .map(|part| encode(part, responses))
+        .map(|part| encode(part, responses, ark))
         .collect::<Result<Vec<Value>>>()
         .map(Value::Array)
 }
 
-fn encode(part: &ContentPart, responses: bool) -> Result<Value> {
+fn encode(part: &ContentPart, responses: bool, ark: bool) -> Result<Value> {
     use MediaSource::*;
     Ok(match part {
         ContentPart::Text(s) if s.trim().is_empty() => return Err(Error::InvalidInput),
@@ -101,6 +107,12 @@ fn encode(part: &ContentPart, responses: bool) -> Result<Value> {
                 json!({"type":"file","file":file})
             }
         }
+        ContentPart::Video(FileId(s)) if ark => json!({"type":"input_video","file_id":id(s)?}),
+        ContentPart::Video(Url(s)) if ark => json!({"type":"input_video","video_url":url(s)?}),
+        ContentPart::Video(Bytes { mime, data: bytes }) if ark && mime.starts_with("video/") => {
+            json!({"type":"input_video","video_url":data(mime,bytes)?})
+        }
+        ContentPart::Audio(Url(s)) if ark => json!({"type":"input_audio","audio_url":url(s)?}),
         ContentPart::Audio(FileId(s)) if responses => {
             json!({"type":"input_audio","file_id":id(s)?})
         }

@@ -400,11 +400,11 @@ fn replay_keeps_phase_and_rejects_missing_state_and_foreign_cursors() -> Result<
     let mut doc = response(json!([comment,{"type":"reasoning","id":"rs"},call("f","id")]));
     let result = checked_output(&doc, false, true)?;
     assert_eq!(
-        p.advance(&mut state, &h, req_body.clone(), &doc, &result),
+        p.advance(&mut state, &req, req_body.clone(), &doc, &result),
         Err(Error::UnsupportedModel)
     );
     doc["output"][1]["encrypted_content"] = json!("opaque");
-    p.advance(&mut state, &h, req_body, &doc, &result)?;
+    p.advance(&mut state, &req, req_body, &doc, &result)?;
     let other = Responses::new("m", "k", 256)?.continuation(Continuation::Replay);
     assert_eq!(
         other.body(&req, false, &state),

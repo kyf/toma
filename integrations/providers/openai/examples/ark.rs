@@ -1,6 +1,9 @@
 //! Beijing Ark Responses connectivity probe. Never uses the OpenAI credential or defaults.
 use toma::{Agent, Error, Runtime, Scope};
-use toma_openai::Responses;
+use toma_openai::{
+    Responses,
+    ark::{Ark, BEIJING},
+};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -12,7 +15,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("ARK_API_KEY").map_err(|_| "invalid ARK_API_KEY")?,
         1024,
     )?
-    .with_base_url("https://ark.cn-beijing.volces.com/api/v3")?;
+    .with_base_url(BEIJING)?
+    .ark(Ark::default());
     let agent = Agent::builder("ark-check").build()?;
     let scope = Scope::new("probe", "operator", "synthetic")?;
     let result = Runtime::new(provider)

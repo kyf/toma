@@ -21,6 +21,7 @@ enum Context {
 struct Cursor {
     owner: Arc<()>,
     prefix: Vec<Turn>,
+    instructions: String,
     calls: Vec<ToolCall>,
     context: Context,
 }
@@ -57,7 +58,14 @@ impl Responses {
         stream: bool,
         state: &ModelState,
     ) -> Result<Value> {
-        let mut body = encode(
+        let mut body = self.plan(req, stream, state)?;
+        if let Some(ark) = self.transport.ark {
+            ark.responses(&mut body, self.mode)?;
+        }
+        Ok(body)
+    }
+    fn plan(&self, req: &ModelRequest<'_>, stream: bool, state: &ModelState) -> Result<Value> {
+        let mut body = encode_for(
             &self.transport.model,
             self.max_output_tokens().ok_or(Error::UnsupportedModel)?,
             ModelRequest {
@@ -67,6 +75,7 @@ impl Responses {
             },
             stream,
             self.batch,
+            self.transport.ark.is_some(),
         )?;
         self.transport.options.apply(&mut body);
         if self.strict
@@ -84,6 +93,10 @@ impl Responses {
         let Some(cursor) = state.get::<Cursor>() else {
             return Ok(body);
         };
+        if self.transport.ark.is_some_and(|a| a.cached()) && req.instructions != cursor.instructions
+        {
+            return Err(Error::InvalidTransition);
+        }
         if !Arc::ptr_eq(&cursor.owner, &self.owner) {
             return Err(Error::InvalidTransition);
         }
@@ -109,7 +122,7 @@ impl Responses {
     pub(super) fn advance(
         &self,
         state: &mut ModelState,
-        history: &[Turn],
+        req: &ModelRequest<'_>,
         body: Value,
         resp: &Value,
         turn: &ModelTurn<Reply>,
@@ -117,7 +130,7 @@ impl Responses {
         if self.mode == Continuation::Stateless {
             return Ok(());
         }
-        let mut prefix = history.to_vec();
+        let mut prefix = req.history.to_vec();
         let calls = match turn {
             ModelTurn::Single(Reply::Final(text)) => {
                 prefix.push(Turn::Assistant(Reply::Final(text.clone())));
@@ -155,6 +168,7 @@ impl Responses {
         };
         state.replace(Cursor {
             owner: self.owner.clone(),
+            instructions: req.instructions.to_owned(),
             prefix,
             calls,
             context,
