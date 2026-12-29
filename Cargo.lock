@@ -2077,6 +2077,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "toma-business-acceptance"
+version = "0.1.0-dev"
+dependencies = [
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toma",
+ "toma-docker",
+ "toma-mcp",
+ "toma-mock",
+ "toma-openai",
+ "toma-storage-sqlite",
+ "toma-storage-temporary",
+]
+
+[[package]]
 name = "toma-capability"
 version = "0.1.0-dev"
 
@@ -2134,7 +2153,6 @@ dependencies = [
  "tokio",
  "toma",
  "toma-core",
- "toma-mcp",
  "toma-sandbox",
 ]
 

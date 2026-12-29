@@ -30,9 +30,17 @@ for path in list(files.values()):
                 files[token] = Path(token)
 
 with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
+    # docker import can otherwise create implicit parent directories with
+    # restrictive modes. The dynamic loader also needs execute permission.
+    parents = {folder for path in files for folder in Path(path).parents if folder != Path("/")}
+    for folder in sorted(parents, key=lambda path: (len(path.parts), str(path))):
+        info = tarfile.TarInfo(str(folder).lstrip("/"))
+        info.type = tarfile.DIRTYPE
+        info.mode = 0o755
+        tar.addfile(info)
     for dest, source in sorted(files.items()):
         data = source.read_bytes()
         info = tarfile.TarInfo(dest.lstrip("/"))
-        info.mode = 0o755 if dest.startswith("/usr/bin/") or dest.endswith("/entry") else 0o644
+        info.mode = 0o644 if dest.endswith((".py", ".json")) else 0o755
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))

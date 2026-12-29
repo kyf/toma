@@ -17,4 +17,3 @@ tokio = { workspace = true, features = ["net", "io-util"] }
 
 [dev-dependencies]
 toma.workspace = true
-toma-mcp = { path = "../../tools/mcp" }

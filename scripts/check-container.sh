@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+case "${1:-}" in
+    "") mode=--all ;;
+    --live) mode=--live ;;
+    *) echo 'Only --live is accepted' >&2; exit 2 ;;
+esac
 # Only the audited fixture and local system runtimes are placed in the guest.
 image="$(/usr/bin/python3 -I scripts/container_image.py | /usr/bin/docker import -)"
 [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -23,3 +28,4 @@ echo '{"probe":"limits"}' | docker run --pull=never --rm -i --read-only --networ
     --cpu-period=10000 --cpu-quota=5000 --pids-limit=16 --entrypoint=/usr/bin/timeout \
     "$image" --signal=KILL 15 /opt/toma/entry
 cargo run --locked --quiet -p toma-docker --example docker-check
+cargo run --locked --quiet -p toma-business-acceptance -- "$mode"

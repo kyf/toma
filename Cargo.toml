@@ -21,6 +21,7 @@ members = [
     "apps/toma-cli",
     "apps/toma-server",
     "apps/toma-local-server",
+    "examples/business-acceptance",
 ]
 default-members = ["crates/toma", "apps/toma-cli"]
 
