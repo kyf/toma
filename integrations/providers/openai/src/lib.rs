@@ -1,6 +1,8 @@
 //! Minimal Chat Completions adapter. Uses a fixed HTTPS origin, no redirects or retries.
+pub mod responses;
 mod stream;
 use async_trait::async_trait;
+pub use responses::Responses;
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, time::Duration};
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
@@ -20,6 +22,7 @@ impl OpenAi {
         }
         let client = reqwest::Client::builder()
             .https_only(true)
+            .no_proxy()
             .timeout(Duration::from_secs(60))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())

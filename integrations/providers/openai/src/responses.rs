@@ -1,0 +1,254 @@
+//! Stateless Responses API for text and ordinary function tools.
+use super::{OpenAi, function_name};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use std::{collections::HashSet, num::NonZeroU32};
+use toma_core::{Error, Reply, Result, ToolCall, Turn, parse_unique_json};
+use toma_model::{
+    DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, ModelTurn, StreamEnd, StreamSupport,
+};
+
+mod events;
+#[cfg(test)]
+mod tests;
+const LIMIT: usize = 4 * 1024 * 1024;
+
+pub struct Responses {
+    transport: OpenAi,
+    batch: bool,
+}
+
+impl Responses {
+    pub fn new(model: impl Into<String>, key: impl Into<String>, max_output: u32) -> Result<Self> {
+        Ok(Self {
+            transport: OpenAi::new(model, key)?.max_completion_tokens(max_output)?,
+            batch: false,
+        })
+    }
+
+    /// Opt in only for a non-checkpointed default ToolLoop.
+    pub fn allow_batches(mut self) -> Self {
+        self.batch = true;
+        self
+    }
+
+    async fn send(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::Response> {
+        let body = encode(
+            &self.transport.model,
+            self.max_output_tokens()
+                .ok_or(Error::Config("missing limit".into()))?,
+            request,
+            stream,
+            self.batch,
+        )?;
+        let response = self
+            .transport
+            .client
+            .post("https://api.openai.com/v1/responses")
+            .bearer_auth(&self.transport.key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|_| Error::Model)?;
+        if !response.status().is_success() {
+            return Err(Error::Model);
+        }
+        let expected = if stream {
+            "text/event-stream"
+        } else {
+            "application/json"
+        };
+        if !response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(';').next())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(expected))
+        {
+            return Err(Error::Protocol);
+        }
+        Ok(response)
+    }
+}
+
+/// Pure codec for offline fixtures. The returned object contains private conversation data.
+pub fn encode(
+    model: &str,
+    cap: NonZeroU32,
+    req: ModelRequest<'_>,
+    stream: bool,
+    batch: bool,
+) -> Result<Value> {
+    let mut input = Vec::new();
+    let mut outstanding = None;
+    let mut seen = HashSet::new();
+    for turn in req.history {
+        if outstanding.is_some() && !matches!(turn, Turn::ToolResult { .. }) {
+            return Err(Error::Protocol);
+        }
+        input.push(match turn {
+            Turn::User(s)=>json!({"role":"user","content":s}),
+            Turn::Assistant(Reply::Final(value))=> json!({"role":"assistant","content":value.as_str().map(str::to_owned).unwrap_or_else(||value.to_string())}),
+            Turn::Assistant(Reply::Call(c))=>{
+                if !function_name(&c.name) || c.id.trim().is_empty() || !c.arguments.is_object() || !seen.insert(&c.id) {
+                    return Err(Error::Protocol);
+                }
+                outstanding=Some(&c.id);
+                json!({"type":"function_call","name":c.name,"arguments":c.arguments.to_string(),"call_id":c.id})
+            }
+            Turn::ToolResult{call_id,output}=>{
+                if outstanding.take()!=Some(call_id) {return Err(Error::Protocol);}
+                json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()})
+            }
+        });
+    }
+    if outstanding.is_some() || input.is_empty() {
+        return Err(Error::Protocol);
+    }
+    let mut body = json!({"model":model,"input":input,"store":false,"stream":stream,"max_output_tokens":cap.get()});
+    if !req.instructions.is_empty() {
+        body["instructions"] = json!(req.instructions);
+    }
+    if !req.tools.is_empty() {
+        let mut tools = vec![];
+        let mut names = HashSet::new();
+        for spec in req.tools {
+            if !function_name(&spec.name)
+                || !names.insert(&spec.name)
+                || spec.input_schema["type"] != "object"
+            {
+                return Err(Error::UnsupportedModel);
+            }
+            tools.push(json!({"type":"function","name":spec.name,"description":spec.description,"parameters":spec.input_schema,"strict":false}));
+        }
+        body["tools"] = Value::Array(tools);
+        body["parallel_tool_calls"] = json!(batch);
+    }
+    Ok(body)
+}
+
+fn required(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or(Error::Protocol)
+}
+
+fn parse(bytes: &[u8]) -> Result<Value> {
+    if bytes.len() > LIMIT {
+        return Err(Error::StreamLimit);
+    }
+    parse_unique_json::<true>(bytes).map_err(|_| Error::Protocol)
+}
+
+/// Decode a complete Responses JSON document. The Runtime still owns dispatch.
+pub fn decode(bytes: &[u8], batch: bool) -> Result<ModelTurn<Reply>> {
+    output(&parse(bytes)?, batch)
+}
+
+fn output(response: &Value, batch: bool) -> Result<ModelTurn<Reply>> {
+    if response["status"] != "completed"
+        || !response["error"].is_null()
+        || !response["incomplete_details"].is_null()
+    {
+        return Err(Error::Protocol);
+    }
+    let items = response["output"].as_array().ok_or(Error::Protocol)?;
+    let mut ids = HashSet::new();
+    let mut calls = vec![];
+    let mut text = None;
+    let mut reasoning = false;
+    for item in items {
+        if !item["status"].is_null() && item["status"] != "completed" {
+            return Err(Error::Protocol);
+        }
+        match item["type"].as_str() {
+            Some("message") if item["role"] == "assistant" && text.is_none() => {
+                let [part] = item["content"]
+                    .as_array()
+                    .ok_or(Error::Protocol)?
+                    .as_slice()
+                else {
+                    return Err(Error::Protocol);
+                };
+                if part["type"] != "output_text" {
+                    return Err(Error::Protocol);
+                }
+                text = Some(required(&part["text"])?);
+            }
+            Some("function_call") => {
+                let id = required(&item["call_id"])?;
+                let name = required(&item["name"])?;
+                let arguments = parse(required(&item["arguments"])?.as_bytes())?;
+                if calls.len() >= 32
+                    || !function_name(name)
+                    || !ids.insert(id)
+                    || !arguments.is_object()
+                {
+                    return Err(Error::Protocol);
+                }
+                calls.push(ToolCall {
+                    id: id.into(),
+                    name: name.into(),
+                    arguments,
+                });
+            }
+            Some("reasoning") => reasoning = true,
+            _ => return Err(Error::Protocol),
+        }
+    }
+    // Stateless history cannot preserve reasoning items required for a follow-up.
+    if reasoning && !calls.is_empty() {
+        return Err(Error::UnsupportedModel);
+    }
+    match (text, calls.len()) {
+        (Some(s), 0) => Ok(ModelTurn::Single(Reply::Final(json!(s)))),
+        (None, 1) => Ok(ModelTurn::Single(Reply::Call(calls.remove(0)))),
+        (None, 2..) if batch => Ok(ModelTurn::Batch(calls)),
+        _ => Err(Error::Protocol),
+    }
+}
+
+#[async_trait]
+impl ModelProvider for Responses {
+    fn capabilities(&self) -> ModelCapabilities {
+        ModelCapabilities { tool_calling: true }
+    }
+    fn stream_support(&self) -> StreamSupport {
+        StreamSupport::TextAndTools
+    }
+    fn max_output_tokens(&self) -> Option<NonZeroU32> {
+        self.transport.max_completion_tokens
+    }
+    async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
+        self.generate_turn(req).await?.single()
+    }
+    async fn generate_turn(&self, req: ModelRequest<'_>) -> Result<ModelTurn<Reply>> {
+        let mut resp = self.send(req, false).await?;
+        let mut bytes = vec![];
+        while let Some(chunk) = resp.chunk().await.map_err(|_| Error::Model)? {
+            if chunk.len() > LIMIT - bytes.len() {
+                return Err(Error::StreamLimit);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        decode(&bytes, self.batch)
+    }
+    async fn stream(&self, req: ModelRequest<'_>, sink: &mut dyn DeltaSink) -> Result<StreamEnd> {
+        self.stream_turn(req, sink).await?.single()
+    }
+    async fn stream_turn(
+        &self,
+        req: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+    ) -> Result<ModelTurn<StreamEnd>> {
+        let mut resp = self.send(req, true).await?;
+        let mut events = events::Decoder::default();
+        while let Some(chunk) = resp.chunk().await.map_err(|_| Error::Model)? {
+            if let Some(end) = events.feed(&chunk, self.batch, sink).await? {
+                return Ok(end);
+            }
+        }
+        Err(Error::Protocol)
+    }
+}

@@ -35,6 +35,23 @@ pub enum StreamEnd {
     Tool(ToolCall),
 }
 
+/// One provider response. A batch is a proposal, never permission to dispatch.
+/// The default, non-checkpointed ToolLoop serializes 2..=32 ordinary calls.
+#[derive(Debug, PartialEq)]
+pub enum ModelTurn<T> {
+    Single(T),
+    Batch(Vec<ToolCall>),
+}
+
+impl<T> ModelTurn<T> {
+    pub fn single(self) -> Result<T> {
+        match self {
+            Self::Single(value) => Ok(value),
+            Self::Batch(_) => Err(Error::UnsupportedModel),
+        }
+    }
+}
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
     fn capabilities(&self) -> ModelCapabilities {
@@ -54,6 +71,17 @@ pub trait ModelProvider: Send + Sync {
         _sink: &mut dyn DeltaSink,
     ) -> Result<StreamEnd> {
         Err(Error::UnsupportedModel)
+    }
+    /// Optional batch-aware entry points keep existing providers single-call.
+    async fn generate_turn(&self, request: ModelRequest<'_>) -> Result<ModelTurn<Reply>> {
+        self.generate(request).await.map(ModelTurn::Single)
+    }
+    async fn stream_turn(
+        &self,
+        request: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+    ) -> Result<ModelTurn<StreamEnd>> {
+        self.stream(request, sink).await.map(ModelTurn::Single)
     }
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply>;
 }
