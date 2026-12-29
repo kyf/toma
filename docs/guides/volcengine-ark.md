@@ -35,6 +35,17 @@ cargo run --locked -p toma-openai --example ark -- --live
 
 方舟与 OpenAI 的协议兼容度需要按接口、模型版本和功能组合记录。特别是 `max_output_tokens` 包含思考消耗。Toma 当前会在有指令时发送 `instructions`，方舟文档说明该字段与显式缓存有兼容限制。首版不使用 `previous_response_id` 或显式缓存。
 
+## 多轮推理的设计边界
+
+方舟的[Agent 调用说明](https://console.volcengine.com/ark/region:cn-beijing/docs/agent-model-invocation-practice)区分多种推理状态格式。同一模型换版本也可能改变要求。当前 [ModelRequest](../../crates/toma-model/src/lib.rs) 只有指令、历史和工具，[Turn](../../crates/toma-core/src/lib.rs) 没有放置供应商续接状态的字段。单纯替换地址不能解决这类模型的多轮调用。
+
+建议先用无需回传推理项的模型版本验收工具，再按数据授权范围选择一种方式。
+
+- **宿主维护历史**。保留 `store:false`。对需要密文回放的模型，将原始推理项 ID、`encrypted_content` 和顺序存入仅适配器可读的续接状态。下一轮按原顺序重放最近一条用户消息后的全部推理项、函数请求及结果。仅有摘要时不能恢复密文。该状态不进入工具参数、预览或审计正文。
+- **方舟维护历史**。只有在允许云端存储时，才新增显式的 `store:true` 与 `previous_response_id` 选项。续接句柄须绑定作用域、会话和接入点，具备过期和撤销处理。禁止在句柄过期后静默重放已执行过的动作。
+
+两种方式均为后续设计。若要实现，先在模型边界增加可选的续接状态输入与输出，并让检查点同时保存经授权的状态引用。一个 Provider 可同时服务多个会话，不能在实例上缓存一个全局的“上一次回复”。目前的[离线反例](../../integrations/providers/openai/src/responses/tests.rs)验证了携带推理项的工具回复和未完成就收到 `[DONE]` 的函数流均不会交给运行时执行。
+
 ## 何时增加专用实现
 
 1. **仅地址、模型和密钥变化**。继续用现有适配器和独立别名。选择 Chat 时还要验证 `developer` 角色、`store`、`max_completion_tokens` 和工具消息是否受支持。
@@ -46,4 +57,4 @@ cargo run --locked -p toma-openai --example ark -- --live
 - [产品简介](https://console.volcengine.com/ark/region:cn-beijing/docs/product-overview?projectName=default)与[兼容 OpenAI SDK](https://console.volcengine.com/ark/region:cn-beijing/docs/compatible-with-openai-sdk)
 - [模型接入常见问题](https://console.volcengine.com/ark/region:cn-beijing/docs/go-live-faq)说明协议地址与推理接入点 ID
 - [创建 Response](https://console.volcengine.com/ark/region:cn-beijing/docs/create-model-responses-api)与[文本生成](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-text-generation)
-- [函数调用](https://console.volcengine.com/ark/region:cn-beijing/docs/function-calling)与[迁移至 Responses API](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-migration)
+- [Responses 工具调用](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-tool-calling)、[Chat 函数调用](https://console.volcengine.com/ark/region:cn-beijing/docs/function-calling)与[迁移至 Responses API](https://console.volcengine.com/ark/region:cn-beijing/docs/responses-api-migration)

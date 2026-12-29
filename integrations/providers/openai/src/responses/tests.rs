@@ -54,6 +54,23 @@ fn message() -> Value {
 }
 
 #[test]
+fn opaque_reasoning_must_not_be_dropped_to_dispatch_a_tool() {
+    // Synthetic provider state. A final text is usable, but our stateless history
+    // cannot round-trip a required reasoning item alongside a tool result.
+    let state =
+        json!({"type":"reasoning","id":"rs_1","encrypted_content":"opaque-fixture","summary":[]});
+    let text = response(json!([state, message()]));
+    assert_eq!(
+        output(&text, false),
+        Ok(ModelTurn::Single(Reply::Final(json!("通过"))))
+    );
+    for batch in [false, true] {
+        let tool = response(json!([state, call("lookup", "1")]));
+        assert_eq!(output(&tool, batch), Err(Error::UnsupportedModel));
+    }
+}
+
+#[test]
 fn rejects_ambiguous_or_unfinished_actions() {
     let one = call("first", "1");
     for document in [
@@ -96,6 +113,31 @@ async fn feed(events: Vec<Value>, sink: &mut Sink) -> Result<Option<ModelTurn<St
         }
     }
     Ok(None)
+}
+
+#[tokio::test]
+async fn done_marker_cannot_commit_a_function_without_completed_response() {
+    let mut decoder = events::Decoder::default();
+    let mut sink = Sink::default();
+    let frames = [
+        json!({"type":"response.created","response":{"id":"r"}}),
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_1","name":"lookup","call_id":"1","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_1","delta":"{}"}),
+    ];
+    for (i, mut frame) in frames.into_iter().enumerate() {
+        frame["sequence_number"] = json!(i);
+        let bytes = format!("data: {frame}\n\n");
+        assert_eq!(
+            decoder.feed(bytes.as_bytes(), false, &mut sink).await,
+            Ok(None)
+        );
+    }
+    assert_eq!(
+        decoder.feed(b"data: [DONE]\n\n", false, &mut sink).await,
+        Err(Error::Protocol)
+    );
+    assert!(sink.0.is_empty());
 }
 
 #[tokio::test]
