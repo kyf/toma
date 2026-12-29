@@ -8,10 +8,10 @@
 | --- | --- | --- |
 | 定义 | SDK、TOML、模型别名、固定版本模板、ToolLoop 与 Workflow 模板持久化、受权父子实例、长期身份、离线 CLI | 配置迁移与自定义策略版本绑定 |
 | 运行 | 临时 Run、默认 ToolLoop 与固定工作流逐动作恢复和最终结果读取、有界 Session、树级步骤预算与取消、请求字节和 Token 预算、单次运行及内存与 SQLite 共享的模型费用额度和宿主核对、自定义 Strategy、固定工作流、布尔分支与交付前审批、步骤上限、超时、取消、元数据事件、带背压的流式预览、Linux 同机跨进程实例配额 | 完整多步恢复、跨主机配额 |
-| 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、Ollama、Anthropic 和 Gemini 的纯文本请求和响应、输出上限 | 真实服务联调、多模态、模型路由 |
+| 模型 | Echo、Scripted、流式能力预检、Chat Completions 文本与单工具 SSE、Responses 文本与函数流及串行多工具、Ollama、Anthropic 和 Gemini 的纯文本请求和响应、输出上限 | 真实服务联调、多模态、模型路由 |
 | 工具 | 类型化 Tool、`#[tool]` 宏、Schema、白名单、宿主策略、固定地址的只读 HTTP 查询、工具 ID 对应、WriteTool 申请与审批、循环内挂起、审批、独占写入、凭证核对与状态回传 | 批量审批 |
 | 扩展 | Skill 按需发现、资源读取与授权文本引用、MCP 工具发现、显式刷新与目录差异审核、旧引用撤销、输入输出校验、stdio 和 Streamable HTTP 客户端子集、MCP Server 进程内显式导出与可挂载 HTTP 处理器 | 脚本、外部服务与 TLS 联调 |
-| 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约和 MCP 绑定（模拟后端） | 容器及脚本、平台进程、MicroVM、远端后端 |
+| 隔离 | Wasmtime 无导入计算、fuel 与线性内存限制、进程监管契约、Linux Docker 固定脚本与 MCP 绑定 | 通用平台进程、MicroVM、远端后端 |
 | 协作 | 有界邮箱、限时单次回复、同机 Unix 跨进程请求与回复、地址复用隔离、受控子实例、长期实例持久收件、同库发件与离线重投、进程内和本机 Unix 跨进程唤醒、Team 委派、同机跨进程任务去重和预算结算、双向确认移交与授权订阅 | 跨主机协作与 A2A |
 | 服务 | [HTTP 请求处理器](../../apps/toma-server/README.md)、宿主身份、导出别名、同池策略和配额、脱敏审计、销售助手写入恢复、可选的 HTTP 调用追踪、HTTP/1.1 单连接、本机回环监听与受宿主管理的多模板 Echo 子进程、可挂载 gRPC 单次运行与邮箱、Node.js 与 Python grpcio 回环示例 | 更多 SDK 与外部遥测接入 |
 | 数据与治理 | [受权临时文件与版本化工件](../../examples/coding-agent/README.md)、进程内状态、回调、脱敏运行审计、独立 SQLite 归档与显式到期清理、单次写入、ToolLoop、固定工作流和长期实例的内存与 SQLite 检查点、授权知识片段与版本引用、宿主审核的持久事实记忆、离线回归评估与同集对比 | 外部知识索引、多类型记忆管理、追踪、计费、更多真实场景 |
@@ -26,6 +26,7 @@
 - [x] 流式预览和请求字节预算。验证断流、背压、取消和终态，不交付半成品。
 - [x] 按模型别名注册 Token 估算器，校验请求窗口和输出预留。
 - [x] 预检流式文本、工具调用和流式工具组合，验证输出额度字段和输入预留的交互。
+- [x] [Responses 普通及流式协议](../../integrations/providers/openai/README.md)，覆盖同轮多个函数、权限撤回、步骤和取消、终态比对与协议拒绝。
 - [ ] 验证真实模型的分词与输出上限。
 - [x] MCP 动态 Schema 离线校验，技能目录发现与按需加载。
 - [x] 验证 MCP POST 请求、JSON 和 SSE 离线兼容性，覆盖错误帧、截断、通知和总量限制。
@@ -37,9 +38,12 @@
 - [x] [MCP 工具目录刷新](../../integrations/tools/mcp/tests/refresh.rs)。验证多页完整交付、旧引用撤销、输入与输出 Schema 更换、竞争刷新、失败或取消后权限不恢复。
 - [x] [Runtime 工具说明校验](../../integrations/tools/mcp/tests/runtime_offers.rs)。跨身份或目录失效时拒绝公开缓存定义，验证流式请求、后续轮次和预算预留边界。
 - [x] [MCP 目录差异审核](../../integrations/tools/mcp/tests/refresh/review.rs)。按同一客户端的快照比较增删、说明和输入输出 Schema，验证审核期间刷新、空目录及身份隔离，需宿主手动选用。
-- [ ] 完成 MCP 隔离进程、第三方远端 HTTP 对接和容器沙盒。验证未授权文件、网络与进程不能访问，无法满足隔离策略时拒绝。
+- [x] [Linux Docker 受审工作负载](../../integrations/sandbox/process/README.md)。核对非特权身份、只读根目录、无外部网络、资源上限、取消与回收，使用隔离的 MCP 工具。
+- [ ] 在授权的外部环境验收第三方远端 MCP HTTP、TLS 和目标宿主的隔离策略。
 
 ## M2 · 可靠的长期任务
+
+- [x] [独立写入回执](../../integrations/storage/sqlite/tests/recovery/receipts.rs)覆盖每次状态转换、查证、错误凭证、撤权和重开后不重复执行。
 
 - [x] [单次写入的状态与事件](../architecture/write-runs.md)具备实例、任务、运行标识和版本检查，内存与 SQLite 复用同一套契约测试。
 - [x] 强类型写入由宿主提交并审批，恢复时校验权限、版本和参数，业务写入前先独占资格。
@@ -89,6 +93,7 @@
 - [x] [可选纯文本模型适配器](../../integrations/providers/text/README.md)分别实现 Ollama、Anthropic、Gemini 请求和回复转换。离线验证历史、固定目标、凭据位置、输出限制与异常拒绝。
 - [x] [三领域离线评估基线](../../examples/domain-eval/README.md)覆盖销售授权和副作用、教育引用版本、隔离计算与资源超限。支持同集比较、耗时与安全阻断。
 - [x] [编程助手补丁交付](../../examples/coding-agent/README.md)使用私有临时文件，验证版本更新、摘要、异步只读审查、并发决定、权限撤回与取消清理。
+- [x] [三个业务 Agent 的本地验收](../../examples/business-acceptance/README.md)。销售审批和去重、教学引用和记忆撤回、编程补丁的隔离编译、测试与独立交付。
 - [ ] 在经授权的隔离环境复测真实项目补丁、构建与测试证据。
 
 ## M4 · 团队协作

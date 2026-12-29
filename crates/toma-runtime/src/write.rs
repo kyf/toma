@@ -277,6 +277,9 @@ impl<T: WriteTool> WriteRun<'_, T> {
                 check()?;
                 ready()?;
                 let Some(receipt) = self.tool.lookup(context, input).await? else {
+                    self.authorize(key, state.intent())?;
+                    check()?;
+                    ready()?;
                     return Ok(state);
                 };
                 (state, receipt)

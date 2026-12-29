@@ -126,3 +126,75 @@ async fn changed_order_receipt_after_commit_never_reissues_the_write() {
     }
     assert_eq!(rows(dir.path()), 1);
 }
+
+#[tokio::test]
+async fn lookup_result_must_match_the_committed_receipt() {
+    let dir = tempdir().unwrap();
+    let db = SqliteStore::open(dir.path().join("state.db"))
+        .await
+        .unwrap();
+    let orders = Orders::open(dir.path().join("orders.db")).unwrap();
+    let (rt, a, k) = (Runtime::new(Echo), agent(), key("lookup"));
+    let fault = Mismatch(&db, 4);
+    let run = rt.write_run(&a, "v1", &fault, &orders).unwrap();
+    let approved = approve(&run, &k).await;
+    // Simulate loss of the worker after the CRM transaction and before completion.
+    db.commit(&k, approved.revision(), Transition::ReserveWrite)
+        .await
+        .unwrap();
+    let id = k.operation_id(&approved.intent().call).unwrap();
+    orders
+        .write(
+            WriteContext {
+                scope: k.scope(),
+                operation_id: &id,
+            },
+            input(),
+        )
+        .await
+        .unwrap();
+    let token = Cancellation::default();
+    assert_eq!(run.resume(&k, &token).await.unwrap_err(), Error::Storage);
+    assert_eq!(
+        run.resume(&k, &token).await.unwrap().receipt(),
+        Some("order-1")
+    );
+    assert_eq!(rows(dir.path()), 1);
+}
+
+#[tokio::test]
+async fn permission_revoked_inside_completion_suppresses_delivery() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    struct Revoke(MemoryStore, Arc<AtomicBool>);
+    #[async_trait]
+    impl RunStore for Revoke {
+        async fn load(&self, k: &RunKey) -> Result<Option<RunState>> {
+            self.0.load(k).await
+        }
+        async fn commit(&self, k: &RunKey, rev: u64, change: Transition) -> Result<RunState> {
+            let saved = self.0.commit(k, rev, change).await?;
+            if saved.phase() == RunPhase::Completed {
+                self.1.store(false, Ordering::SeqCst);
+            }
+            Ok(saved)
+        }
+    }
+    let enabled = Arc::new(AtomicBool::new(true));
+    let db = Revoke(MemoryStore::default(), enabled.clone());
+    let rt = Runtime::new(Echo).policy(move |_: &Scope, _: &Action| enabled.load(Ordering::SeqCst));
+    let (a, k, tool) = (agent(), key("revoke"), Count::default());
+    let run = rt.write_run(&a, "v1", &db, &tool).unwrap();
+    approve(&run, &k).await;
+    let token = Cancellation::default();
+    assert_eq!(run.resume(&k, &token).await.unwrap_err(), Error::Denied);
+    assert_eq!(
+        db.load(&k).await.unwrap().unwrap().phase(),
+        RunPhase::Completed
+    );
+    db.1.store(true, Ordering::SeqCst);
+    assert_eq!(
+        run.resume(&k, &token).await.unwrap().receipt(),
+        Some("verified")
+    );
+    assert_eq!(tool.writes.load(Ordering::SeqCst), 1);
+}

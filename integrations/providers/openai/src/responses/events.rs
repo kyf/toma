@@ -8,9 +8,24 @@ pub(super) struct Decoder {
     line: Vec<u8>,
     data: Vec<u8>,
     text: String,
-    arguments: HashMap<u64, String>,
+    functions: HashMap<u64, Function>,
+    message: Option<(u64, String)>,
     response_id: Option<String>,
     sequence: Option<u64>,
+}
+
+struct Function {
+    item_id: String,
+    name: String,
+    call_id: String,
+    arguments: String,
+}
+
+fn index(event: &Value) -> Result<u64> {
+    event["output_index"]
+        .as_u64()
+        .filter(|i| *i < 32)
+        .ok_or(Error::Protocol)
 }
 
 impl Decoder {
@@ -67,25 +82,57 @@ impl Decoder {
             "response.created" if self.response_id.is_none() => {
                 self.response_id = Some(required(&event["response"]["id"])?.into())
             }
+            "response.output_item.added" => {
+                let item = &event["item"];
+                let i = index(&event)?;
+                let id = required(&item["id"])?;
+                match item["type"].as_str() {
+                    Some("function_call")
+                        if self.message.is_none() && !self.functions.contains_key(&i) =>
+                    {
+                        if self.functions.values().any(|f| f.item_id == id)
+                            || item["arguments"] != ""
+                        {
+                            return Err(Error::Protocol);
+                        }
+                        self.functions.insert(
+                            i,
+                            Function {
+                                item_id: id.into(),
+                                name: required(&item["name"])?.into(),
+                                call_id: required(&item["call_id"])?.into(),
+                                arguments: String::new(),
+                            },
+                        );
+                    }
+                    Some("message") if self.message.is_none() && self.functions.is_empty() => {
+                        self.message = Some((i, id.into()));
+                    }
+                    Some("reasoning") => (),
+                    _ => return Err(Error::Protocol),
+                }
+            }
             "response.output_text.delta" => {
-                let s = event["delta"].as_str().ok_or(Error::Protocol)?;
-                if !self.arguments.is_empty() {
+                let (i, id) = self.message.as_ref().ok_or(Error::Protocol)?;
+                if index(&event)? != *i
+                    || event["item_id"] != id.as_str()
+                    || event["content_index"] != 0
+                {
                     return Err(Error::Protocol);
                 }
+                let s = event["delta"].as_str().ok_or(Error::Protocol)?;
                 self.text.push_str(s);
                 sink.push(s).await?;
             }
             "response.function_call_arguments.delta" => {
-                let index = event["output_index"]
-                    .as_u64()
-                    .filter(|i| *i < 32)
+                let f = self
+                    .functions
+                    .get_mut(&index(&event)?)
                     .ok_or(Error::Protocol)?;
-                if !self.text.is_empty() {
+                if event["item_id"] != f.item_id {
                     return Err(Error::Protocol);
                 }
-                self.arguments
-                    .entry(index)
-                    .or_default()
+                f.arguments
                     .push_str(event["delta"].as_str().ok_or(Error::Protocol)?);
             }
             "response.completed" => {
@@ -94,24 +141,34 @@ impl Decoder {
                     return Err(Error::Protocol);
                 }
                 let turn = output(resp, batch)?;
-                for (index, args) in &self.arguments {
-                    if resp["output"][*index as usize]["arguments"] != args.as_str() {
+                if let Some((i, id)) = &self.message
+                    && resp["output"][*i as usize]["id"] != id.as_str()
+                {
+                    return Err(Error::Protocol);
+                }
+                for (i, f) in &self.functions {
+                    let item = &resp["output"][*i as usize];
+                    if item["id"] != f.item_id
+                        || item["name"] != f.name
+                        || item["call_id"] != f.call_id
+                        || item["arguments"] != f.arguments
+                    {
                         return Err(Error::Protocol);
                     }
                 }
                 return match turn {
                     ModelTurn::Single(Reply::Final(v))
-                        if v == self.text && self.arguments.is_empty() =>
+                        if v == self.text && self.functions.is_empty() =>
                     {
                         Ok(Some(ModelTurn::Single(StreamEnd::Text)))
                     }
                     ModelTurn::Single(Reply::Call(c))
-                        if self.text.is_empty() && self.arguments.len() == 1 =>
+                        if self.text.is_empty() && self.functions.len() == 1 =>
                     {
                         Ok(Some(ModelTurn::Single(StreamEnd::Tool(c))))
                     }
                     ModelTurn::Batch(calls)
-                        if self.text.is_empty() && self.arguments.len() == calls.len() =>
+                        if self.text.is_empty() && self.functions.len() == calls.len() =>
                     {
                         Ok(Some(ModelTurn::Batch(calls)))
                     }
@@ -121,7 +178,6 @@ impl Decoder {
             "response.in_progress"
             | "response.content_part.added"
             | "response.content_part.done"
-            | "response.output_item.added"
             | "response.output_item.done"
             | "response.output_text.done"
             | "response.function_call_arguments.done" => (),

@@ -4,6 +4,8 @@
 
 | 场景 | 命令 |
 | --- | --- |
+| [销售、教育和编程完整验收](business-acceptance/README.md) | `bash scripts/check-container.sh`（Linux Docker） |
+| [销售和教育本地检查](business-acceptance/README.md) | `cargo run --locked -p toma-business-acceptance` |
 | [最小嵌入式应用](hello-agent/main.rs) | `cargo run --locked -p toma --example hello-agent` |
 | [从工具请求恢复执行](resumable-loop/README.md) | `cargo run --locked -p toma-storage-sqlite --example resumable-loop` |
 | [固定流程审批后创建跟进单](write-workflow/README.md) | `cargo run --locked -p toma-storage-sqlite --example write-workflow` |

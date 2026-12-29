@@ -14,7 +14,9 @@ def isolation():
     assert os.getuid() == 65534
     assert not os.environ.get("TOMA_HOST_ONLY")
     assert not Path("/var/run/docker.sock").exists()
-    assert not Path("/opt/toma/host-only").exists()
+    # Only the container supervisor and this one child are running.
+    assert Path("/proc/1/cmdline").read_bytes().split(b"\0")[0] == b"/usr/bin/timeout"
+    assert os.getppid() == 1
     status = Path("/proc/self/status").read_text()
     assert "NoNewPrivs:\t1" in status
     assert "CapEff:\t0000000000000000" in status
