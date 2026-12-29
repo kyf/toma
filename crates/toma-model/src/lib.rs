@@ -52,8 +52,47 @@ impl<T> ModelTurn<T> {
     }
 }
 
+/// A private, in-memory continuation. The runtime stages a replacement per run
+/// and only publishes it on success. Never serialize it into turns or audit events.
+#[derive(Default, Clone)]
+pub struct ModelState(Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>);
+
+impl ModelState {
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.as_deref()?.downcast_ref()
+    }
+    pub fn replace<T: Send + Sync + 'static>(&mut self, next: T) {
+        self.0 = Some(std::sync::Arc::new(next));
+    }
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
+    /// Opt-in for providers that retain opaque, non-checkpointable state.
+    fn uses_continuation(&self) -> bool {
+        false
+    }
+    fn accepts_parts(&self) -> bool {
+        false
+    }
+    async fn generate_in(
+        &self,
+        request: ModelRequest<'_>,
+        _state: &mut ModelState,
+    ) -> Result<ModelTurn<Reply>> {
+        self.generate_turn(request).await
+    }
+    async fn stream_in(
+        &self,
+        request: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+        _state: &mut ModelState,
+    ) -> Result<ModelTurn<StreamEnd>> {
+        self.stream_turn(request, sink).await
+    }
     fn capabilities(&self) -> ModelCapabilities {
         ModelCapabilities::default()
     }

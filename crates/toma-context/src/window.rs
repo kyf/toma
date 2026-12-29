@@ -38,7 +38,7 @@ pub fn fit<'a>(
 ) -> Result<Window<'a>> {
     let mut start = history
         .iter()
-        .rposition(|turn| matches!(turn, Turn::User(_)))
+        .rposition(|turn| matches!(turn, Turn::User(_) | Turn::UserParts(_)))
         .ok_or(Error::Protocol)?;
     let (current, remainder) = history[start + 1..].as_chunks::<2>();
     for pair in current {
@@ -59,7 +59,13 @@ pub fn fit<'a>(
     }
     while start > 0 {
         let pair = &history[start - 2..start];
-        if !matches!(pair, [Turn::User(_), Turn::Assistant(Reply::Final(_))]) {
+        if !matches!(
+            pair,
+            [
+                Turn::User(_) | Turn::UserParts(_),
+                Turn::Assistant(Reply::Final(_))
+            ]
+        ) {
             return Err(Error::Protocol);
         }
         // Prepending [a,b] inserts a,b, into the nonempty suffix: remove
@@ -98,7 +104,7 @@ pub fn fit_tokens<'a>(
     let current = window
         .turns
         .iter()
-        .rposition(|t| matches!(t, Turn::User(_)))
+        .rposition(|t| matches!(t, Turn::User(_) | Turn::UserParts(_)))
         .ok_or(Error::Protocol)?;
     if current == 0 {
         return Err(Error::ContextLimit);

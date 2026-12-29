@@ -12,6 +12,9 @@ pub(super) struct Decoder {
     message: Option<(u64, String)>,
     response_id: Option<String>,
     sequence: Option<u64>,
+    continuing: bool,
+    terminal: Option<Value>,
+    commentary: HashMap<u64, String>,
 }
 
 struct Function {
@@ -29,6 +32,15 @@ fn index(event: &Value) -> Result<u64> {
 }
 
 impl Decoder {
+    pub(super) fn new(continuing: bool) -> Self {
+        Self {
+            continuing,
+            ..Self::default()
+        }
+    }
+    pub(super) fn terminal(&self) -> Option<&Value> {
+        self.terminal.as_ref()
+    }
     pub(super) async fn feed(
         &mut self,
         chunk: &[u8],
@@ -105,6 +117,11 @@ impl Decoder {
                             },
                         );
                     }
+                    Some("message") if self.continuing && item["phase"] == "commentary" => {
+                        if self.commentary.insert(i, id.into()).is_some() {
+                            return Err(Error::Protocol);
+                        }
+                    }
                     Some("message") if self.message.is_none() && self.functions.is_empty() => {
                         self.message = Some((i, id.into()));
                     }
@@ -113,6 +130,12 @@ impl Decoder {
                 }
             }
             "response.output_text.delta" => {
+                if let Some(id) = self.commentary.get(&index(&event)?) {
+                    if event["item_id"] != id.as_str() {
+                        return Err(Error::Protocol);
+                    }
+                    return Ok(None);
+                }
                 let (i, id) = self.message.as_ref().ok_or(Error::Protocol)?;
                 if index(&event)? != *i
                     || event["item_id"] != id.as_str()
@@ -140,7 +163,16 @@ impl Decoder {
                 if resp["id"].as_str() != self.response_id.as_deref() {
                     return Err(Error::Protocol);
                 }
-                let turn = output(resp, batch)?;
+                let turn = checked_output(resp, batch, self.continuing)?;
+                for (i, id) in &self.commentary {
+                    let item = &resp["output"][*i as usize];
+                    if item["id"] != id.as_str() || item["phase"] != "commentary" {
+                        return Err(Error::Protocol);
+                    }
+                }
+                if self.continuing {
+                    self.terminal = Some(resp.clone());
+                }
                 if let Some((i, id)) = &self.message
                     && resp["output"][*i as usize]["id"] != id.as_str()
                 {
@@ -175,7 +207,14 @@ impl Decoder {
                     _ => Err(Error::Protocol),
                 };
             }
-            "response.in_progress"
+            "response.reasoning_summary_part.added"
+            | "response.reasoning_summary_part.done"
+            | "response.reasoning_summary_text.delta"
+            | "response.reasoning_summary_text.done"
+            | "response.reasoning_text.delta"
+            | "response.reasoning_text.done"
+            | "response.output_text.annotation.added"
+            | "response.in_progress"
             | "response.content_part.added"
             | "response.content_part.done"
             | "response.output_item.done"

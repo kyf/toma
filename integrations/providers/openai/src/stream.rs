@@ -25,8 +25,8 @@ impl Function {
         })
     }
     fn finish(self) -> Result<ToolCall> {
-        let arguments: Value =
-            serde_json::from_str(&self.arguments).map_err(|_| Error::Protocol)?;
+        let arguments: Value = toma_core::parse_unique_json::<true>(self.arguments.as_bytes())
+            .map_err(|_| Error::Protocol)?;
         if !arguments.is_object() {
             return Err(Error::Protocol);
         }
@@ -54,7 +54,8 @@ impl Completion {
         if self.end.is_some() {
             return Err(Error::Protocol);
         }
-        let chunk: Value = serde_json::from_str(frame).map_err(|_| Error::Protocol)?;
+        let chunk: Value =
+            toma_core::parse_unique_json::<true>(frame.as_bytes()).map_err(|_| Error::Protocol)?;
         if chunk.get("error").is_some() {
             return Err(Error::Model);
         }

@@ -32,7 +32,7 @@ pub struct ToolLoop;
 impl Strategy for ToolLoop {
     fn decide(&self, history: &[Turn]) -> Result<Action> {
         match history.last().ok_or(Error::Protocol)? {
-            Turn::User(_) | Turn::ToolResult { .. } => Ok(Action::CallModel),
+            Turn::User(_) | Turn::UserParts(_) | Turn::ToolResult { .. } => Ok(Action::CallModel),
             Turn::Assistant(Reply::Call(call)) => Ok(Action::CallTool(call.clone())),
             Turn::Assistant(Reply::Final(value)) => Ok(Action::Complete(value.clone())),
         }

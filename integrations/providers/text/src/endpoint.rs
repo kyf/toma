@@ -46,12 +46,19 @@ impl Endpoint {
 
     /// Append protocol-owned path segments without replacing the gateway prefix.
     pub fn post(&self, segments: &[&str]) -> Result<RequestBuilder> {
+        self.request(reqwest::Method::POST, segments)
+    }
+
+    pub fn request(&self, method: reqwest::Method, segments: &[&str]) -> Result<RequestBuilder> {
+        if segments.iter().any(|s| matches!(*s, "" | "." | "..")) {
+            return Err(invalid());
+        }
         let mut url = self.base.clone();
         url.path_segments_mut()
             .map_err(|_| invalid())?
             .pop_if_empty()
             .extend(segments);
-        Ok(self.client.post(url))
+        Ok(self.client.request(method, url))
     }
 
     pub async fn send(&self, request: Request) -> Result<serde_json::Value> {

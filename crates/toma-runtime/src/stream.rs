@@ -66,6 +66,7 @@ impl DeltaSink for Collector<'_> {
 pub(crate) async fn collect(
     model: &dyn ModelProvider,
     request: ModelRequest<'_>,
+    state: &mut toma_model::ModelState,
     tx: &Sender<Preview>,
     run_id: u64,
     step: u32,
@@ -80,7 +81,7 @@ pub(crate) async fn collect(
         text: String::new(),
         failure: None,
     };
-    let end = model.stream_turn(request, &mut sink).await?;
+    let end = model.stream_in(request, &mut sink, state).await?;
     if let Some(failure) = sink.failure {
         return Err(failure);
     }

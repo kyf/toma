@@ -32,7 +32,7 @@ use std::{
 };
 use tokio::sync::watch;
 use toma_core::*;
-use toma_model::{ModelProvider, ModelTurn};
+use toma_model::{ModelProvider, ModelState, ModelTurn};
 use toma_policy::Policy;
 use toma_sandbox::Sandbox;
 use toma_skill::Skill;
@@ -282,6 +282,41 @@ impl Runtime {
         self.run_with(agent, scope, input, &Cancellation::default())
             .await
     }
+    /// Supply ordered text/media content to a capable model without altering text runs.
+    pub async fn run_parts(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        parts: Vec<ContentPart>,
+    ) -> RunReport {
+        self.run_history(
+            agent,
+            scope,
+            vec![Turn::UserParts(parts)],
+            &Cancellation::default(),
+            None,
+            None,
+        )
+        .await
+    }
+    pub async fn run_parts_stream(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        parts: Vec<ContentPart>,
+        cancel: &Cancellation,
+        previews: Sender<Preview>,
+    ) -> RunReport {
+        self.run_history(
+            agent,
+            scope,
+            vec![Turn::UserParts(parts)],
+            cancel,
+            Some(&previews),
+            None,
+        )
+        .await
+    }
     pub async fn run_with(
         &self,
         agent: &Agent,
@@ -327,11 +362,31 @@ impl Runtime {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
+        self.run_exchange(
+            agent,
+            scope,
+            (history, &mut ModelState::default()),
+            cancel,
+            previews,
+            control,
+        )
+        .await
+    }
+
+    async fn run_exchange(
+        &self,
+        agent: &Agent,
+        scope: &Scope,
+        exchange: (Vec<Turn>, &mut ModelState),
+        cancel: &Cancellation,
+        previews: Option<&Sender<Preview>>,
+        control: Option<&instance::Control<'_>>,
+    ) -> RunReport {
         let segment = self
             .run_segment(
                 agent,
                 scope,
-                history,
+                exchange,
                 cancel,
                 SegmentOptions {
                     previews,
@@ -387,7 +442,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        history: Vec<Turn>,
+        exchange: (Vec<Turn>, &mut ModelState),
         cancel: &Cancellation,
         options: SegmentOptions<'_>,
     ) -> Segment {
@@ -411,7 +466,7 @@ impl Runtime {
                 }=>Err(error),
                 _=stream::disconnected(previews)=>Err(Error::Cancelled),
                 _=tokio::time::sleep_until(deadline)=>Err(Error::Timeout),
-                result=self.execute(agent,scope,history,&mut journal,cancel,deadline)=>result,
+                result=self.execute(agent,scope,exchange,&mut journal,cancel,deadline)=>result,
             }
         };
         journal.finish(output)
@@ -505,7 +560,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        mut history: Vec<Turn>,
+        (mut history, state): (Vec<Turn>, &mut ModelState),
         journal: &mut Journal<'_>,
         cancel: &Cancellation,
         deadline: tokio::time::Instant,
@@ -559,6 +614,16 @@ impl Runtime {
                         &[]
                     };
                     self.check_offers(scope, offered)?;
+                    if model.provider.uses_continuation()
+                        && (journal.checkpoint.is_some() || agent.strategy.is_some())
+                    {
+                        return Err(Error::UnsupportedModel);
+                    }
+                    if !model.provider.accepts_parts()
+                        && history.iter().any(|t| matches!(t, Turn::UserParts(_)))
+                    {
+                        return Err(Error::UnsupportedModel);
+                    }
                     let (request, reservation) =
                         model.request(def, scope, &instructions, offered, &history, journal)?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
@@ -593,11 +658,18 @@ impl Runtime {
                     // Host callbacks and asynchronous reservations can invalidate the offer.
                     self.check_offers(scope, offered)?;
                     journal.check_wait(cancel, deadline)?;
+                    // Never reintroduce a pair removed by a context window.
+                    if request.history.len() != history.len()
+                        && matches!(history.last(), Some(Turn::User(_) | Turn::UserParts(_)))
+                    {
+                        state.clear();
+                    }
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
                                 model.provider.as_ref(),
                                 request,
+                                state,
                                 tx,
                                 journal.id,
                                 journal.step,
@@ -605,7 +677,7 @@ impl Runtime {
                             )
                             .await?
                         }
-                        None => model.provider.generate_turn(request).await?,
+                        None => model.provider.generate_in(request, state).await?,
                     };
                     match reply {
                         ModelTurn::Single(reply) => history.push(Turn::Assistant(reply)),
@@ -712,6 +784,7 @@ pub struct Session<'a> {
     agent: &'a Agent,
     scope: Scope,
     turns: Vec<Turn>,
+    state: ModelState,
     max_pairs: usize,
 }
 impl Runtime {
@@ -729,12 +802,14 @@ impl Runtime {
             agent,
             scope,
             turns: vec![],
+            state: ModelState::default(),
             max_pairs,
         })
     }
 }
 impl Session<'_> {
     pub fn clear(&mut self) {
+        self.state.clear();
         self.turns.clear()
     }
     pub async fn send(&mut self, input: &str) -> RunReport {
@@ -756,17 +831,49 @@ impl Session<'_> {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
-        let user = Turn::User(input.into());
+        self.send_turn(Turn::User(input.into()), cancel, previews, control)
+            .await
+    }
+    pub async fn send_parts(&mut self, parts: Vec<ContentPart>) -> RunReport {
+        self.send_turn(Turn::UserParts(parts), &Cancellation::default(), None, None)
+            .await
+    }
+    pub async fn send_parts_stream(
+        &mut self,
+        parts: Vec<ContentPart>,
+        cancel: &Cancellation,
+        previews: Sender<Preview>,
+    ) -> RunReport {
+        self.send_turn(Turn::UserParts(parts), cancel, Some(&previews), None)
+            .await
+    }
+    async fn send_turn(
+        &mut self,
+        user: Turn,
+        cancel: &Cancellation,
+        previews: Option<&Sender<Preview>>,
+        control: Option<&instance::Control<'_>>,
+    ) -> RunReport {
+        let mut staged = self.state.clone();
         let mut history = self.turns.clone();
         history.push(user.clone());
         let report = self
             .runtime
-            .run_history(self.agent, &self.scope, history, cancel, previews, control)
+            .run_exchange(
+                self.agent,
+                &self.scope,
+                (history, &mut staged),
+                cancel,
+                previews,
+                control,
+            )
             .await;
         if let Ok(value) = &report.output {
             if self.turns.len() == 2 * self.max_pairs {
                 self.turns.drain(..2);
+                staged.clear();
             }
+            self.state = staged;
             self.turns.push(user);
             self.turns
                 .push(Turn::Assistant(Reply::Final(value.clone())));

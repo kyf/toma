@@ -9,8 +9,12 @@ description = "OpenAI Chat Completions and Responses text and tool adapters."
 workspace = true
 
 [dependencies]
+base64 = "0.22"
 async-trait.workspace = true
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["multipart"] }
+futures-util = { workspace = true, features = ["sink"] }
+tokio = { workspace = true, features = ["net"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 serde_json.workspace = true
 toma-core.workspace = true
 toma-model.workspace = true
