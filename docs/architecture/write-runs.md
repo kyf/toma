@@ -34,3 +34,7 @@ stateDiagram-v2
 - [内存](../../integrations/storage/memory/README.md)适合短期测试。
 - [SQLite](../../integrations/storage/sqlite/README.md)适合单机持久化。中断后重新打开同一文件，使用相同 RunKey。
 - [共同测试](../../tests/compatibility/README.md)覆盖并发、终态、载荷限制、失败回滚、越权键查询和事件脱敏。[SQLite 专项测试](../../integrations/storage/sqlite/tests/contract.rs)覆盖重开和损坏记录保护。状态校验不能防止具有数据库写权限的攻击者篡改记录。存储访问和备份由宿主保护。
+
+## 提交回执
+
+每次写入前，WriteRun 使用预期的上一份状态和本次变更推演完整记录。返回的键、历史、审批人、终态和业务凭证都必须相符。回执不匹配时返回 Storage。事务可能已经生效，应保留原键，重新加载并核对。已领取的写入只查凭证。完成后交付前复核授权。参见[提交后故障注入](../../integrations/storage/sqlite/tests/recovery/receipts.rs)。

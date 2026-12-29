@@ -1,7 +1,7 @@
 //! Per-run preview channel. Only a successful terminal reply enters the agent loop.
 use tokio::sync::mpsc::Sender;
 use toma_core::{Error, Reply, Result};
-use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
+use toma_model::{DeltaSink, ModelProvider, ModelRequest, ModelTurn, StreamEnd};
 
 const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -70,7 +70,7 @@ pub(crate) async fn collect(
     run_id: u64,
     step: u32,
     redact: bool,
-) -> Result<Reply> {
+) -> Result<ModelTurn<Reply>> {
     let mut sink = Collector {
         tx,
         run_id,
@@ -80,13 +80,18 @@ pub(crate) async fn collect(
         text: String::new(),
         failure: None,
     };
-    let end = model.stream(request, &mut sink).await?;
+    let end = model.stream_turn(request, &mut sink).await?;
     if let Some(failure) = sink.failure {
         return Err(failure);
     }
     match end {
-        StreamEnd::Text if !sink.text.trim().is_empty() => Ok(Reply::Final(sink.text.into())),
-        StreamEnd::Tool(call) if sink.text.is_empty() => Ok(Reply::Call(call)),
+        ModelTurn::Single(StreamEnd::Text) if !sink.text.trim().is_empty() => {
+            Ok(ModelTurn::Single(Reply::Final(sink.text.into())))
+        }
+        ModelTurn::Single(StreamEnd::Tool(call)) if sink.text.is_empty() => {
+            Ok(ModelTurn::Single(Reply::Call(call)))
+        }
+        ModelTurn::Batch(calls) if sink.text.is_empty() => Ok(ModelTurn::Batch(calls)),
         _ => Err(Error::Protocol),
     }
 }

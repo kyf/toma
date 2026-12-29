@@ -32,7 +32,7 @@ use std::{
 };
 use tokio::sync::watch;
 use toma_core::*;
-use toma_model::ModelProvider;
+use toma_model::{ModelProvider, ModelTurn};
 use toma_policy::Policy;
 use toma_sandbox::Sandbox;
 use toma_skill::Skill;
@@ -528,6 +528,7 @@ impl Runtime {
             contract,
         } = self.prepare(def)?;
 
+        let mut queued = std::collections::VecDeque::<ToolCall>::new();
         let mut seen = HashSet::new();
         if journal.checkpoint.is_some() {
             seen.extend(history.iter().filter_map(|turn| match turn {
@@ -604,9 +605,42 @@ impl Runtime {
                             )
                             .await?
                         }
-                        None => model.provider.generate(request).await?,
+                        None => model.provider.generate_turn(request).await?,
                     };
-                    history.push(Turn::Assistant(reply));
+                    match reply {
+                        ModelTurn::Single(reply) => history.push(Turn::Assistant(reply)),
+                        ModelTurn::Batch(calls) => {
+                            // Check the entire envelope before any effect. Each call still
+                            // goes through the normal step, policy and dispatch path below.
+                            if journal.checkpoint.is_some() || agent.strategy.is_some() {
+                                return Err(Error::UnsupportedModel);
+                            }
+                            if !(2..=32).contains(&calls.len()) {
+                                return Err(Error::Protocol);
+                            }
+                            if def.max_steps - step < calls.len() as u32 + 2 {
+                                return Err(Error::StepLimit);
+                            }
+                            let mut ids = HashSet::new();
+                            for call in &calls {
+                                if call.id.trim().is_empty()
+                                    || seen.contains(&call.id)
+                                    || !ids.insert(&call.id)
+                                    || !call.arguments.is_object()
+                                {
+                                    return Err(Error::Protocol);
+                                }
+                                if !offered.iter().any(|spec| spec.name == call.name) {
+                                    return Err(Error::Denied);
+                                }
+                                self.check_tool_binding(scope, &call.name)?;
+                            }
+                            queued = calls.into();
+                            history.push(Turn::Assistant(Reply::Call(
+                                queued.pop_front().ok_or(Error::Protocol)?,
+                            )));
+                        }
+                    }
                     journal.record(EventKind::ModelFinished);
                 }
                 Action::RequestWrite { .. } => return Err(Error::Denied),
@@ -647,6 +681,9 @@ impl Runtime {
                     };
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });
+                    if let Some(next) = queued.pop_front() {
+                        history.push(Turn::Assistant(Reply::Call(next)));
+                    }
                 }
                 Action::Complete(value) => {
                     let validated = output::validate(contract, scope, value)?;

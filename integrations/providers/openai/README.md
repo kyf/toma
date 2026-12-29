@@ -17,3 +17,11 @@
 该适配器声明 StreamSupport::TextAndTools。函数名只接受 1 到 64 个 ASCII 字母、数字、下划线或连字符，参数 Schema 必须明确为 object。使用标量参数的本地 Rust 工具需先将参数包装为结构体。完整回复和 SSE 均拒绝多个选择、混合内容、旧式 function_call 和非文本音频。
 
 配置了 Runtime 的估算器时，输入预算会至少预留适配器声明的完成额度。运行时只负责估算，实际分词、计费与供应商响应仍须在受权环境核对。
+
+## Responses API
+
+`Responses::new(model, key, max_output_tokens)?` 走固定 HTTPS 地址，显式关闭存储、重试、重定向和代理。历史由宿主提供。工具输入采用非严格模式，实际参数由运行时和宿主验证。支持文本、普通函数和流式响应。接收到完整终态后核对文本或每项参数，再交给运行时。拒绝截断、重复字段、混合文本与函数、拒答、携带推理项的工具轮次以及内置工具。需要保存推理项的模型暂不适用。
+
+显式选用 `allow_batches()` 后，临时默认 ToolLoop 可按顺序执行同一响应中的 2 至 32 项函数调用。每项各占一个步骤，逐次验权，不并行执行。后续失败不能回滚已成功的调用。批次禁止用于持久化任务和自定义策略。单次调用接口 generate 和 stream 遇到批次会拒绝，批次入口为 generate_turn 和 stream_turn。写操作仍由独立审批接口管理。
+
+本地执行 `cargo test --locked -p toma-openai` 验证固定样本。授权后设置 OPENAI_MODEL、OPENAI_API_KEY，执行 `cargo run --locked -p toma-openai --example responses -- --live`，会发送两次固定探针，可能产生费用。仅输出校验结果。参见 [Responses 函数调用](https://developers.openai.com/api/docs/guides/function-calling/)及[流式事件](https://developers.openai.com/api/docs/guides/streaming-responses/)。

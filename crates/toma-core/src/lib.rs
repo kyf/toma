@@ -1,4 +1,6 @@
 //! Runtime contracts. Provider-specific wire types belong in integrations.
+mod json;
+pub use json::parse_unique_json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;

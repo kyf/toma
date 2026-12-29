@@ -516,3 +516,6 @@ async fn revocation_after_reservation_suppresses_the_write() {
     assert_eq!(tool.lookups.load(Ordering::SeqCst), 1);
     assert_eq!(tool.writes.load(Ordering::SeqCst), 0);
 }
+
+#[path = "recovery/receipts.rs"]
+mod receipts;

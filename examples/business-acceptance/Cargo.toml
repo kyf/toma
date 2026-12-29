@@ -1,0 +1,25 @@
+[package]
+name = "toma-business-acceptance"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+toma.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+tempfile.workspace = true
+rusqlite.workspace = true
+toma-openai = { path = "../../integrations/providers/openai" }
+toma-storage-sqlite = { path = "../../integrations/storage/sqlite" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+toma-docker = { path = "../../integrations/sandbox/process" }
+toma-mcp = { path = "../../integrations/tools/mcp" }
+toma-storage-temporary = { path = "../../integrations/storage/temporary" }
+toma-mock.workspace = true

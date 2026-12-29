@@ -175,7 +175,7 @@ struct Record {
 }
 
 /// A checkpoint contains its short, append-only transition history (at most four entries).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct RunState(Record);
 
 impl std::fmt::Debug for RunState {
