@@ -1,6 +1,6 @@
 # 隔离进程的宿主契约
 
-[ProcessSupervisor](../../../crates/toma-sandbox/src/process.rs) 和 [IsolatedTool](../../tools/mcp/src/isolated.rs) 已有可执行的内存管道测试。仓库当前没有可直接运行任意程序的系统进程后端。仅创建子进程或给出能力声明都无法证明隔离。
+[ProcessSupervisor](../../../crates/toma-sandbox/src/process.rs) 和 [IsolatedTool](../../tools/mcp/src/isolated.rs) 已有可执行的内存管道测试。当前提供 Linux Docker 适配器，宿主只能选择审核过的本机镜像。仅创建子进程或给出能力声明都无法证明隔离。
 
 ## 后端必须实现的约束
 
@@ -20,3 +20,13 @@
 | 清理失败或超时 | 抑制成功结果，关闭该管理器及全部克隆，返回 Sandbox，宿主核对残留后再创建管理器 |
 
 [生命周期测试](../../../crates/toma-sandbox/tests/lifecycle.rs)使用模拟作业与虚拟时钟。[MCP 测试](../../tools/mcp/tests/isolated.rs)从 SDK 经策略和运行时到达内存管道。真实后端上线前需要单独验证未授权文件、网络、环境和进程不可用，超限后无残留资源。参见[未决选择](../../../docs/roadmap/questions.md)。
+
+## Linux Docker 首个适配器
+
+用 `Docker::from_trusted_image("sha256:…")` 绑定经审核的本地完整镜像 ID，交给 ProcessSupervisor。仅支持 Linux、cgroup v2、标准本机 Docker 套接字、启用 seccomp 和资源控制的可信守护进程。镜像内需提供可信 GNU timeout 和固定入口 /opt/toma/entry。拒绝可变标签、隐式下载及镜像卷。禁止在镜像中封装凭证或使用来自用户的镜像。适配器不会验证镜像供应链。
+
+每次创建新的只读根文件系统、无外部网络、非特权 UID、无附加能力的容器，仅提供 16 MiB 不可执行临时目录。标准流按合计字节限制，stderr 不回传。内存 32 MiB 至 4 GiB，进程数 2 至 128，输出至多 4 MiB。半核配额，墙钟限制 1 至 300 秒，按整秒向下取整，CPU 总预算不得小于墙钟限制。回收时限至少 5 秒。准入检查、容器创建和执行都计入宿主时限。
+
+正常与取消路径由独立线程强制清除容器并核对 ID 已消失。无法确认时关闭该监管器。宿主异常退出后由容器内超时程序和 Docker 自动删除提供后备。若在创建后启动前崩溃，可能残留未启动容器，管理员可按 toma.isolated=1 标签和容器 ID 核对。仅适用于审核过的工作负载，不承诺对恶意镜像的强隔离。
+
+在可信 Linux 开发机执行 `bash scripts/check-container.sh`。它从本机系统 Python、Node.js、动态库和固定示例生成临时镜像，运行隔离检查、取消回收与输出超限检查。需要 Docker 权限，不挂载工作树，不传递用户凭据或拉取外部镜像。

@@ -1,0 +1,11 @@
+{
+  "name": "check_patch",
+  "inputSchema": {
+    "type": "object", "additionalProperties": false, "required": ["patch"],
+    "properties": {"patch": {"type": "string", "maxLength": 512}}
+  },
+  "outputSchema": {
+    "type": "object", "additionalProperties": false, "required": ["built", "passed"],
+    "properties": {"built": {"type": "boolean"}, "passed": {"type": "integer", "minimum": 0, "maximum": 4}}
+  }
+}

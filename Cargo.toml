@@ -17,6 +17,7 @@ members = [
     "integrations/storage/temporary",
     "integrations/storage/sqlite",
     "integrations/sandbox/wasmtime",
+    "integrations/sandbox/process",
     "apps/toma-cli",
     "apps/toma-server",
     "apps/toma-local-server",

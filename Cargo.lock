@@ -2126,6 +2126,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "toma-docker"
+version = "0.1.0-dev"
+dependencies = [
+ "async-trait",
+ "serde_json",
+ "tokio",
+ "toma",
+ "toma-core",
+ "toma-mcp",
+ "toma-sandbox",
+]
+
+[[package]]
 name = "toma-engine"
 version = "0.1.0-dev"
 dependencies = [
