@@ -7,7 +7,7 @@ use toma_model::{ModelProvider, ModelRequest};
 use toma_text_transport as wire;
 
 pub struct Anthropic {
-    client: reqwest::Client,
+    endpoint: wire::Endpoint,
     model: String,
     max: NonZeroU32,
     secret: reqwest::header::HeaderValue,
@@ -20,11 +20,17 @@ impl Anthropic {
         }
         let max = wire::validate(model, max_output_tokens)?;
         Ok(Self {
-            client: wire::client(false)?,
+            endpoint: wire::Endpoint::new("https://api.anthropic.com")?,
             model: model.to_owned(),
             max,
             secret: wire::credential(key, true)?,
         })
+    }
+
+    /// Override the host-owned API prefix. The adapter appends `/v1/messages`.
+    pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
+        self.endpoint = wire::Endpoint::new(base.as_ref())?;
+        Ok(self)
     }
 
     fn request(&self, request: ModelRequest<'_>) -> Result<reqwest::Request> {
@@ -36,8 +42,8 @@ impl Anthropic {
         if !request.instructions.is_empty() {
             body["system"] = request.instructions.into();
         }
-        self.client
-            .post("https://api.anthropic.com/v1/messages")
+        self.endpoint
+            .post(&["v1", "messages"])?
             .header("anthropic-version", "2026-10-21")
             .header("authorization", self.secret.clone())
             .json(&body)
@@ -65,7 +71,7 @@ impl ModelProvider for Anthropic {
 
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
         let req = self.request(request)?;
-        decode(&wire::send(&self.client, req).await?)
+        decode(&self.endpoint.send(req).await?)
     }
 }
 
@@ -75,7 +81,24 @@ mod tests {
     use toma_core::Turn;
 
     #[test]
-    fn fixed_destination_history_and_output_limit() -> Result<()> {
+    fn custom_prefix_preserves_protocol_and_credentials() -> Result<()> {
+        let adapter = Anthropic::new("test-model", "fixture", 42)?
+            .with_base_url("https://gateway.example/team/api-v2/")?;
+        let request = adapter.request(ModelRequest {
+            instructions: "",
+            history: &[Turn::User("hi".into())],
+            tools: &[],
+        })?;
+        assert_eq!(
+            request.url().as_str(),
+            "https://gateway.example/team/api-v2/v1/messages"
+        );
+        assert_eq!(request.headers()["authorization"], "Bearer fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn default_destination_history_and_output_limit() -> Result<()> {
         let adapter = Anthropic::new("test-model", "fixture", 42)?;
         assert_eq!(adapter.max_output_tokens(), NonZeroU32::new(42));
         assert!(!adapter.capabilities().tool_calling);

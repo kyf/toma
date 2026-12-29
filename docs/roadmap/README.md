@@ -90,7 +90,7 @@
 - [x] [只读 Workflow 逐动作恢复](../architecture/workflow.md)。验证分支与工具结果关联、竞争领取、进程退出、预算、沙盒绑定、交付验权和中断核对。
 - [x] [Workflow 最终交付审批](../../examples/reviewed-workflow/README.md)。验证所有分支的必经审批、完整候选绑定、竞争决定、撤权、中断重开及拒绝后禁止交付。
 - [x] [固定流程写入审批](../../examples/write-workflow/README.md)。验证版本和强类型参数绑定、竞争执行、撤回、进程退出、只查凭证、状态回传、多个写入与交付审批。
-- [x] [可选纯文本模型适配器](../../integrations/providers/text/README.md)分别实现 Ollama、Anthropic、Gemini 请求和回复转换。离线验证历史、固定目标、凭据位置、输出限制与异常拒绝。
+- [x] [可选纯文本模型适配器](../../integrations/providers/text/README.md)分别实现 Ollama、Anthropic、Gemini 请求和回复转换。离线验证历史、默认与自定义目标、凭据位置、输出限制与异常拒绝。
 - [x] [三领域离线评估基线](../../examples/domain-eval/README.md)覆盖销售授权和副作用、教育引用版本、隔离计算与资源超限。支持同集比较、耗时与安全阻断。
 - [x] [编程助手补丁交付](../../examples/coding-agent/README.md)使用私有临时文件，验证版本更新、摘要、异步只读审查、并发决定、权限撤回与取消清理。
 - [x] [三个业务 Agent 的本地验收](../../examples/business-acceptance/README.md)。销售审批和去重、教学引用和记忆撤回、编程补丁的隔离编译、测试与独立交付。

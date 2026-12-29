@@ -20,11 +20,7 @@ enum Fixture {
 
 fn runtime(live: bool, fixture: Fixture) -> Check<Runtime> {
     if live {
-        let provider = Responses::new(
-            std::env::var("OPENAI_MODEL")?,
-            std::env::var("OPENAI_API_KEY")?,
-            1024,
-        )?;
+        let provider = Responses::from_env(1024)?;
         return Ok(Runtime::new(if matches!(fixture, Fixture::Sales) {
             provider.allow_batches()
         } else {

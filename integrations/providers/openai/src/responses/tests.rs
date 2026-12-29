@@ -5,6 +5,44 @@ use std::sync::{
 };
 use toma::{Action, Agent, DynTool, Runtime, Scope, ToolSpec};
 
+#[test]
+fn ark_prefix_changes_only_the_destination() -> Result<()> {
+    let build = |provider: &Responses| {
+        provider
+            .request(
+                ModelRequest {
+                    instructions: "",
+                    history: &[Turn::User("ping".into())],
+                    tools: &[],
+                },
+                false,
+            )?
+            .build()
+            .map_err(|_| Error::Model)
+    };
+    let provider = Responses::new("ep-example", "fixture", 1024)?;
+    let original = build(&provider)?;
+    let ark = build(&provider.with_base_url("https://ark.cn-beijing.volces.com/api/v3/")?)?;
+    assert_eq!(
+        original.url().as_str(),
+        "https://api.openai.com/v1/responses"
+    );
+    assert_eq!(
+        ark.url().as_str(),
+        "https://ark.cn-beijing.volces.com/api/v3/responses"
+    );
+    assert_eq!(ark.headers(), original.headers());
+    assert_eq!(
+        ark.body().unwrap().as_bytes(),
+        original.body().unwrap().as_bytes()
+    );
+    assert!(matches!(
+        Responses::new("ep-test", "fixture", 42)?.with_base_url("http://gateway.example"),
+        Err(Error::Config(_))
+    ));
+    Ok(())
+}
+
 fn call(name: &str, id: &str) -> Value {
     json!({"type":"function_call","id":format!("fc_{id}"),"status":"completed","name":name,"call_id":id,"arguments":"{}"})
 }
@@ -13,6 +51,23 @@ fn response(items: Value) -> Value {
 }
 fn message() -> Value {
     json!({"type":"message","id":"msg","role":"assistant","content":[{"type":"output_text","text":"通过"}]})
+}
+
+#[test]
+fn opaque_reasoning_must_not_be_dropped_to_dispatch_a_tool() {
+    // Synthetic provider state. A final text is usable, but our stateless history
+    // cannot round-trip a required reasoning item alongside a tool result.
+    let state =
+        json!({"type":"reasoning","id":"rs_1","encrypted_content":"opaque-fixture","summary":[]});
+    let text = response(json!([state, message()]));
+    assert_eq!(
+        output(&text, false),
+        Ok(ModelTurn::Single(Reply::Final(json!("通过"))))
+    );
+    for batch in [false, true] {
+        let tool = response(json!([state, call("lookup", "1")]));
+        assert_eq!(output(&tool, batch), Err(Error::UnsupportedModel));
+    }
 }
 
 #[test]
@@ -58,6 +113,31 @@ async fn feed(events: Vec<Value>, sink: &mut Sink) -> Result<Option<ModelTurn<St
         }
     }
     Ok(None)
+}
+
+#[tokio::test]
+async fn done_marker_cannot_commit_a_function_without_completed_response() {
+    let mut decoder = events::Decoder::default();
+    let mut sink = Sink::default();
+    let frames = [
+        json!({"type":"response.created","response":{"id":"r"}}),
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"function_call","id":"fc_1","name":"lookup","call_id":"1","arguments":""}}),
+        json!({"type":"response.function_call_arguments.delta","output_index":0,"item_id":"fc_1","delta":"{}"}),
+    ];
+    for (i, mut frame) in frames.into_iter().enumerate() {
+        frame["sequence_number"] = json!(i);
+        let bytes = format!("data: {frame}\n\n");
+        assert_eq!(
+            decoder.feed(bytes.as_bytes(), false, &mut sink).await,
+            Ok(None)
+        );
+    }
+    assert_eq!(
+        decoder.feed(b"data: [DONE]\n\n", false, &mut sink).await,
+        Err(Error::Protocol)
+    );
+    assert!(sink.0.is_empty());
 }
 
 #[tokio::test]

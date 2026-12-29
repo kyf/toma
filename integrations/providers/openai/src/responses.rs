@@ -20,10 +20,25 @@ pub struct Responses {
 
 impl Responses {
     pub fn new(model: impl Into<String>, key: impl Into<String>, max_output: u32) -> Result<Self> {
+        Self::from_transport(OpenAi::new(model, key)?, max_output)
+    }
+
+    /// Use the same explicit environment configuration as [OpenAi::from_env].
+    pub fn from_env(max_output: u32) -> Result<Self> {
+        Self::from_transport(OpenAi::from_env()?, max_output)
+    }
+
+    fn from_transport(transport: OpenAi, max_output: u32) -> Result<Self> {
         Ok(Self {
-            transport: OpenAi::new(model, key)?.max_completion_tokens(max_output)?,
+            transport: transport.max_completion_tokens(max_output)?,
             batch: false,
         })
+    }
+
+    /// Override the API prefix, including any version. Appends `/responses`.
+    pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
+        self.transport = self.transport.with_base_url(base)?;
+        Ok(self)
     }
 
     /// Opt in only for a non-checkpointed default ToolLoop.
@@ -32,7 +47,7 @@ impl Responses {
         self
     }
 
-    async fn send(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::Response> {
+    fn request(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::RequestBuilder> {
         let body = encode(
             &self.transport.model,
             self.max_output_tokens()
@@ -41,12 +56,17 @@ impl Responses {
             stream,
             self.batch,
         )?;
-        let response = self
+        Ok(self
             .transport
-            .client
-            .post("https://api.openai.com/v1/responses")
+            .endpoint
+            .post(&["responses"])?
             .bearer_auth(&self.transport.key)
-            .json(&body)
+            .json(&body))
+    }
+
+    async fn send(&self, request: ModelRequest<'_>, stream: bool) -> Result<reqwest::Response> {
+        let response = self
+            .request(request, stream)?
             .send()
             .await
             .map_err(|_| Error::Model)?;

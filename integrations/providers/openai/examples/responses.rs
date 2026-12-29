@@ -7,11 +7,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() != Some("--live") {
         return Err("pass --live to send two synthetic requests that may incur charges".into());
     }
-    let provider = Responses::new(
-        std::env::var("OPENAI_MODEL")?,
-        std::env::var("OPENAI_API_KEY")?,
-        256,
-    )?;
+    let provider = Responses::from_env(256)?;
     let runtime = Runtime::new(provider);
     let agent = Agent::builder("probe")
         .instructions("Return exactly the text TOMA_OK. No punctuation.")

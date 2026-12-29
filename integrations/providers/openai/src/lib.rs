@@ -1,15 +1,16 @@
-//! Minimal Chat Completions adapter. Uses a fixed HTTPS origin, no redirects or retries.
+//! Minimal Chat Completions adapter. No redirects or retries.
 pub mod responses;
 mod stream;
 use async_trait::async_trait;
 pub use responses::Responses;
 use serde_json::{Value, json};
-use std::{num::NonZeroU32, time::Duration};
+use std::num::NonZeroU32;
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
 use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
+use toma_text_transport::Endpoint;
 
 pub struct OpenAi {
-    client: reqwest::Client,
+    endpoint: Endpoint,
     model: String,
     key: String,
     max_completion_tokens: Option<NonZeroU32>,
@@ -20,21 +21,36 @@ impl OpenAi {
         if key.trim().is_empty() || model.trim().is_empty() {
             return Err(Error::Config("empty model or key".into()));
         }
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .no_proxy()
-            .timeout(Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| Error::Model)?;
         Ok(Self {
-            client,
+            endpoint: Endpoint::new("https://api.openai.com/v1")?,
             model,
             key,
             max_completion_tokens: None,
         })
     }
+
+    /// Opt in to OPENAI_MODEL, OPENAI_API_KEY and the optional OPENAI_BASE_URL.
+    /// Only use a trusted process environment: the selected destination receives the key.
+    pub fn from_env() -> Result<Self> {
+        use std::env::{VarError, var};
+        let model =
+            var("OPENAI_MODEL").map_err(|_| Error::Config("invalid OPENAI_MODEL".into()))?;
+        let key =
+            var("OPENAI_API_KEY").map_err(|_| Error::Config("invalid OPENAI_API_KEY".into()))?;
+        let provider = Self::new(model, key)?;
+        match var("OPENAI_BASE_URL") {
+            Ok(base) => provider.with_base_url(base),
+            Err(VarError::NotPresent) => Ok(provider),
+            Err(VarError::NotUnicode(_)) => Err(Error::Config("invalid OPENAI_BASE_URL".into())),
+        }
+    }
+
+    /// Override the API prefix, including any version. Appends `/chat/completions`.
+    pub fn with_base_url(mut self, base: impl AsRef<str>) -> Result<Self> {
+        self.endpoint = Endpoint::new(base.as_ref())?;
+        Ok(self)
+    }
+
     /// Set a provider-side completion limit for ordinary and streamed requests.
     pub fn max_completion_tokens(mut self, limit: u32) -> Result<Self> {
         self.max_completion_tokens = Some(
@@ -161,15 +177,16 @@ fn decode(reply: Value) -> Result<Reply> {
 }
 
 impl OpenAi {
-    async fn post(&self, body: &Value) -> Result<reqwest::Response> {
-        let response = self
-            .client
-            .post("https://api.openai.com/v1/chat/completions")
+    fn request(&self, body: &Value) -> Result<reqwest::RequestBuilder> {
+        Ok(self
+            .endpoint
+            .post(&["chat", "completions"])?
             .bearer_auth(&self.key)
-            .json(body)
-            .send()
-            .await
-            .map_err(|_| Error::Model)?;
+            .json(body))
+    }
+
+    async fn post(&self, body: &Value) -> Result<reqwest::Response> {
+        let response = self.request(body)?.send().await.map_err(|_| Error::Model)?;
         if !response.status().is_success() {
             return Err(Error::Model);
         }
@@ -229,6 +246,26 @@ impl ModelProvider for OpenAi {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_api_and_per_instance_destinations() -> Result<()> {
+        let first = OpenAi::new("model", "fixture")?;
+        let custom =
+            OpenAi::new("model", "other")?.with_base_url("https://gateway.example/route")?;
+        let default = first.request(&json!({}))?.build().unwrap();
+        let changed = custom.request(&json!({}))?.build().unwrap();
+        assert_eq!(
+            default.url().as_str(),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            changed.url().as_str(),
+            "https://gateway.example/route/chat/completions"
+        );
+        assert_eq!(default.headers()["authorization"], "Bearer fixture");
+        assert_eq!(changed.headers()["authorization"], "Bearer other");
+        Ok(())
+    }
+
     #[test]
     fn round_trip_keeps_call_id_and_roles() {
         let value = json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"type":"function","id":"call_2","function":{"name":"lookup","arguments":"{}"}}]}}]});
