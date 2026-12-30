@@ -29,8 +29,10 @@ let second = session.send("哪种商品的数量最多？").await.output?;
 - 普通文本继续使用 `run`、`run_stream`、`send`。多模态使用 `run_parts`、`run_parts_stream`、`send_parts`、`send_parts_stream`。新增的 `Turn::UserParts` 需要下游穷举匹配代码补充分支。未声明支持的提供商会提前失败。
 - 有序内容由 [ContentPart](../../../crates/toma-core/src/lib.rs) 表示。[编码器](src/content.rs)将字节转换为对应的 Base64 格式。不会打开本地文件或自行下载 URL。Chat 支持文本、图片 URL 或字节、WAV/MP3 字节、文件 ID 或字节。Responses 还支持图片 ID、音频 ID、文件 URL 和托管视频文件引用。须选择支持对应模态的模型。
 - `Responses::new(model, key, max_output_tokens)?` 必须指定正数输出上限。`OpenAi::new(model, key)?.max_completion_tokens(512)?` 为 Chat 设置可选上限。通过 `option` 设置[允许的调优字段](src/options.rs)，例如 Responses 的 `reasoning`、`prompt_cache_key` 和 `prompt_cache_retention`。两种协议的 `json_schema(name, schema)?` 均按严格格式发送。宿主仍需验证最终结果。
-- Chat 的 Agent 接口接受单个文本或单个函数。Responses 用 `strict_functions()` 显式要求严格函数参数，用 `allow_batches()` 启用 2 至 32 个函数的串行核验和派发。批次限非持久化默认 ToolLoop。部分执行不能回滚。写操作仍需审批。
+- Chat 的 Agent 接口接受单个文本或单个函数。Responses 用 `strict_functions()` 显式要求严格函数参数，用 `allow_batches()` 启用 2 至 32 个函数的批次。默认串行，宿主可选择[只读并发](../../../docs/architecture/codex-runtime.md)。批次限非持久化默认 ToolLoop。部分执行不能回滚。写操作仍需审批。
 - 流式预览仅输出可见文本。Chat 要求合法 finish_reason 和结束标记，Responses 核对 `response.completed` 的消息、函数标识及参数。缺失终态、截断、拒答、重复 JSON 键、混合动作或超过 4 MiB 的 Agent 响应都会失败。
+
+Chat 与 Responses 将完成请求的输入、输出、缓存命中和推理 Token 写入运行事件。Chat 流式用量需显式调用 `include_stream_usage()`。通过 `report.token_usage()?` 读取汇总，缺少用量时返回 None。供应商报告不触发自动扣款或退还预留。
 
 ## Responses 续接
 

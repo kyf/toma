@@ -32,7 +32,12 @@ impl Runtime {
     ) -> Result<Self> {
         let input_schema =
             serde_json::to_value(schemars::schema_for!(PlanUpdate)).map_err(|_| Error::Protocol)?;
-        let spec=ToolSpec{name:name.into(),description:"Report a complete progress checklist with at most one in_progress step. This updates progress only.".into(),input_schema};
+        let description = "Report a complete progress checklist with at most one in_progress step. This updates progress only.";
+        let spec = ToolSpec {
+            name: name.into(),
+            description: description.into(),
+            input_schema,
+        };
         self.register(spec, Binding::Plan(Box::new(sink)))
     }
 }

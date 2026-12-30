@@ -8,6 +8,8 @@
 
 [销售、教育和编程验收](examples/business-acceptance/README.md)提供三条可复测的业务路径，默认使用固定模型响应。具备 Linux Docker 条件时运行 `bash scripts/check-container.sh`，也可先执行 `cargo run --locked -p toma-business-acceptance` 检查销售和教育。
 
+[运行时改进与 Codex 源码对照](docs/architecture/codex-runtime.md)介绍会话分支和摘要、按需工具发现、只读并发、计划进度、模型能力配置及实际 Token 统计。运行 `cargo run --locked -p toma --example order-lookup` 可离线验证[订单查询](examples/order-lookup/main.rs)。
+
 ## 第一次运行
 
 使用带 Cargo、rustfmt、Clippy 的稳定版 Rust。首次获取依赖需要联网。首次运行的客户查询示例不使用外部模型服务、密钥或数据库。运行完整工作区检查还需要能编译内置 SQLite 的 C 工具链。

@@ -77,3 +77,7 @@ path = "../../examples/lesson-evidence/main.rs"
 [[example]]
 name = "fixed-workflow"
 path = "../../examples/fixed-workflow/main.rs"
+
+[[example]]
+name = "order-lookup"
+path = "../../examples/order-lookup/main.rs"

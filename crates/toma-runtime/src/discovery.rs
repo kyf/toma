@@ -7,11 +7,18 @@ impl Runtime {
         if !(1..=32).contains(&limit) {
             return Err(Error::Config("invalid tool search limit".into()));
         }
-        let spec=ToolSpec{
- name:name.into(),
- description:"Find tools by name or keywords. Search alone. Matching definitions replace the current selection on the next turn.".into(),
- input_schema:json!({"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256}},"required":["query"],"additionalProperties":false}),
- };
+        let description = "Find tools by name or keywords. Search alone. Matching definitions replace the current selection on the next turn.";
+        let input_schema = json!({
+            "type":"object",
+            "properties":{"query":{"type":"string","minLength":1,"maxLength":256}},
+            "required":["query"],
+            "additionalProperties":false
+        });
+        let spec = ToolSpec {
+            name: name.into(),
+            description: description.into(),
+            input_schema,
+        };
         self.register(spec, Binding::Search(limit))
     }
     pub(super) fn menu(&self, mut specs: Vec<ToolSpec>, interactive: bool) -> Result<Menu> {

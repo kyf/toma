@@ -317,3 +317,25 @@ async fn sleeping_loop_preserves_the_event_and_step_allowance_until_rebound() ->
     assert_eq!(fresh.calls.load(SeqCst), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn unsupported_interactive_bindings_are_rejected_before_creating_a_checkpoint() -> Result<()>
+{
+    let subject = key("reader");
+    let cancel = Cancellation::default();
+    for rt in [
+        Runtime::new(Scripted(vec![])).tool_search("lookup", 1)?,
+        Runtime::new(Scripted(vec![])).plan_updates("lookup", |_, _, _| Ok(()))?,
+        runtime(&Lookup::default())?.tool_text_limit("lookup", 100)?,
+        runtime(&Lookup::default())?.model_profile("default", ModelProfile::text_only())?,
+    ] {
+        let db = MemoryStore::default();
+        let p = pool(&rt, &db, false).await?;
+        assert_eq!(
+            p.create_loop(&db, &subject, &id(), "x", &cancel).await,
+            Err(Error::UnsupportedModel)
+        );
+        assert!(db.load_loop(&subject).await?.is_none());
+    }
+    Ok(())
+}
