@@ -789,3 +789,46 @@ logs.reload("warn")?;
 正文在传给日志后端前单独复制并脱敏。嵌套对象中的 `api_key`、`accessToken`、`password`、`Authorization`、Cookie 等敏感值替换为 `*`，例如 `{"order_id":123,"api_key":"*"}`。也识别文本中的常见赋值、Bearer、常见密钥前缀和带查询串或用户信息的 URL。OpenAI、Responses、Anthropic、Gemini 会遮盖已配置的密钥。本地服务会遮盖已登记的授权令牌。多模态输入的非文本部分只记为 `[media]`。每条正文最多 32 KiB，嵌套超过 16 层或超出预算时用 `[omitted]` 省略。
 
 对于自定义服务的无标记密钥，用 `Runtime::new(model).redact_log_secret(secret)?` 逐项登记。自定义 Provider 可实现 `ModelProvider::mask_credentials`，对收到的 `LogText` 调用 `mask`。无法靠格式识别任意无标记或经过变换的秘密。正文仍可能含客户数据、内部规则和文件内容，建议只在受控环境短时开启，限制日志访问和保留时间。诊断脱敏不修改模型和工具的实际输入输出、CLI 标准输出、审计或检查点。
+
+## 40. 用时间线排查 Skill、工具和调度过程
+
+从仓库根目录执行以下命令。查看器使用 Python 3 标准库，示例模型在本地运行。第一次执行会编译 Rust 依赖。
+
+```bash
+python3 scripts/trace.py --demo plan
+python3 scripts/trace.py --demo skills --focus skill
+python3 scripts/trace.py --demo orders --run 1 --step 4 --payload
+```
+
+| 示例 | 可以核对的过程 |
+| --- | --- |
+| `plan` | 发布两项计划、检索并激活订单规则、查询发货状态、更新计划直至两项完成 |
+| `skills` | 候选得分、目录加载、指令增量、资源读取、脚本审批与 Wasmtime 执行 |
+| `orders` | 检索支付和配送工具、确定并发上限、各自完成、按提议顺序回填结果 |
+| `events`、`worker` | 扫描页、并发配额、投递结果、下一页、等待与唤醒 |
+| `workflow` | 认领动作、执行、暂停、保存检查点、确定下一动作 |
+
+### 接入自己的运行日志
+
+沿用第 39 节的初始化方式。内置后端新增 `scheduler` 和 `plan` 两个目标。`flow=trace` 同时选择 runtime、model、scheduler、plan、tool、skill、policy 和 write。单独设置的目标优先，其次是 flow，最后是全局级别。仅设置 flow 不开启正文。全局 `trace` 仍会开启所有目标，包括正文。
+
+```bash
+# 只收集执行过程，保留标准输出
+TOMA_LOG=flow=trace cargo run --locked -q -p toma --example order-lookup 2>toma.log
+python3 scripts/trace.py --run 1 < toma.log
+
+# 同时记录正文，只回看第 2 步
+TOMA_LOG=flow=trace,payload=trace cargo run --locked -q -p toma --example plan-trace 2>toma.log
+python3 scripts/trace.py --run 1 --step 2 --payload < toma.log
+```
+
+查看器逐行读取内置后端的标准错误，可通过管道实时查看。它不会重放操作。选择 `--focus skill`、`tool`、`scheduler`、`plan`、`model` 或 `payload` 可以聚焦单个模块。查看器默认隐藏正文，`--payload` 才显示已经记录的内容。回看时隐藏正文不会删除原日志里的数据，按第 39 节保护日志文件。使用演示模式时加上 `--payload` 会同时开启采集和显示。
+
+### 怎样读懂执行顺序
+
+- 看 `decision` 的触发输入、策略、提议动作、本步后的剩余步数和队列长度。`admitted` 表示通过初次检查，实际调用前仍有权限、取消和额度检查。自定义策略的输入类型只说明上一步发生了什么。记录中没有模型内部推理。
+- 只对有权限且实际入选的 Skill 和工具输出名次。名称完全相等得 1000 分，关键词匹配名称得 4 分，匹配描述得 1 分。名称和描述同时匹配同一关键词只计名称分，最多取 16 个关键词。同分按名称排序。Skill 激活时显示指令增加的字节数，资源和脚本仅使用别名。每轮最多列出 32 个工具名，超出部分仅显示数量。
+- 用进程内的 `run` 和 `step` 关联参数、耗时、结果和错误。同组并发调用各自使用调度时分配的步骤号。先结束的调用可能有更大的步骤号。整组成功后按提议顺序写回，失败时会看到失败和中断记录，未提交的结果不会进入历史。原有 RunEvent 与审计格式保持不变。
+- 计划参数是模型的提议。`plan_published` 表示通过校验且接收方已确认，随后按索引展示各项状态。进度清单不赋予工具权限。查看计划文本和公开说明需开启正文。批次的 `batch`、`item` 和投递后的 `run` 可以关联事件和运行。检查点通过版本与阶段跟踪，保存成功后才记录下一动作。
+
+调试信息包括受信注册名和权限范围内的别名。不会把调用 ID、事件 ID、存储游标或资源路径追加到过程字段。正文仍按第 39 节单独脱敏。

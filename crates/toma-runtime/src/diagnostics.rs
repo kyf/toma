@@ -201,8 +201,12 @@ impl ToolTrace {
         } = self;
         let elapsed = self.started.elapsed().as_micros();
         match &result {
-            Ok(_) => debug!(target: "toma::tool",
-                "run={run} step={step} event=tool_finished tool={tool} elapsed_us={elapsed}"),
+            Ok(_) => {
+                trace!(target: "toma::tool",
+                    "run={run} step={step} event=tool_return elapsed_ms={}", elapsed / 1000);
+                debug!(target: "toma::tool",
+                    "run={run} step={step} event=tool_finished tool={tool} elapsed_us={elapsed}");
+            }
             Err(err) => {
                 let (level, code) = failure(err);
                 log::log!(target: "toma::tool", level,
