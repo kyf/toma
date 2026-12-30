@@ -417,6 +417,7 @@ impl<'a> Activation<'a> {
             results.push(json!({"name":name,"description":description}));
         }
         self.refresh()?;
+        log::debug!(target: "toma::skill", "event=skill_matches count={}", results.len());
         Ok(json!({"skills":results}))
     }
     pub async fn dispatch(
@@ -430,6 +431,12 @@ impl<'a> Activation<'a> {
         if !call.arguments.is_object() {
             return Err(Error::InvalidInput);
         }
+        // Only a fixed operation from the internal menu reaches this branch.
+        log::debug!(
+            target: "toma::skill",
+            "run={} step={} event=skill_request operation={}",
+            journal.id, journal.step, call.name,
+        );
         let command: Command =
             serde_json::from_value(json!({"name":call.name,"arguments":call.arguments}))
                 .map_err(|_| Error::InvalidInput)?;
@@ -467,6 +474,11 @@ impl<'a> Activation<'a> {
                 {
                     return Err(Error::InvalidInput);
                 }
+                log::trace!(
+                    target: "toma::skill",
+                    "run={} step={} event=resource_read bytes={}",
+                    journal.id, journal.step, text.len(),
+                );
                 Ok(json!({"resource":resource,"text":text}))
             }
             Command::Run {
@@ -492,6 +504,11 @@ impl<'a> Activation<'a> {
                     arguments,
                 };
                 if !(entry.approve)(self.scope, &inner) {
+                    log::warn!(
+                        target: "toma::policy",
+                        "run={} step={} event=skill_script_denied",
+                        journal.id, journal.step,
+                    );
                     return Err(Error::Denied);
                 }
                 self.runtime

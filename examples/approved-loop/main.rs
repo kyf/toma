@@ -63,6 +63,7 @@ fn pool(rt: &Runtime) -> toma::Result<InstancePool<'_>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("agent.db");
     let orders = Orders::open(dir.path().join("crm.db"))?;

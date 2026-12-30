@@ -95,6 +95,7 @@ impl Runtime {
             let Binding::Native(tool) = &entry.binding else {
                 return Err(Error::Denied);
             };
+            payload::Payload(self).call(view, call);
             self.before_dispatch(scope, view, cancel, deadline, || {
                 Action::CallTool(call.clone())
             })?;

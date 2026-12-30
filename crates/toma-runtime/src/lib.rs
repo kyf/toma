@@ -2,7 +2,9 @@
 mod agent;
 mod budget;
 mod conversation;
+mod diagnostics;
 mod discovery;
+mod payload;
 mod plan;
 mod reads;
 mod skills;
@@ -19,7 +21,9 @@ pub use instance::{
     StoredTeam, TaskStatus, Team, TemplateId, WakeReport, WorkflowApproval, WorkflowReport,
 };
 pub use meter::{BudgetAccount, ModelBudget, TokenRates};
-pub use toma_observability::{AuditContext, AuditEvent, AuditKind};
+pub use toma_observability::{
+    AuditContext, AuditEvent, AuditKind, LogControl, init_logging, init_logging_from_env,
+};
 pub use toma_scheduler::EventInbox;
 mod output;
 mod stream;
@@ -147,6 +151,7 @@ struct Prepared<'a> {
 }
 
 struct Journal<'a> {
+    started: std::time::Instant,
     id: u64,
     step: u32,
     events: Vec<RunEvent>,
@@ -166,7 +171,7 @@ impl Journal<'_> {
             Err(Error::Timeout) => RunStatus::TimedOut,
             Err(_) => RunStatus::Failed,
         };
-        self.record(EventKind::Ended(status));
+        self.end(status, &output);
         Segment {
             id: self.id,
             status,
@@ -190,6 +195,7 @@ impl Journal<'_> {
     }
 
     fn record(&mut self, kind: EventKind) {
+        self.diagnose(&kind);
         let event = RunEvent {
             run_id: self.id,
             sequence: self.events.len() as u64,
@@ -204,6 +210,7 @@ impl Journal<'_> {
     }
 }
 pub struct Runtime {
+    log_secrets: Vec<String>,
     models: HashMap<String, ModelBinding>,
     tools: HashMap<String, Entry>,
     reads: reads::ReadConfig,
@@ -218,6 +225,7 @@ impl Runtime {
     pub fn new(model: impl ModelProvider + 'static) -> Self {
         let model = ModelBinding::new(model);
         Self {
+            log_secrets: vec![],
             models: HashMap::from([("default".into(), model)]),
             tools: HashMap::new(),
             reads: reads::ReadConfig::default(),
@@ -446,6 +454,7 @@ impl Runtime {
             .as_ref()
             .and_then(|a| (a.resolve)(scope, id).map(|context| (context, a.emit.as_ref())));
         let mut journal = Journal {
+            started: std::time::Instant::now(),
             id,
             step: checkpoint.map_or(0, |state| state.steps),
             events: vec![],
@@ -511,6 +520,11 @@ impl Runtime {
         if !self.policies.is_empty() {
             let action = action();
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
+                log::warn!(
+                    target: "toma::policy",
+                    "run={} step={} event=policy_denied action={:?}",
+                    journal.id, journal.step, action.kind(),
+                );
                 return Err(Error::Denied);
             }
         }
@@ -612,6 +626,7 @@ impl Runtime {
         if !agent.selected.is_empty() {
             state.clear();
         }
+        let payload = payload::Payload(self);
         let mut menu = self.menu(
             specs,
             agent.strategy.is_none() && journal.checkpoint.is_none(),
@@ -638,6 +653,11 @@ impl Runtime {
             let action = agent.strategy().decide(&history)?;
             journal.record(EventKind::Proposed(action.kind()));
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
+                log::warn!(
+                    target: "toma::policy",
+                    "run={} step={} event=policy_denied action={:?}",
+                    journal.id, journal.step, action.kind(),
+                );
                 return Err(Error::Denied);
             }
             journal.check_wait(cancel, deadline)?;
@@ -679,6 +699,12 @@ impl Runtime {
                         &history,
                         journal,
                     )?;
+                    log::debug!(
+                        target: "toma::model",
+                        "run={} step={step} event=model_request turns={} tools={} streaming={}",
+                        journal.id, request.history.len(), offered.len(), journal.previews.is_some(),
+                    );
+                    payload.prompt(journal, &request);
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
                         let quoted = reservation.output_cap();
@@ -721,6 +747,7 @@ impl Runtime {
                         state.clear();
                     }
                     state.take_usage();
+                    let sent = std::time::Instant::now();
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
@@ -741,6 +768,11 @@ impl Runtime {
                         ModelTurn::Single(Reply::Final(_)) => 0,
                         ModelTurn::Batch(calls) => calls.len(),
                     };
+                    log::debug!(
+                        target: "toma::model",
+                        "run={} step={step} event=model_response calls={count} elapsed_ms={}",
+                        journal.id, sent.elapsed().as_millis(),
+                    );
                     if model
                         .profile
                         .as_ref()
@@ -785,6 +817,11 @@ impl Runtime {
                                 self.check_tool_binding(scope, &call.name)?;
                             }
                             width = self.read_width(&calls, journal);
+                            log::debug!(
+                                target: "toma::tool",
+                                "run={} step={step} event=tool_batch calls={} parallelism={}",
+                                journal.id, calls.len(), width.max(1),
+                            );
                             queued = calls.into();
                             history.push(Turn::Assistant(Reply::Call(
                                 queued.pop_front().ok_or(Error::Protocol)?,
@@ -825,6 +862,7 @@ impl Runtime {
                             .read_group(scope, journal, cancel, deadline, &group, &skills)
                             .await?;
                         for (index, (call, output)) in group.into_iter().zip(outputs).enumerate() {
+                            payload.result(journal, Some(&call.name), &output);
                             let call_id = call.id.clone();
                             if index != 0 {
                                 history.push(Turn::Assistant(Reply::Call(call)));
@@ -837,6 +875,7 @@ impl Runtime {
                         tokio::task::yield_now().await;
                         continue;
                     }
+                    payload.call(journal, &call);
                     let name = call.name.clone();
                     let call_id = call.id.clone();
                     journal.record(EventKind::ToolStarted { name: name.clone() });
@@ -846,6 +885,7 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::CallTool(call.clone())
                     })?;
+                    let dispatch = std::time::Instant::now();
                     let output = if internal {
                         let prior = skills.instructions.len();
                         let result = skills.dispatch(call, journal, cancel, deadline).await?;
@@ -874,6 +914,12 @@ impl Runtime {
                             }
                         }
                     };
+                    log::trace!(
+                        target: "toma::tool",
+                        "run={} step={step} event=tool_return elapsed_ms={}",
+                        journal.id, dispatch.elapsed().as_millis(),
+                    );
+                    payload.result(journal, Some(&name), &output);
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });
                     if let Some(next) = queued.pop_front() {
@@ -886,6 +932,9 @@ impl Runtime {
                         Action::Complete(validated.clone())
                     })?;
                     skills.check()?;
+                    if !approval {
+                        payload.result(journal, None, &validated);
+                    }
                     // Opaque provider handles may contain tool data and transient instructions.
                     if skills.restricted() || !agent.selected.is_empty() {
                         state.clear();

@@ -34,6 +34,8 @@ publish = false
 unsafe_code = "forbid"
 
 [workspace.dependencies]
+regex = "1"
+log = { version = "0.4", features = ["std"] }
 toma-text-transport = { path = "integrations/providers/text" }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 toma-scheduler = { path = "crates/toma-scheduler" }

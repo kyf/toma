@@ -7,6 +7,7 @@ use toma_storage_sqlite::SqliteStore;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    toma::init_logging_from_env()?;
     let directory = tempfile::tempdir()?;
     let checkpoint = directory.path().join("runs.db");
     let crm = directory.path().join("crm.db");

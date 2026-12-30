@@ -40,6 +40,7 @@ impl ModelProvider for Demo {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let agent = Agent::builder("sales")
         .tool("customer")
         .max_steps(4)

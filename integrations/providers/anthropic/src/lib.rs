@@ -65,6 +65,11 @@ fn decode(v: &Value) -> Result<Reply> {
 
 #[async_trait]
 impl ModelProvider for Anthropic {
+    fn mask_credentials(&self, text: &mut toma_model::LogText<'_>) {
+        if let Ok(value) = self.secret.to_str() {
+            text.mask(value.strip_prefix("Bearer ").unwrap_or(value));
+        }
+    }
     fn max_output_tokens(&self) -> Option<NonZeroU32> {
         Some(self.max)
     }

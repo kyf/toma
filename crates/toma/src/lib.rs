@@ -13,18 +13,19 @@ pub use toma_memory::{
     FactStore, MemoryAccess, MemoryBank, MemoryChange, MemoryFact, MemoryKey, MemorySnapshot,
 };
 pub use toma_model::{
-    DeltaSink, InputModality, ModelCapabilities, ModelProfile, ModelProvider, ModelRequest,
-    ModelState, ModelTurn, StreamEnd, StreamSupport,
+    DeltaSink, InputModality, LogText, ModelCapabilities, ModelProfile, ModelProvider,
+    ModelRequest, ModelState, ModelTurn, StreamEnd, StreamSupport,
 };
 pub use toma_policy::Policy;
 pub use toma_runtime::{
     Agent, AgentBuilder, AgentDefinition, AgentInstance, AgentTemplate, ApprovalDecision,
     AuditContext, AuditEvent, AuditKind, BatchDelivery, BatchItem, BatchReport, BudgetAccount,
     Cancellation, ContextStats, DelegatedResult, EventInbox, EventWorker, FlushItem, FlushReport,
-    InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LoopApproval, LoopReport,
-    ModelBudget, PlanItem, PlanStatus, PlanUpdate, Preview, QueuedEvent, QueuedPage, Runtime,
-    Session, StagedEvent, StagedPage, StoredTeam, TaskStatus, Team, TemplateId, TokenBudget,
-    TokenRates, WakeReport, WorkflowApproval, WorkflowReport, WriteRun,
+    InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LogControl, LoopApproval,
+    LoopReport, ModelBudget, PlanItem, PlanStatus, PlanUpdate, Preview, QueuedEvent, QueuedPage,
+    Runtime, Session, StagedEvent, StagedPage, StoredTeam, TaskStatus, Team, TemplateId,
+    TokenBudget, TokenRates, WakeReport, WorkflowApproval, WorkflowReport, WriteRun, init_logging,
+    init_logging_from_env,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,

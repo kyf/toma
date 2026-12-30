@@ -64,10 +64,19 @@ def main():
         print("ready", flush=True)
         time.sleep(60)
         return
-    isolation()
     if request.get("probe") == "limits":
+        try:
+            isolation()
+        except Exception as exc:
+            # Report the failing check, never the exception text or host details.
+            frame = exc.__traceback__
+            while frame and frame.tb_frame.f_code is not isolation.__code__:
+                frame = frame.tb_next
+            print(f"probe_failed={frame.tb_lineno if frame else 0}", flush=True)
+            raise
         print("isolated", flush=True)
         return
+    isolation()
     assert request["method"] == "tools/list"
     reply(request, tools=[json.loads(Path("/opt/toma/tool.json").read_text())])
     call = json.loads(sys.stdin.buffer.readline(8192))

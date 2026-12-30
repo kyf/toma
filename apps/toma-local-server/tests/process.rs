@@ -33,10 +33,14 @@ impl Drop for Process {
 
 impl Process {
     fn start(agent: &str, input: &[u8]) -> Self {
+        Self::with_log(agent, input, "off")
+    }
+
+    fn with_log(agent: &str, input: &[u8], filter: &str) -> Self {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         file.write_all(agent.as_bytes()).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_toma-local-server"));
-        command.arg(file.path());
+        command.arg(file.path()).env("TOMA_LOG", filter);
         Self::launch(command, input, file)
     }
 
@@ -51,7 +55,7 @@ impl Process {
         )
         .unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_toma-local-server"));
-        command.arg("--registry").arg(path);
+        command.env_remove("TOMA_LOG").arg("--registry").arg(path);
         let line = if grants.is_null() {
             String::new()
         } else {
@@ -336,4 +340,26 @@ fn registry_never_reports_ready_for_partial_or_ambiguous_startup() {
             "local grant rejected\n"
         );
     }
+}
+
+#[test]
+fn trace_masks_pasted_grants_and_keeps_server_stdout_machine_readable() {
+    let grant = binding();
+    let token = grant["bearer"].as_str().unwrap();
+    let input = format!("echo {token} twice {token}");
+    let mut process = Process::with_log(AGENT, format!("{grant}\n").as_bytes(), "trace");
+    let port = u16::try_from(process.event()["port"].as_u64().unwrap()).unwrap();
+    request(
+        port,
+        "/v1/runs",
+        token,
+        &json!({"agent":"desk","input":input}).to_string(),
+        200,
+        json!({"output":input,"steps":2}),
+    );
+    drop(process.child.stdin.take());
+    assert_eq!(process.event()["status"], "stopped");
+    let err = process.finish(true);
+    assert!(err.contains("echo * twice *"));
+    assert!(!err.contains(token));
 }

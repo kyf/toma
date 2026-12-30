@@ -220,6 +220,14 @@ pub(crate) struct Access {
 }
 
 impl Registry {
+    // A caller can paste a grant into an otherwise ordinary message.
+    pub fn mask_grants(&self, mut rt: Runtime) -> Result<Runtime> {
+        for bearer in self.users.keys() {
+            rt = rt.redact_log_secret(bearer)?;
+        }
+        Ok(rt)
+    }
+
     pub fn install(self, rt: &Runtime) -> Result<(InstancePool<'_>, Access)> {
         // One root per request. Runtime still enforces each definition's own step limit.
         let tree_steps = self

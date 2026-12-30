@@ -335,7 +335,7 @@ impl InstancePool<'_> {
             decide(reviewer, key, &value)
         };
         let result = check();
-        journal.record(EventKind::Ended(super::approval::status_for(&result)));
+        journal.end(super::approval::status_for(&result), &result);
         let decision = result?;
         // The host or an observer can revoke authority during review.
         root.authorize_values(key, cancel, expires_at_ms, &raw, candidate)?;

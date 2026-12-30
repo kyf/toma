@@ -70,6 +70,7 @@ impl ModelProvider for Fixture {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Check {
+    toma::init_logging_from_env()?;
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let (all, live) = match args.as_slice() {
         [] => (false, false),

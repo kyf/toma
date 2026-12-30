@@ -152,6 +152,12 @@ impl Client {
         }))
     }
     async fn rpc(&self, method: &str, mut params: Value) -> Result<Value> {
+        let operation = match method {
+            "tools/list" => "list",
+            "tools/call" => "call",
+            _ => "other",
+        };
+        log::debug!(target: "toma::mcp", "event=rpc_started operation={operation}");
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":VERSION,
             "io.modelcontextprotocol/clientInfo":{"name":"toma","version":env!("CARGO_PKG_VERSION")},
@@ -159,11 +165,17 @@ impl Client {
         let mut response = self
             .transport
             .exchange(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-            .await?;
-        validate_response(&response, id)?;
+            .await
+            .inspect_err(
+                |_| log::error!(target: "toma::mcp", "event=exchange_failed operation={operation}"),
+            )?;
+        validate_response(&response, id).inspect_err(
+            |_| log::error!(target: "toma::mcp", "event=invalid_envelope operation={operation}"),
+        )?;
         if response.get("error").is_some() || response["result"]["resultType"] != "complete" {
             return Err(Error::Protocol);
         }
+        log::debug!(target: "toma::mcp", "event=rpc_finished operation={operation}");
         Ok(response["result"].take())
     }
     /// Initial discovery and subsequent scans have the same revocation semantics.
@@ -221,6 +233,11 @@ impl Client {
                 });
             }
             let Some(cursor) = result.get("nextCursor") else {
+                log::debug!(
+                    target: "toma::mcp",
+                    "event=catalog_ready pages={} tools={}",
+                    cursors.len() + 1, tools.len(),
+                );
                 return Ok((revision, tools));
             };
             let cursor = cursor.as_str().ok_or(Error::Protocol)?;
