@@ -135,6 +135,8 @@ reserve_output = 512
 
 ## 10. 发现和加载磁盘技能
 
+本节展示预加载。由模型按需搜索和激活、由调用方显式指定、读取资料与执行沙盒脚本见第 38 节。
+
 宿主指定一份受信任、版本固定、运行期间只读的技能目录。不要使用模型传入的根目录。启动时运行以下同步操作，异步服务中将磁盘访问放入阻塞工作线程。
 
 ```rust
@@ -690,3 +692,50 @@ let available = client.discover().await?;
 3. Server::handle 仅供受信宿主在独立认证和限制输入帧后使用。当前未提供外部监听、OAuth、可靠重试或通用 Toma Server 部署。状态不明时不要根据请求 ID 重新执行副作用。
 
 使用 HTTP 时可将相同的目录交给 HttpEndpoint，并设置宿主凭据查询、并发上限和超时。参见[进程内往返](../../examples/mcp-agent/README.md)、[HTTP 授权调用](../../examples/mcp-http/README.md)和[协议限制](../../integrations/tools/mcp/README.md)。
+
+## 38. 使 Agent 按任务选择 Skill
+
+注册表由宿主提供。原有 `.skill("name")` 与 `skills` 继续常驻。大目录可改用 `Runtime::skill_catalog`，首次发现只解析头部。每次运行需要的正文由 Runtime 在阻塞线程读取，已用 `Runtime::skill` 注册的正文则直接复用。目录与内存技能重名时拒绝注册。
+
+| 模式 | AgentBuilder | TOML 数组 | 触发条件 |
+| --- | --- | --- | --- |
+| Always | `always_skill` 或 `skill` | `skills` | 每次运行前按声明顺序加入指令 |
+| OnDemand | `available_skill` | `available_skills` | 模型先搜索，再从最近结果中选择 |
+| Explicit | `explicit_skill` | `explicit_skills` | 宿主为本次运行显式点名。模型不能搜索这组技能 |
+
+同一名称只能出现在一个模式中。示例假设受信目录已有三份同名子目录和各自的 SKILL.md，provider 支持工具调用，scope 已由应用认证。
+
+```rust
+let catalog = SkillCatalog::discover("approved-skills")?;
+let runtime = Runtime::new(provider)
+    .skill_catalog(catalog)?
+    .skill_access(|s, name| s.tenant == "demo" && (name != "review" || s.subject == "lead"))?;
+let agent = Agent::builder("desk")
+    .always_skill("baseline")
+    .available_skill("returns")
+    .explicit_skill("review")
+    .max_context_bytes(32_768)
+    .build()?;
+let report = runtime.run_with_skills(&agent, &scope, "复核本次退货申请", &["review"]).await;
+```
+
+普通 `run` 不选择 Explicit 技能。Session 和 AgentInstance 也提供 `send_with_skills`。把用户显式选择解析成已核准的名称后再传入。用户消息中的文本不会自动切换模式。子模板只能在每个模式内缩减集合。普通工具、资料别名和隔离脚本各自授权。
+
+### 模型看到的四个工具
+
+- `skill_search` 仅检索当前 Agent 获准且尚未激活的按需技能。query 是最长 256 字节的非空字符串。按名称精确匹配、名称或描述含关键词打分，同分按名称排序。最多 8 个结果，传入 `*` 可查看前 8 个。工具较多时使用更具体的关键词。
+- `skill_activate` 只允许最近命中的未激活名称。正文进入下一次模型请求的 instructions，位于基础指令之后、输出契约之前。正文不重复作为工具结果发送。搜索和激活各需一次模型决策，常用短规则适合常驻。
+- `skill_read_resource` 需要宿主通过 `skill_resource(skill, alias, path, allowed)` 绑定资料、Agent 通过 `skill_resource(alias)` 允许访问，并通过作用域检查。路径由宿主固定在 references 或 assets 内。仅接受非空、最多 8192 字节的 UTF-8 文本，控制字符仅允许制表和换行。内容只进入匹配调用的工具结果。作为版本化证据引用时，使用第 36 节的 SkillReference。
+- `skill_run_script` 需要宿主通过 `skill_script(skill, sandbox, approve)` 绑定已审核的隔离实现和逐次批准函数，Agent 还需声明 `isolated_tool(script_name)`。脚本名来自 Sandbox 的 spec。运行时检查外层调用和实际脚本对应的策略，只将内部 JSON 参数交给沙盒。沙盒负责校验具体输入、限制执行资源和输出，并在取消时清理。直接调用脚本名、改用普通工具注册或缺少授权都会失败。批准函数须快速完成，涉及持久化审批的写操作仍走写入工作流。
+
+两个资源入口只在相关技能激活后提供。资源和脚本别名使用 1 至 64 个 ASCII 字母、数字、下划线或连字符。模型不能传文件路径、切换可执行文件或选择宿主命令。启动时可用 `catalog.script_bytes` 从 scripts 取得有界字节，核对版本后绑定到后端。不要把目录中的脚本直接交给宿主 Shell。业务方负责固定只读目录和审核正文，头部校验无法发现保留名称和描述的正文替换。
+
+### 作用域和兼容性
+
+四个入口各自占用一个工具步骤，必须单独调用。它们可与普通工具检索共存。参数、可见工具定义、指令和结果均纳入既有上下文检查。独立的 `skill_access` 和资料访问回调会重复执行，必须快速、无副作用。已披露的技能或资料在运行中撤权，会阻止再次送入模型。无法撤销已发出的请求。带交互技能或动态授权的流式运行会隐藏中间文本预览，最终交付沿用原有校验。
+
+一次运行结束后丢弃检索结果、临时激活和相应远端续接句柄。Session 仍按原规则保留成功的用户问答，先前答案可能包含资料摘录，宿主应在身份或可见范围变化时替换会话。普通 OpenAI Responses 可在同次任务内继续使用 previous_response_id。方舟显式缓存绑定指令，动态激活后改用本地历史重新建立缓存。回环测试只验证请求转换。
+
+动态检索、资源和脚本适用于普通 ToolLoop。自定义策略不能使用这些交互入口。持久化动作检查点仅保留预加载的静态 Skill，拒绝不可恢复的临时选择、目录绑定及动态访问策略。未改变存储格式，新增的空数组省略序列化。Rust 代码若直接构造 AgentDefinition，需补齐三个新字段。穷举事件时需处理 SkillActivated。受信观察者能看到技能名和模式，审计投影只保留模式。
+
+[可运行示例](../../examples/progressive-skills/README.md)演示四步。相关实现见[目录](../../crates/toma-skill/src/catalog.rs)、[运行时](../../crates/toma-runtime/src/skills.rs)及[测试](../../crates/toma/tests/progressive_skills.rs)。
