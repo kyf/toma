@@ -23,6 +23,7 @@ impl Strategy for Ping {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let scope = Scope::new("demo", "user", "s")?;
     let expected = scope.clone();
     let server = Arc::new(

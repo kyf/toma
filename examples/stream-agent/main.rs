@@ -4,6 +4,7 @@ use toma_mock::Echo;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let runtime = Runtime::new(Echo);
     let agent = Agent::builder("stream").build()?;
     let scope = Scope::new("demo", "viewer", "one")?;

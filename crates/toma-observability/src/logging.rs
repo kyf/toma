@@ -162,8 +162,8 @@ mod tests {
             assert_eq!(log::max_level(), LevelFilter::Error);
         }
         control.reload("info,skill=debug").unwrap();
-        assert!(log::log_enabled!(target:"toma::skill",Level::Debug));
-        assert!(!log::log_enabled!(target:"toma::model",Level::Debug));
+        assert!(log::log_enabled!(target: "toma::skill", Level::Debug));
+        assert!(!log::log_enabled!(target: "toma::model", Level::Debug));
         control.reload("off").unwrap();
         assert_eq!(log::max_level(), LevelFilter::Off);
     }

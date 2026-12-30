@@ -104,9 +104,9 @@ fn query(args: &[&str]) -> Result<String> {
         Some("ps") => "verify_cleanup",
         _ => "other",
     };
-    log::trace!(target:"toma::sandbox","event=docker_query operation={operation}");
+    log::trace!(target: "toma::sandbox", "event=docker_query operation={operation}");
     let out = cli(4).args(args).output().map_err(|_| {
-        log::error!(target:"toma::sandbox","event=docker_spawn_failed operation={operation}");
+        log::error!(target: "toma::sandbox", "event=docker_spawn_failed operation={operation}");
         Error::Sandbox
     })?;
     if !out.status.success() {
@@ -116,7 +116,11 @@ fn query(args: &[&str]) -> Result<String> {
         } else {
             log::Level::Error
         };
-        log::log!(target:"toma::sandbox",level,"event=docker_query_failed operation={operation} status={:?}",out.status.code());
+        log::log!(
+            target: "toma::sandbox", level,
+            "event=docker_query_failed operation={operation} status={:?}",
+            out.status.code(),
+        );
         return Err(Error::Sandbox);
     }
     Ok(String::from_utf8(out.stdout)
@@ -145,7 +149,7 @@ fn create(image: &str, l: ProcessLimits) -> Result<String> {
                 .any(|v| v.as_str().is_some_and(|s| s.starts_with("name=seccomp")))
         })
     {
-        log::error!(target:"toma::sandbox","event=docker_isolation_unavailable");
+        log::error!(target: "toma::sandbox", "event=docker_isolation_unavailable");
         return Err(Error::Sandbox);
     }
     let volumes = query(&[
@@ -318,12 +322,16 @@ fn supervise(
     ready: oneshot::Sender<Attached>,
 ) -> Result<()> {
     let deadline = Instant::now() + l.wall_time;
-    log::debug!(target:"toma::sandbox","event=docker_creating wall_seconds={} memory_bytes={} max_processes={}",l.wall_time.as_secs(),l.memory_bytes,l.max_processes);
+    log::debug!(
+        target: "toma::sandbox",
+        "event=docker_creating wall_seconds={} memory_bytes={} max_processes={}",
+        l.wall_time.as_secs(), l.memory_bytes, l.max_processes,
+    );
     let mut container = Container(
         create(image, l)
-            .inspect_err(|_| log::error!(target:"toma::sandbox","event=docker_create_failed"))?,
+            .inspect_err(|_| log::error!(target: "toma::sandbox", "event=docker_create_failed"))?,
     );
-    log::debug!(target:"toma::sandbox","event=docker_created");
+    log::debug!(target: "toma::sandbox", "event=docker_created");
     if stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
         return container.remove();
     }
@@ -348,20 +356,24 @@ fn supervise(
     thread::scope(|scope| -> Result<()> {
         scope.spawn(|| budget.pump(out, forward));
         scope.spawn(|| budget.pump(err, std::io::sink()));
-        log::debug!(target:"toma::sandbox","event=docker_attached");
+        log::debug!(target: "toma::sandbox", "event=docker_attached");
         let _ = ready.send((input, output));
         while !stop.load(Ordering::SeqCst)
             && !budget.failed.load(Ordering::SeqCst)
             && Instant::now() < deadline
         {
             if let Some(status) = child.try_wait().map_err(|_| Error::Sandbox)? {
-                log::debug!(target:"toma::sandbox","event=docker_exit status={:?}",status.code());
+                log::debug!(target: "toma::sandbox", "event=docker_exit status={:?}", status.code());
                 break;
             }
             thread::sleep(Duration::from_millis(10));
         }
         let removed = container.remove();
-        log::debug!(target:"toma::sandbox","event=docker_cleanup verified={} pipe_failed={}",removed.is_ok(),budget.failed.load(Ordering::SeqCst));
+        log::debug!(
+            target: "toma::sandbox",
+            "event=docker_cleanup verified={} pipe_failed={}",
+            removed.is_ok(), budget.failed.load(Ordering::SeqCst),
+        );
         let _ = child.kill();
         let _ = child.wait();
         removed

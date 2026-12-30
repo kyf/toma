@@ -16,6 +16,7 @@ impl ModelProvider for Recall {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let agent = Agent::builder("chat").build()?;
     // This offline model uses one unit per turn. Real models need their own tokenizer.
     let rt = Runtime::new(Recall).token_counter("default", 4, 1, |r| Ok(r.history.len()))?;

@@ -794,3 +794,24 @@ async fn skill_activation_reseeds_only_instruction_bound_chains() -> Result<()> 
     }
     Ok(())
 }
+
+#[test]
+fn configured_keys_are_masked_even_without_a_label_or_known_prefix() {
+    let chat = OpenAi::new("model", "opaque-chat-value").unwrap();
+    let responses = Responses::new("model", "opaque-responses-value", 64).unwrap();
+    for (provider, raw) in [
+        (
+            &chat as &dyn ModelProvider,
+            "repeat opaque-chat-value twice opaque-chat-value",
+        ),
+        (
+            &responses,
+            "repeat opaque-responses-value twice opaque-responses-value",
+        ),
+    ] {
+        assert_eq!(
+            toma_model::LogText::redacted([provider], raw, &[]),
+            "repeat * twice *"
+        );
+    }
+}

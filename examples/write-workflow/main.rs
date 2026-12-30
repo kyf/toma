@@ -45,6 +45,7 @@ fn pool(rt: &Runtime, t: AgentTemplate) -> Result<InstancePool<'_>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir().map_err(|_| Error::Storage)?;
     let path = dir.path().join("agent.db");
     let business = dir.path().join("crm.db");

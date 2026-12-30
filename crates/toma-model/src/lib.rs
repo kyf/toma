@@ -89,13 +89,15 @@ impl ModelState {
 pub struct LogText<'a>(std::borrow::Cow<'a, str>);
 
 impl<'a> LogText<'a> {
-    pub fn redacted(
-        provider: &dyn ModelProvider,
+    pub fn redacted<'p>(
+        providers: impl IntoIterator<Item = &'p dyn ModelProvider>,
         text: &'a str,
         extra: &[String],
     ) -> std::borrow::Cow<'a, str> {
         let mut view = Self(text.into());
-        provider.mask_credentials(&mut view);
+        for provider in providers {
+            provider.mask_credentials(&mut view);
+        }
         for value in extra {
             view.mask(value);
         }

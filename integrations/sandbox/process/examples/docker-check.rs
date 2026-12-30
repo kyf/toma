@@ -33,8 +33,15 @@ async fn main() -> toma::Result<()> {
                 .map_err(|_| Error::Tool)?;
             if line != "isolated\n" {
                 // Only numeric fixture source locations cross the guest boundary.
-                let location=line.trim().strip_prefix("probe_failed=").and_then(|s|s.parse::<u32>().ok());
-                log::error!(target:"toma::sandbox","event=limits_probe_failed fixture_line={location:?} bytes={}",line.len());
+                let location = line
+                    .trim()
+                    .strip_prefix("probe_failed=")
+                    .and_then(|s| s.parse::<u32>().ok());
+                log::error!(
+                    target: "toma::sandbox",
+                    "event=limits_probe_failed fixture_line={location:?} bytes={}",
+                    line.len(),
+                );
                 return Err(Error::Sandbox);
             }
             Ok(())

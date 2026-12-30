@@ -11,23 +11,45 @@ const LIMIT: usize = 32 * 1024;
 const OMIT: &str = "[omitted]";
 const MASK: &str = "*";
 
+// Match an entire header or quoted field before replacing known literals.
+// This also covers snippets such as shell arguments and pasted configuration.
 static HEADERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?i)(\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key)\s*:\s*)[^\r\n]*"#
-).unwrap()
+        r"(?i)(\b(?:proxy-authorization|authorization|set-cookie|cookie|x-api-key)\s*:\s*)[^\r\n]*",
+    )
+    .unwrap()
 });
 static FIELD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?ix)((?:[\w.-]*(?:api[-_\x20]?key|access[-_\x20]?key(?:[-_\x20]?id)?|private[-_\x20]?key|secret(?:[-_\x20]?key)?|password|passwd|passphrase|pwd|token|auth|authorization|credential[s]?|signature|cookie)|\bkey|密钥|秘钥|密码|令牌)["']?\s*(?:[:=：]|是|\bis\b)\s*)(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;&}\]]+)"#
-).unwrap()
+        r#"(?ix)
+        ((?:[\w.-]*(?:api[-_\x20]?key|access[-_\x20]?key(?:[-_\x20]?id)?|
+            (?:private|signing|encryption|sign|client)[-_\x20]?key|secret(?:[-_\x20]?key)?|password|passwd|passphrase|
+            pwd|token|auth|authorization|credentials?|signature|cookie)|
+            \b(?:key|ak|sk)|密钥|秘钥|密码|令牌)["']?\s*(?:[:=：]|(?:是|\bis\b)\s*[:=：]?)\s*)
+        (?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;}\]]+)
+    "#,
+    )
+    .unwrap()
 });
 static OPTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(--(?:api[-_]?key|password|token|secret|access[-_]?token)\s+)(?:"[^"]*"|'[^']*'|\S+)"#).unwrap()
+    Regex::new(
+        r#"(?ix)
+        (--(?:api[-_]?key|password|token|secret|access[-_]?token)\s+)
+        (?:"[^"]*"|'[^']*'|\S+)
+    "#,
+    )
+    .unwrap()
 });
 static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-    r#"(?i)\b(?:bearer|basic)\s+[^\s"',;]+|\b(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[a-z0-9._+/=-]{4,}|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|[a-z][a-z0-9+.-]*://[^\s"'<>]*[?@][^\s"'<>]*"#
-).unwrap()
+        r#"(?ix)
+        \b(?:bearer|basic)\s+[^\s"',;]+|
+        (?-u:\b)(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA|AIza)[a-z0-9._+/=-]{4,}|
+        eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+|
+        [a-z][a-z0-9+.-]*://[^\s"'<>]*[?@][^\s"'<>]*
+    "#,
+    )
+    .unwrap()
 });
 
 fn secret(key: &str) -> bool {
@@ -36,31 +58,33 @@ fn secret(key: &str) -> bool {
         .filter(|c| c.is_alphanumeric())
         .collect::<String>()
         .to_lowercase();
-    key == "key"
-        || key == "auth"
-        || key == "bearer"
-        || key == "pwd"
-        || [
-            "apikey",
-            "token",
-            "accesskey",
-            "accesskeyid",
-            "secret",
-            "privatekey",
-            "password",
-            "passwd",
-            "passphrase",
-            "authorization",
-            "credential",
-            "signature",
-            "cookie",
-            "密钥",
-            "秘钥",
-            "密码",
-            "令牌",
-        ]
-        .iter()
-        .any(|s| key.contains(s))
+    matches!(
+        key.as_str(),
+        "key" | "ak" | "sk" | "auth" | "bearer" | "pwd"
+    ) || [
+        "apikey",
+        "token",
+        "accesskey",
+        "secret",
+        "privatekey",
+        "signingkey",
+        "signkey",
+        "clientkey",
+        "encryptionkey",
+        "password",
+        "passwd",
+        "passphrase",
+        "authorization",
+        "credential",
+        "signature",
+        "cookie",
+        "密钥",
+        "秘钥",
+        "密码",
+        "令牌",
+    ]
+    .iter()
+    .any(|s| key.contains(s))
 }
 
 impl Runtime {
@@ -76,10 +100,7 @@ impl Runtime {
     }
 }
 
-pub(super) struct Payload<'a> {
-    pub provider: &'a dyn ModelProvider,
-    pub extra: &'a [String],
-}
+pub(super) struct Payload<'a>(pub &'a Runtime);
 
 struct CopyBudget(usize);
 impl CopyBudget {
@@ -98,7 +119,9 @@ impl Payload<'_> {
         let tokens = TOKEN.replace_all(&headers, MASK);
         let options = OPTION.replace_all(&tokens, "${1}*");
         let fields = FIELD.replace_all(&options, "${1}*");
-        LogText::redacted(self.provider, &fields, self.extra).into_owned()
+        // A session may contain text from a previous provider.
+        let providers = self.0.models.values().map(|model| model.provider.as_ref());
+        LogText::redacted(providers, &fields, &self.0.log_secrets).into_owned()
     }
     fn text(&self, s: &str, budget: &mut CopyBudget, depth: usize) -> Value {
         if depth > 16 || s.len() > budget.0 {
@@ -120,9 +143,12 @@ impl Payload<'_> {
         match v {
             Value::Object(map) => {
                 // Header lists are often represented as {"name": ..., "value": ...}.
+                if map.len() > budget.0 / 4 {
+                    return OMIT.into();
+                }
                 let private = map.iter().any(|(k, v)| {
                     matches!(k.to_ascii_lowercase().as_str(), "name" | "key" | "header")
-                        && v.as_str().is_some_and(secret)
+                        && v.as_str().is_some_and(|s| s.len() > LIMIT || secret(s))
                 });
                 let mut result = serde_json::Map::new();
                 for (key, val) in map {
@@ -141,7 +167,11 @@ impl Payload<'_> {
                 result.into()
             }
             Value::Array(items) => {
-                if items.len() == 2 && items[0].as_str().is_some_and(secret) {
+                if items.len() == 2
+                    && items[0]
+                        .as_str()
+                        .is_some_and(|s| s.len() > LIMIT || secret(s))
+                {
                     return json!([MASK, MASK]);
                 }
                 let mut result = vec![];
@@ -158,17 +188,25 @@ impl Payload<'_> {
         }
     }
 
-    fn emit(&self, j: &Journal<'_>, event: &'static str, content: Value) {
+    fn line(content: Value) -> String {
         let line = content.to_string();
-        let safe = if line.len() > LIMIT {
-            r#""[omitted]""#
+        if line.len() > LIMIT {
+            r#""[omitted]""#.into()
         } else {
-            line.as_str()
-        };
-        log::trace!(target:TARGET,"run={} step={} event={} data={}",j.id,j.step,event,safe);
+            line
+        }
     }
+
+    fn emit(&self, j: &Journal<'_>, event: &'static str, content: Value) {
+        log::trace!(
+            target: TARGET,
+            "run={} step={} event={} data={}",
+            j.id, j.step, event, Self::line(content),
+        );
+    }
+
     pub fn prompt(&self, j: &Journal<'_>, req: &ModelRequest<'_>) {
-        if !log::log_enabled!(target:TARGET,log::Level::Trace) {
+        if !log::log_enabled!(target: TARGET, log::Level::Trace) {
             return;
         }
         let mut budget = CopyBudget(LIMIT);
@@ -210,17 +248,31 @@ impl Payload<'_> {
             json!({"instructions":instructions,"history":history}),
         );
     }
-    pub fn call(&self, j: &Journal<'_>, call: &ToolCall) {
-        if !log::log_enabled!(target:TARGET,log::Level::Trace) {
-            return;
-        }
+    fn arguments(&self, call: &ToolCall) -> Value {
         let mut budget = CopyBudget(LIMIT);
         let name = self.text(&call.name, &mut budget, 0);
         let args = self.value(&call.arguments, &mut budget, 0);
-        self.emit(j, "tool_call", json!({"tool":name,"arguments":args}));
+        json!({"tool":name,"arguments":args})
     }
+
+    pub fn call(&self, j: &Journal<'_>, call: &ToolCall) {
+        if log::log_enabled!(target: TARGET, log::Level::Trace) {
+            self.emit(j, "tool_call", self.arguments(call));
+        }
+    }
+
+    pub fn write(&self, revision: u64, call: &ToolCall) {
+        if log::log_enabled!(target: TARGET, log::Level::Trace) {
+            log::trace!(
+                target: TARGET,
+                "revision={revision} event=write_arguments data={}",
+                Self::line(self.arguments(call)),
+            );
+        }
+    }
+
     pub fn result(&self, j: &Journal<'_>, tool: Option<&str>, value: &Value) {
-        if !log::log_enabled!(target:TARGET,log::Level::Trace) {
+        if !log::log_enabled!(target: TARGET, log::Level::Trace) {
             return;
         }
         let mut budget = CopyBudget(LIMIT);

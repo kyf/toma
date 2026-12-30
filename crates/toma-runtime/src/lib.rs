@@ -520,7 +520,11 @@ impl Runtime {
         if !self.policies.is_empty() {
             let action = action();
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
-                log::warn!(target:"toma::policy","run={} step={} event=policy_denied action={:?}",journal.id,journal.step,action.kind());
+                log::warn!(
+                    target: "toma::policy",
+                    "run={} step={} event=policy_denied action={:?}",
+                    journal.id, journal.step, action.kind(),
+                );
                 return Err(Error::Denied);
             }
         }
@@ -622,10 +626,7 @@ impl Runtime {
         if !agent.selected.is_empty() {
             state.clear();
         }
-        let payload = payload::Payload {
-            provider: model.provider.as_ref(),
-            extra: &self.log_secrets,
-        };
+        let payload = payload::Payload(self);
         let mut menu = self.menu(
             specs,
             agent.strategy.is_none() && journal.checkpoint.is_none(),
@@ -652,7 +653,11 @@ impl Runtime {
             let action = agent.strategy().decide(&history)?;
             journal.record(EventKind::Proposed(action.kind()));
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
-                log::warn!(target:"toma::policy","run={} step={} event=policy_denied action={:?}",journal.id,journal.step,action.kind());
+                log::warn!(
+                    target: "toma::policy",
+                    "run={} step={} event=policy_denied action={:?}",
+                    journal.id, journal.step, action.kind(),
+                );
                 return Err(Error::Denied);
             }
             journal.check_wait(cancel, deadline)?;
@@ -694,7 +699,11 @@ impl Runtime {
                         &history,
                         journal,
                     )?;
-                    log::debug!(target:"toma::model","run={} step={step} event=model_request turns={} tools={} streaming={}",journal.id,request.history.len(),offered.len(),journal.previews.is_some());
+                    log::debug!(
+                        target: "toma::model",
+                        "run={} step={step} event=model_request turns={} tools={} streaming={}",
+                        journal.id, request.history.len(), offered.len(), journal.previews.is_some(),
+                    );
                     payload.prompt(journal, &request);
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
@@ -759,7 +768,11 @@ impl Runtime {
                         ModelTurn::Single(Reply::Final(_)) => 0,
                         ModelTurn::Batch(calls) => calls.len(),
                     };
-                    log::debug!(target:"toma::model","run={} step={step} event=model_response calls={count} elapsed_ms={}",journal.id,sent.elapsed().as_millis());
+                    log::debug!(
+                        target: "toma::model",
+                        "run={} step={step} event=model_response calls={count} elapsed_ms={}",
+                        journal.id, sent.elapsed().as_millis(),
+                    );
                     if model
                         .profile
                         .as_ref()
@@ -804,7 +817,11 @@ impl Runtime {
                                 self.check_tool_binding(scope, &call.name)?;
                             }
                             width = self.read_width(&calls, journal);
-                            log::debug!(target:"toma::tool","run={} step={step} event=tool_batch calls={} parallelism={}",journal.id,calls.len(),width.max(1));
+                            log::debug!(
+                                target: "toma::tool",
+                                "run={} step={step} event=tool_batch calls={} parallelism={}",
+                                journal.id, calls.len(), width.max(1),
+                            );
                             queued = calls.into();
                             history.push(Turn::Assistant(Reply::Call(
                                 queued.pop_front().ok_or(Error::Protocol)?,
@@ -840,9 +857,6 @@ impl Runtime {
                                 return Err(Error::Protocol);
                             }
                             group.push(next);
-                        }
-                        for call in &group {
-                            payload.call(journal, call);
                         }
                         let outputs = self
                             .read_group(scope, journal, cancel, deadline, &group, &skills)
@@ -900,7 +914,11 @@ impl Runtime {
                             }
                         }
                     };
-                    log::trace!(target:"toma::tool","run={} step={step} event=tool_return elapsed_ms={}",journal.id,dispatch.elapsed().as_millis());
+                    log::trace!(
+                        target: "toma::tool",
+                        "run={} step={step} event=tool_return elapsed_ms={}",
+                        journal.id, dispatch.elapsed().as_millis(),
+                    );
                     payload.result(journal, Some(&name), &output);
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });

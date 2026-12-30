@@ -262,17 +262,21 @@ async fn send_inference(
     stream: bool,
     ark: bool,
 ) -> Result<reqwest::Response> {
-    log::debug!(target:"toma::openai","event=request route={route} stream={stream} ark={ark}");
-    let response=request.send().await.map_err(|err|{
-        log::error!(target:"toma::openai","event=transport_error route={route} timeout={} connect={}",err.is_timeout(),err.is_connect());
+    log::debug!(target: "toma::openai", "event=request route={route} stream={stream} ark={ark}");
+    let response = request.send().await.map_err(|err| {
+        log::error!(
+            target: "toma::openai",
+            "event=transport_error route={route} timeout={} connect={}",
+            err.is_timeout(), err.is_connect(),
+        );
         Error::Model
     })?;
     let status = response.status();
     if !status.is_success() {
-        log::error!(target:"toma::openai","event=http_failure route={route} status={}",status.as_u16());
+        log::error!(target: "toma::openai", "event=http_failure route={route} status={}", status.as_u16());
         return Err(Error::Model);
     }
-    log::debug!(target:"toma::openai","event=response_headers route={route} status={}",status.as_u16());
+    log::debug!(target: "toma::openai", "event=response_headers route={route} status={}", status.as_u16());
     Ok(response)
 }
 

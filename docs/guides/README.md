@@ -739,3 +739,53 @@ let report = runtime.run_with_skills(&agent, &scope, "复核本次退货申请",
 动态检索、资源和脚本适用于普通 ToolLoop。自定义策略不能使用这些交互入口。持久化动作检查点仅保留预加载的静态 Skill，拒绝不可恢复的临时选择、目录绑定及动态访问策略。未改变存储格式，新增的空数组省略序列化。Rust 代码若直接构造 AgentDefinition，需补齐三个新字段。穷举事件时需处理 SkillActivated。受信观察者能看到技能名和模式，审计投影只保留模式。
 
 [可运行示例](../../examples/progressive-skills/README.md)演示四步。相关实现见[目录](../../crates/toma-skill/src/catalog.rs)、[运行时](../../crates/toma-runtime/src/skills.rs)及[测试](../../crates/toma/tests/progressive_skills.rs)。
+
+## 39. 按日志级别查看提示词和工具参数
+
+从仓库根目录运行离线示例。内置日志写入标准错误，标准输出仍是原来的业务结果。CLI、本地服务和下列示例启动时读取一次 `TOMA_LOG`，未设置时默认关闭。
+
+```bash
+# 只看步骤、模型请求和工具执行概况
+TOMA_LOG=debug cargo run --locked -q -p toma --example custom-tool
+
+# 同时看提示词、参数、结果和最终答复
+TOMA_LOG=debug,payload=trace cargo run --locked -q -p toma --example custom-tool
+
+# 限定在 Skill 操作和内容，跟踪检索、激活、读资料和调用脚本
+TOMA_LOG=skill=debug,payload=trace cargo run --locked -q -p toma-wasmtime --example progressive-skills
+
+# 只看详细执行轨迹，关闭正文
+TOMA_LOG=trace,payload=off cargo run --locked -q -p toma-cli -- run examples/hello-agent/agent.toml "你好"
+```
+
+| 级别 | 在前一级基础上可看到的内容 |
+| --- | --- |
+| `off` | 关闭 |
+| `error` | 模型、工具、存储、协议和沙盒故障的错误分类 |
+| `warn` | 权限拒绝、输入问题、预算和超时 |
+| `info` | 运行开始、结束、状态、耗时和取消 |
+| `debug` | 请求轮数、候选工具数、调用耗时、Skill 激活、上下文裁剪、用量、写入阶段和适配器状态 |
+| `trace` | 动作提议、Token 估算和更多执行细节。仅当 `payload` 达到该级别时才输出正文 |
+
+各模块使用相同的过滤规则。可以指定一个全局级别，再用逗号分隔模块覆盖项，如 `warn,model=debug,tool=debug`。没有全局级别时，其余模块关闭。可用模块为 `runtime`、`model`、`context`、`tool`、`skill`、`policy`、`write`、`sandbox`、`openai`、`mcp`、`payload`。也接受完整名称，如 `toma::payload=trace`。未知模块、未知级别和重复设置会报错，避免误开正文。内置后端只输出这些目标，第三方 HTTP 调试日志不会随之开启。
+
+按 `run` 和 `step` 查找同次运行的记录。每条正文的 `data` 是单行 JSON。运行时将指令与本轮有效历史记为 `prompt`，包括已加载的 Skill 指令。历史中的工具调用用占位符表示，参数和结果分别查看 `tool_call`、`tool_result`。已通过输出检查的普通答复记为 `answer`。独立写入路径在已批准后、尝试预留写操作时记为 `write_arguments`，用 `revision` 对照写入阶段。看到参数不代表操作成功。日志不会复制完整供应商 HTTP 报文或逐个输出流式片段。
+
+### 嵌入自己的应用
+
+已安装 Rust `log` 后端时，直接在宿主过滤 `toma::` 下的目标。尤其要检查宿主的全局 `trace` 是否也会打开 `toma::payload`。SDK 不会自行安装全局后端。没有后端时，在入口调用一次 `toma::init_logging_from_env()?`。也可显式初始化并保留控制句柄，在程序运行中切换级别。
+
+```rust
+let logs = toma::init_logging("warn")?;
+logs.reload("debug,payload=trace")?;
+// 复现目标请求后恢复原级别。此设置对进程内的所有请求生效。
+logs.reload("warn")?;
+```
+
+更新失败会保留原配置。内置后端不会在运行中重新读取环境变量。
+
+### 密钥和业务数据
+
+正文在传给日志后端前单独复制并脱敏。嵌套对象中的 `api_key`、`accessToken`、`password`、`Authorization`、Cookie 等敏感值替换为 `*`，例如 `{"order_id":123,"api_key":"*"}`。也识别文本中的常见赋值、Bearer、常见密钥前缀和带查询串或用户信息的 URL。OpenAI、Responses、Anthropic、Gemini 会遮盖已配置的密钥。本地服务会遮盖已登记的授权令牌。多模态输入的非文本部分只记为 `[media]`。每条正文最多 32 KiB，嵌套超过 16 层或超出预算时用 `[omitted]` 省略。
+
+对于自定义服务的无标记密钥，用 `Runtime::new(model).redact_log_secret(secret)?` 逐项登记。自定义 Provider 可实现 `ModelProvider::mask_credentials`，对收到的 `LogText` 调用 `mask`。无法靠格式识别任意无标记或经过变换的秘密。正文仍可能含客户数据、内部规则和文件内容，建议只在受控环境短时开启，限制日志访问和保留时间。诊断脱敏不修改模型和工具的实际输入输出、CLI 标准输出、审计或检查点。
