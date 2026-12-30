@@ -88,10 +88,13 @@ impl Responses {
             .json(body))
     }
     async fn send(&self, body: &Value, stream: bool) -> Result<reqwest::Response> {
-        let response = self.request(body)?.send().await.map_err(|_| Error::Model)?;
-        if !response.status().is_success() {
-            return Err(Error::Model);
-        }
+        let response = super::send_inference(
+            self.request(body)?,
+            "responses",
+            stream,
+            self.transport.ark.is_some(),
+        )
+        .await?;
         let expected = if stream {
             "text/event-stream"
         } else {
@@ -281,6 +284,9 @@ fn checked_output(response: &Value, batch: bool, continuing: bool) -> Result<Mod
 
 #[async_trait]
 impl ModelProvider for Responses {
+    fn mask_credentials(&self, text: &mut toma_model::LogText<'_>) {
+        self.transport.mask_credentials(text);
+    }
     fn uses_continuation(&self) -> bool {
         self.mode != Continuation::Stateless
     }

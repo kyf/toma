@@ -9,5 +9,6 @@ description = "脱敏追踪、指标、成本和审计输出。"
 workspace = true
 
 [dependencies]
+log.workspace = true
 serde.workspace = true
 toma-core.workspace = true

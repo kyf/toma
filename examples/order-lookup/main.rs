@@ -96,6 +96,7 @@ impl ModelProvider for Fixture {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let rt = Runtime::new(Fixture)
         .model_profile("default", ModelProfile::text_only().with_tools(2)?)?
         .tool(payment())?

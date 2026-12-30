@@ -1,6 +1,7 @@
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> toma::Result<()> {
+    toma::init_logging_from_env()?;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use toma::{Error, ProcessLimits, ProcessSupervisor};
@@ -31,6 +32,9 @@ async fn main() -> toma::Result<()> {
                 .await
                 .map_err(|_| Error::Tool)?;
             if line != "isolated\n" {
+                // Only numeric fixture source locations cross the guest boundary.
+                let location=line.trim().strip_prefix("probe_failed=").and_then(|s|s.parse::<u32>().ok());
+                log::error!(target:"toma::sandbox","event=limits_probe_failed fixture_line={location:?} bytes={}",line.len());
                 return Err(Error::Sandbox);
             }
             Ok(())

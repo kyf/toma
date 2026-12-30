@@ -9,6 +9,7 @@ description = "MCP 工具发现和调用适配。"
 workspace = true
 
 [dependencies]
+log.workspace = true
 bytes.workspace = true
 http.workspace = true
 http-body.workspace = true

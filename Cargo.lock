@@ -2250,6 +2250,7 @@ name = "toma-docker"
 version = "0.1.0-dev"
 dependencies = [
  "async-trait",
+ "log",
  "serde_json",
  "tokio",
  "toma",
@@ -2406,6 +2407,7 @@ dependencies = [
  "http-body",
  "http-body-util",
  "jsonschema",
+ "log",
  "reqwest",
  "serde",
  "serde_json",
@@ -2450,6 +2452,7 @@ dependencies = [
 name = "toma-observability"
 version = "0.1.0-dev"
 dependencies = [
+ "log",
  "serde",
  "toma-core",
 ]
@@ -2473,6 +2476,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures-util",
+ "log",
  "reqwest",
  "serde_json",
  "tokio",
@@ -2496,6 +2500,8 @@ version = "0.1.0-dev"
 dependencies = [
  "async-trait",
  "futures-util",
+ "log",
+ "regex",
  "schemars",
  "serde",
  "serde_json",

@@ -24,6 +24,7 @@ impl ModelProvider for Preview {
 }
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/skill-agent");
     let catalog = SkillCatalog::discover(root)?;
     let skill = catalog.load("summary")?;

@@ -244,16 +244,43 @@ impl OpenAi {
     }
 
     async fn post(&self, body: &Value) -> Result<reqwest::Response> {
-        let response = self.request(body)?.send().await.map_err(|_| Error::Model)?;
-        if !response.status().is_success() {
-            return Err(Error::Model);
-        }
-        Ok(response)
+        send_inference(
+            self.request(body)?,
+            "chat",
+            body["stream"] == true,
+            self.ark.is_some(),
+        )
+        .await
     }
+}
+
+// Only fixed route labels and status codes. Never format a request, URL,
+// header, response body or transport error, even when payload tracing is on.
+async fn send_inference(
+    request: reqwest::RequestBuilder,
+    route: &'static str,
+    stream: bool,
+    ark: bool,
+) -> Result<reqwest::Response> {
+    log::debug!(target:"toma::openai","event=request route={route} stream={stream} ark={ark}");
+    let response=request.send().await.map_err(|err|{
+        log::error!(target:"toma::openai","event=transport_error route={route} timeout={} connect={}",err.is_timeout(),err.is_connect());
+        Error::Model
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        log::error!(target:"toma::openai","event=http_failure route={route} status={}",status.as_u16());
+        return Err(Error::Model);
+    }
+    log::debug!(target:"toma::openai","event=response_headers route={route} status={}",status.as_u16());
+    Ok(response)
 }
 
 #[async_trait]
 impl ModelProvider for OpenAi {
+    fn mask_credentials(&self, text: &mut toma_model::LogText<'_>) {
+        text.mask(&self.key);
+    }
     fn accepts_parts(&self) -> bool {
         true
     }

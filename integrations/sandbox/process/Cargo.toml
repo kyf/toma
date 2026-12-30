@@ -9,6 +9,7 @@ description = "Linux Docker execution for a pinned local Toma workload"
 workspace = true
 
 [dependencies]
+log.workspace = true
 async-trait.workspace = true
 toma-sandbox.workspace = true
 toma-core.workspace = true

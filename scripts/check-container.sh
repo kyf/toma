@@ -15,5 +15,6 @@ image="$(/usr/bin/python3 -I scripts/container_image.py | local_engine import -)
 [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]]
 trap 'local_engine image rm "$image" >/dev/null' EXIT
 export TOMA_TEST_IMAGE="$image" TOMA_HOST_ONLY=not-for-the-guest
-cargo run --locked --quiet -p toma-docker --example docker-check
+# Only the self-test opts into sandbox metadata. Never send host log filters into the guest.
+TOMA_LOG="${TOMA_LOG:-sandbox=debug}" cargo run --locked --quiet -p toma-docker --example docker-check
 cargo run --locked --quiet -p toma-business-acceptance -- "$mode"

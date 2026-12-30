@@ -116,10 +116,16 @@ impl<T: WriteTool> WriteRun<'_, T> {
     ) -> Result<RunState> {
         let revision = current.map_or(0, RunState::revision);
         let expected = RunState::advance(key, current, revision, change.clone())?;
-        let saved = self.store.commit(key, revision, change).await?;
+        log::debug!(target:"toma::write","event=commit_requested revision={revision} next={:?}",expected.phase());
+        let saved = self.store.commit(key, revision, change).await.inspect_err(|err|{
+            let (level,code)=super::diagnostics::failure(err);
+            log::log!(target:"toma::write",level,"event=commit_failed revision={revision} code={code}");
+        })?;
         if saved != expected {
+            log::error!(target:"toma::write","event=receipt_mismatch revision={revision}");
             return Err(Error::Storage);
         }
+        log::debug!(target:"toma::write","event=commit_verified revision={} phase={:?}",saved.revision(),saved.phase());
         Ok(saved)
     }
 

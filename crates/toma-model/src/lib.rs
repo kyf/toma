@@ -84,8 +84,34 @@ impl ModelState {
     }
 }
 
+/// A provider can mask its own credentials without exposing their values to
+/// the host logger or obtaining access to the text being sanitized.
+pub struct LogText<'a>(std::borrow::Cow<'a, str>);
+
+impl<'a> LogText<'a> {
+    pub fn redacted(
+        provider: &dyn ModelProvider,
+        text: &'a str,
+        extra: &[String],
+    ) -> std::borrow::Cow<'a, str> {
+        let mut view = Self(text.into());
+        provider.mask_credentials(&mut view);
+        for value in extra {
+            view.mask(value);
+        }
+        view.0
+    }
+    pub fn mask(&mut self, secret: &str) {
+        if !secret.is_empty() && self.0.contains(secret) {
+            self.0 = self.0.replace(secret, "*").into();
+        }
+    }
+}
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
+    /// Mask known credential values even when repeated in free text.
+    fn mask_credentials(&self, _text: &mut LogText<'_>) {}
     /// Opt-in for providers that retain opaque, non-checkpointable state.
     fn uses_continuation(&self) -> bool {
         false

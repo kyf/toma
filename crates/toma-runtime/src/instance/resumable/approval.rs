@@ -305,7 +305,7 @@ impl<T: WriteTool> LoopApproval<'_, T> {
             journal.record(event);
             slot.dispatch(write.intent()).await
         };
-        journal.record(EventKind::Ended(status_for(&result)));
+        journal.end(status_for(&result), &result);
         let result = result?;
         slot.check_live(result.intent())?;
         Ok(result)
@@ -333,7 +333,7 @@ impl<T: WriteTool> LoopApproval<'_, T> {
             journal.record(EventKind::WriteStatusRequested);
             slot.share(&write, &status, permit).await
         };
-        journal.record(EventKind::Ended(status_for(&result)));
+        journal.end(status_for(&result), &result);
         let (revision, steps, next_action) = result?;
         slot.check_live(write.intent())?;
         Ok(LoopReport {

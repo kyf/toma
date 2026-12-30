@@ -21,6 +21,7 @@ fn emit(event: Value) -> io::Result<()> {
 }
 
 async fn serve(registry: Registry) -> Result<()> {
+    toma::init_logging_from_env()?;
     let rt = Runtime::new(Echo);
     let (pool, access) = registry.install(&rt)?;
     let server = access.mount(&pool)?;
