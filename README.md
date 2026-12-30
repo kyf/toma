@@ -62,7 +62,7 @@ Echo 只回显输入。换成真实提供者时，宿主保管凭证。5 个联�
 | [知识检索](examples/lesson-evidence/README.md) | 先鉴权后排序，[组合知识与记忆](crates/toma/tests/evidence.rs)，按版本核对引用并交付原文 | 有界进程内词项检索，不验证生成文本的事实性 |
 | [模型](integrations/providers/openai/README.md) | Mock、OpenAI Chat 与 Responses 多模态输入、流式函数、结构化输出、会话续接、宿主 JSON/SSE/WebSocket、[方舟配置](docs/guides/volcengine-ark.md)、[Ollama、Anthropic、Gemini 纯文本请求](integrations/providers/text/README.md) | 离线协议验证。后三者未接入工具调用或流式输出 |
 | [只读 HTTP 工具](integrations/tools/http/README.md) | 固定 HTTPS 目标、按记录授权、响应类型检查与字段筛选 | 单个 GET 查询，使用内存响应验证 |
-| [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页刷新、旧引用撤销、输入输出校验、[嵌入式 MCP 显式导出](examples/mcp-agent/README.md)、[HTTP 授权调用](examples/mcp-http/README.md)、按需技能目录和受审的版本化参考资料 | MCP HTTP 已有内存和本机双进程回环示例，技能不自动执行脚本 |
+| [MCP](integrations/tools/mcp/README.md) 与 [Skill](examples/skill-agent/README.md) | stdio 与 HTTP（JSON、SSE）、分页刷新、旧引用撤销、输入输出校验、[嵌入式 MCP 显式导出](examples/mcp-agent/README.md)、[HTTP 授权调用](examples/mcp-http/README.md)、[技能动态激活、资料别名与沙盒脚本](examples/progressive-skills/README.md)、受审的版本化参考资料 | MCP HTTP 已有内存和本机双进程回环示例，技能不自动执行脚本 |
 | [Wasmtime](integrations/sandbox/wasmtime/README.md) | 无导入的整数计算，限制 fuel 和线性内存。[Linux Docker 进程监管](integrations/sandbox/process/README.md)支持受审固定镜像与 stdio MCP | 不执行任意宿主命令，不支持远程 Docker |
 | [工作区与工件](examples/coding-agent/README.md) | 临时文件、版本更新、独立审查、权限复核和取消清理 | 单进程引用。[编程验收](examples/business-acceptance/README.md)仅在 Docker 内构建限定的算术补丁 |
 | [业务回归评估](examples/domain-eval/README.md) | 同集对比、销售审批、教学引用、WASM 结果及安全阻断 | 离线样本，未采集真实账单 |

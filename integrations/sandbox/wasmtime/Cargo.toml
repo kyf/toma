@@ -28,3 +28,7 @@ path = "../../../examples/domain-eval/main.rs"
 [[example]]
 name = "sandbox-agent"
 path = "../../../examples/sandbox-agent/main.rs"
+
+[[example]]
+name = "progressive-skills"
+path = "../../../examples/progressive-skills/main.rs"

@@ -170,6 +170,18 @@ async fn delegation_rejects_missing_edges_cycles_depth_and_privilege_increase() 
         ("write", Agent::builder("write").write_tool("more")),
         ("sandbox", Agent::builder("sandbox").isolated_tool("more")),
         ("skill", Agent::builder("skill").skill("more")),
+        (
+            "available",
+            Agent::builder("available").available_skill("more"),
+        ),
+        (
+            "explicit",
+            Agent::builder("explicit").explicit_skill("more"),
+        ),
+        (
+            "resource",
+            Agent::builder("resource").skill_resource("more"),
+        ),
     ] {
         root = root.allow_child(name, "v1").unwrap();
         catalog = catalog
@@ -192,7 +204,17 @@ async fn delegation_rejects_missing_edges_cycles_depth_and_privilege_increase() 
         .register(open("end"))
         .unwrap();
     let parent = catalog.spawn(scope("a"), "desk", "v1").unwrap();
-    for target in ["model", "tool", "write", "sandbox", "skill", "leaf"] {
+    for target in [
+        "model",
+        "tool",
+        "write",
+        "sandbox",
+        "skill",
+        "available",
+        "explicit",
+        "resource",
+        "leaf",
+    ] {
         assert!(matches!(parent.child(target, "v1"), Err(Error::Denied)));
     }
     let mid = parent.child("middle", "v1").unwrap();
@@ -286,4 +308,49 @@ fn duplicate_versions_and_relaxed_context_are_not_admitted() {
         .unwrap();
     let parent = pool.spawn(scope("a"), "desk", "v1").unwrap();
     assert!(matches!(parent.child("worker", "v1"), Err(Error::Denied)));
+}
+
+#[tokio::test]
+async fn explicit_skill_cannot_be_promoted_and_is_charged_to_the_instance() -> Result<()> {
+    let rt = Runtime::new(Echo).skill(Skill::parse(
+        "---\nname: private\ndescription: task\n---\nbody",
+    )?)?;
+    let root = AgentTemplate::new(
+        Agent::builder("desk").explicit_skill("private").build()?,
+        "v1",
+        |_, _| true,
+    )?
+    .allow_child("worker", "v1")?;
+    let child = AgentTemplate::new(
+        Agent::builder("worker")
+            .available_skill("private")
+            .build()?,
+        "v1",
+        |_, _| true,
+    )?;
+    let pool = InstancePool::new(&rt, limits())?
+        .register(root)?
+        .register(child)?;
+    let mut parent = pool.spawn(scope("a"), "desk", "v1")?;
+    assert!(matches!(parent.child("worker", "v1"), Err(Error::Denied)));
+    let previous = parent.remaining_steps();
+    let r = parent.send_with_skills("test", &["private"]).await;
+    assert_eq!(r.output?, "test");
+    assert!(r.events.iter().any(|e| matches!(
+        e.kind,
+        EventKind::SkillActivated {
+            mode: SkillMode::Explicit,
+            ..
+        }
+    )));
+    assert_eq!(parent.remaining_steps(), previous - 2);
+    let next = parent.send("again").await;
+    assert_eq!(next.output?, "again");
+    assert!(
+        !next
+            .events
+            .iter()
+            .any(|e| matches!(e.kind, EventKind::SkillActivated { .. }))
+    );
+    Ok(())
 }

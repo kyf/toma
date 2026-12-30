@@ -339,3 +339,52 @@ async fn unsupported_interactive_bindings_are_rejected_before_creating_a_checkpo
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn skill_checkpoints_preserve_static_instructions_and_refuse_transient_state() -> Result<()> {
+    for dynamic in [true, false] {
+        let db = MemoryStore::default();
+        let rt = Runtime::new(Scripted(vec![Reply::Final(json!("done"))])).skill(Skill::parse(
+            "---\nname: help\ndescription: answer\n---\nreview carefully",
+        )?)?;
+        let builder = Agent::builder("support").max_steps(6);
+        let a = if dynamic {
+            builder.available_skill("help")
+        } else {
+            builder.skill("help")
+        }
+        .build()?;
+        let template = AgentTemplate::new(a, "v1", |_, _| true)?;
+        template.pin(&db).await?;
+        let pool = InstancePool::new(
+            &rt,
+            InstanceLimits {
+                max_live_per_tenant: 1,
+                max_pairs: 1,
+                max_depth: 0,
+                tree_steps: 6,
+                lifetime: Duration::from_secs(30),
+            },
+        )?
+        .register(template)?;
+        let k = key("viewer");
+        let result = pool
+            .create_loop(&db, &k, &id(), "ticket", &Cancellation::default())
+            .await;
+        if dynamic {
+            assert_eq!(result, Err(Error::UnsupportedModel));
+            assert!(db.load_loop(&k).await?.is_none());
+        } else {
+            result?;
+            assert!(
+                db.load_loop(&k)
+                    .await?
+                    .unwrap()
+                    .plan()
+                    .bindings
+                    .contains("review carefully")
+            );
+        }
+    }
+    Ok(())
+}

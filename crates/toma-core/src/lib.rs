@@ -196,6 +196,15 @@ pub enum RunStatus {
     TimedOut,
 }
 
+/// Origin of a successful activation in this run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillMode {
+    Always,
+    OnDemand,
+    Explicit,
+}
+
 /// Events contain metadata only. Model text, tool inputs and outputs stay in the run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
@@ -222,6 +231,11 @@ pub enum EventKind {
         cost_units: u64,
     },
     TokensReported(TokenUsage),
+    /// A trusted in-process observer may see the name. Audit drops it.
+    SkillActivated {
+        name: String,
+        mode: SkillMode,
+    },
     PlanUpdated {
         items: usize,
         completed: usize,

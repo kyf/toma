@@ -237,6 +237,9 @@ fn unsupported_template_rejected_before_reading_a_grant() {
         format!("{AGENT}\nwrite_tools = [\"order\"]"),
         format!("{AGENT}\nisolated_tools = [\"process\"]"),
         format!("{AGENT}\nskills = [\"other\"]"),
+        format!("{AGENT}\navailable_skills = [\"other\"]"),
+        format!("{AGENT}\nexplicit_skills = [\"other\"]"),
+        format!("{AGENT}\nskill_resources = [\"other\"]"),
         format!("{AGENT}\noutput = \"invoice\""),
     ] {
         assert_eq!(

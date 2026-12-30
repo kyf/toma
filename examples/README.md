@@ -26,6 +26,7 @@
 | [强类型客户查询](custom-tool/main.rs) | `cargo run --locked -p toma --example custom-tool` |
 | [课程记忆纠正和删除](lesson-memory/README.md) | `cargo run --locked -p toma-storage-sqlite --example lesson-memory` |
 | [课程知识与引用核验](lesson-evidence/README.md) | `cargo run --locked -p toma --example lesson-evidence` |
+| [按需激活技能、读取资料与执行 Wasm 脚本](progressive-skills/README.md) | `cargo run --locked -p toma-wasmtime --example progressive-skills` |
 | [激活技能正文](skill-agent/main.rs) | `cargo run --locked -p toma --example skill-agent` |
 | [销售、教育与编程回归评估](domain-eval/README.md) | `cargo run --locked -p toma-wasmtime --example domain-eval` |
 | [gRPC 单次运行](grpc-agent/README.md) | `cargo run --locked -p toma-grpc --example grpc-agent` |

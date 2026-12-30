@@ -108,6 +108,10 @@ impl SkillCatalog {
             .values()
             .map(|e| (e.meta.name.as_str(), e.meta.description.as_str()))
     }
+    /// Does not read the body or any resources.
+    pub fn description(&self, name: &str) -> Result<&str> {
+        Ok(&self.entry(name)?.meta.description)
+    }
     fn entry(&self, name: &str) -> Result<&Entry> {
         self.0
             .get(name)
@@ -124,7 +128,20 @@ impl SkillCatalog {
     }
     /// Only explicit references and assets. No script execution, absolute paths or links.
     pub fn read_resource(&self, name: &str, relative: &str) -> Result<Vec<u8>> {
-        let entry = self.entry(name)?;
+        self.read_confined(name, relative, &["references", "assets"])
+    }
+
+    /// Host-only registration step. These bytes must be reviewed and bound to an
+    /// isolated backend. They are never exposed by read_resource or sent to a model.
+    pub fn script_bytes(&self, name: &str, relative: &str) -> Result<Vec<u8>> {
+        self.read_confined(name, relative, &["scripts"])
+    }
+
+    pub fn validate_resource_path(&self, relative: &str) -> Result<()> {
+        Self::components(relative, &["references", "assets"]).map(|_| ())
+    }
+
+    fn components<'a>(relative: &'a str, roots: &[&str]) -> Result<Vec<&'a str>> {
         if relative.len() > 1024
             || relative.contains(['\\', ':'])
             || relative.chars().any(char::is_control)
@@ -132,16 +149,23 @@ impl SkillCatalog {
             return Err(Error::Denied);
         }
         let parts: Vec<_> = relative.split('/').collect();
-        let Some((file, parents)) = parts.split_last() else {
+        let Some((_, parents)) = parts.split_last() else {
             return Err(Error::Denied);
         };
-        if !matches!(parents.first(), Some(&"references" | &"assets"))
+        if !parents.first().is_some_and(|dir| roots.contains(dir))
             || parts.iter().any(|part| {
                 part.is_empty() || matches!(*part, "." | "..") || part.ends_with([' ', '.'])
             })
         {
             return Err(Error::Denied);
         }
+        Ok(parts)
+    }
+
+    fn read_confined(&self, name: &str, relative: &str, roots: &[&str]) -> Result<Vec<u8>> {
+        let entry = self.entry(name)?;
+        let parts = Self::components(relative, roots)?;
+        let (file, parents) = parts.split_last().ok_or(Error::Denied)?;
         let mut dir = entry.dir.try_clone().map_err(|_| invalid())?;
         for component in parents {
             if !dir

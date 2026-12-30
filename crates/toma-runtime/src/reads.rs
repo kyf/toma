@@ -71,6 +71,7 @@ impl Runtime {
         cancel: &Cancellation,
         deadline: tokio::time::Instant,
         calls: &[ToolCall],
+        skills: &skills::Activation<'_>,
     ) -> Result<Vec<Value>> {
         // The outer loop already charged the first call. Admit the whole group
         // before polling any handler, with one charged step per action.
@@ -98,6 +99,7 @@ impl Runtime {
                 Action::CallTool(call.clone())
             })?;
             tool.check_binding(scope)?;
+            skills.check()?;
             view.check_wait(cancel, deadline)?;
             entry.bound(tool.call(scope, call.arguments.clone()).await?)
         }))

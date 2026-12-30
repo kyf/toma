@@ -68,6 +68,7 @@ impl AuditContext {
                 cost_units: *cost_units,
             },
             EventKind::TokensReported(usage) => AuditKind::TokensReported { usage: *usage },
+            EventKind::SkillActivated { mode, .. } => AuditKind::SkillActivated { mode: *mode },
             EventKind::PlanUpdated {
                 items,
                 completed,
@@ -133,6 +134,9 @@ pub enum AuditKind {
     },
     TokensReported {
         usage: toma_core::TokenUsage,
+    },
+    SkillActivated {
+        mode: toma_core::SkillMode,
     },
     PlanUpdated {
         items: usize,

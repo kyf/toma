@@ -733,3 +733,64 @@ async fn edited_transcripts_do_not_reuse_a_remote_branch() -> Result<()> {
     assert_eq!(sent["instructions"], "system");
     Ok(())
 }
+
+#[tokio::test]
+async fn skill_activation_reseeds_only_instruction_bound_chains() -> Result<()> {
+    for cached in [false, true] {
+        let (listener, p) = setup(Continuation::PreviousResponse).await;
+        let p = if cached {
+            p.ark(Ark::default().explicit_cache())
+        } else {
+            p
+        };
+        let rt = Runtime::new(p).skill(toma::Skill::parse(
+            "---\nname: guide\ndescription: tickets\n---\nRead the ticket.",
+        )?)?;
+        let agent = Agent::builder("service")
+            .instructions("base")
+            .available_skill("guide")
+            .build()?;
+        let mut session = rt.session(&agent, Scope::new("t", "user", "s")?, 3)?;
+        let answer = |id: &str, name: &str, args: Value| json!({"id":id,"status":"completed","output":[{"type":"function_call","name":name,"id":format!("fc_{id}"),"call_id":format!("call_{id}"),"arguments":args.to_string(),"status":"completed"}]});
+        let gateway = async {
+            let mut sent = vec![];
+            for doc in [
+                answer("r1", "skill_search", json!({"query":"ticket"})),
+                answer("r2", "skill_activate", json!({"skill":"guide"})),
+                complete("r3", "done"),
+            ] {
+                let body = packet("application/json", &doc.to_string());
+                sent.push(respond(&listener, "/v1/responses", "fixture", &body).await);
+            }
+            sent
+        };
+        let (sent, report) = timeout(Duration::from_secs(6), async {
+            tokio::join!(gateway, session.send("ticket"))
+        })
+        .await
+        .unwrap();
+        assert_eq!(report.output?, "done");
+        assert!(!sent[0].to_string().contains("Read the ticket."));
+        assert_eq!(sent[1]["previous_response_id"], "r1");
+        let last = &sent[2];
+        if cached {
+            assert!(last["previous_response_id"].is_null());
+            assert_eq!(
+                last["input"][0],
+                json!({"role":"system","content":"base\n\n[skill guide]\nRead the ticket."})
+            );
+            assert_eq!(last["input"].as_array().unwrap().len(), 6);
+        } else {
+            assert_eq!(last["previous_response_id"], "r2");
+            assert_eq!(
+                last["instructions"],
+                "base\n\n[skill guide]\nRead the ticket."
+            );
+        }
+        let (next, r) = response(&listener, complete("r4", "ok"), session.send("next")).await;
+        r.output?;
+        assert!(next["previous_response_id"].is_null());
+        assert!(!next.to_string().contains("Read the ticket."));
+    }
+    Ok(())
+}

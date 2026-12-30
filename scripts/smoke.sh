@@ -62,6 +62,7 @@ python3 examples/mcp-http/run.py
 check_example toma-storage-temporary coding-agent 'fix.patch revision=2 review=accepted cleaned=true'
 check_example toma-wasmtime domain-eval 'domains-v1 passed=6/6'
 check_example toma-wasmtime sandbox-agent '42'
+check_example toma-wasmtime progressive-skills 'skill=returns eligible=true steps=10'
 result="$(cargo run --locked --quiet -p toma-cli -- run examples/hello-agent/agent.toml hello)"
 [[ "$result" == '"hello"' ]]
 echo "CLI OK"

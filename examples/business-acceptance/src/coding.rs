@@ -31,7 +31,7 @@ impl Strategy for Review {
     }
 }
 
-fn checker() -> Result<Runtime> {
+fn isolated_checker() -> Result<IsolatedTool> {
     let image = std::env::var("TOMA_TEST_IMAGE").map_err(|_| Error::Sandbox)?;
     let process = ProcessSupervisor::new(
         Docker::from_trusted_image(&image)?,
@@ -46,7 +46,7 @@ fn checker() -> Result<Runtime> {
     )?;
     let spec: Value =
         serde_json::from_str(include_str!("../fixture/tool.json")).map_err(|_| Error::Protocol)?;
-    let tool = IsolatedTool::new(
+    IsolatedTool::new(
         process,
         "build",
         ToolSpec {
@@ -55,8 +55,11 @@ fn checker() -> Result<Runtime> {
             input_schema: spec["inputSchema"].clone(),
         },
         Some(spec["outputSchema"].clone()),
-    )?;
-    Runtime::new(Echo).sandbox(tool).map(|rt| {
+    )
+}
+
+fn checker() -> Result<Runtime> {
+    Runtime::new(Echo).sandbox(isolated_checker()?).map(|rt| {
         rt.policy(|scope: &Scope, _: &Action| {
             scope.tenant == "lab" && scope.subject == "reviewer" && scope.session == "fix-1"
         })
@@ -73,6 +76,9 @@ pub async fn check(live: bool) -> Check<Value> {
     let author = Scope::new("lab", "author", "fix-1")?;
     let reviewer = Scope::new("lab", "reviewer", "fix-1")?;
     let owner = Scope::new("lab", "owner", "fix-1")?;
+    if !live {
+        skill_check(&reviewer).await?;
+    }
     let token = Cancellation::default();
     let files = Workspace::new(
         owner.clone(),
@@ -151,4 +157,57 @@ pub async fn check(live: bool) -> Check<Value> {
     Ok(
         json!({"domain":"coding","sandbox":"docker","mcp":true,"revision":current.revision(),"tests":4,"bad_patch_denied":true,"unknown_path_denied":true,"cleaned":true}),
     )
+}
+
+// The offline gate also exercises the Skill route into the same fixed Docker guest.
+// Neither command selection nor the verdict comes from a remote model.
+async fn skill_check(reviewer: &Scope) -> Result<()> {
+    use toma::{ModelCapabilities, ModelProvider, ModelRequest, Reply, Skill, async_trait};
+    struct Probe;
+    #[async_trait]
+    impl ModelProvider for Probe {
+        fn capabilities(&self) -> ModelCapabilities {
+            ModelCapabilities { tool_calling: true }
+        }
+        async fn generate(&self, req: ModelRequest<'_>) -> Result<Reply> {
+            if req.tools.len() != 1 || req.tools[0].name != "skill_run_script" {
+                return Err(Error::Protocol);
+            }
+            match req.history.last() {
+                Some(Turn::User(patch)) => Ok(Reply::Call(ToolCall {
+                    id: "verify".into(),
+                    name: "skill_run_script".into(),
+                    arguments: json!({"skill":"review","script":TOOL,"arguments":{"patch":patch}}),
+                })),
+                Some(Turn::ToolResult { output, .. }) => {
+                    Ok(Reply::Final(output["structuredContent"].clone()))
+                }
+                _ => Err(Error::Protocol),
+            }
+        }
+    }
+    let patch = format!("{PREFIX}+ b\n");
+    let expected = reviewer.clone();
+    let approved = json!({"patch":patch});
+    let runtime = Runtime::new(Probe)
+        .skill(Skill::parse(
+            "---\nname: review\ndescription: Check a patch\n---\nRun the pinned test suite.",
+        )?)?
+        .skill_script("review", isolated_checker()?, move |scope, call| {
+            *scope == expected && call.arguments == approved
+        })?;
+    let agent = Agent::builder("probe")
+        .explicit_skill("review")
+        .isolated_tool(TOOL)
+        .max_steps(4)
+        .build()?;
+    let result = runtime
+        .run_with_skills(&agent, reviewer, &patch, &["review"])
+        .await
+        .output?;
+    if result != json!({"built":true,"passed":4}) {
+        return Err(Error::InvalidOutput);
+    }
+    eprintln!("skill=review sandbox=docker mcp=ok tests=4");
+    Ok(())
 }

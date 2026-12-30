@@ -110,3 +110,38 @@ fn denies_linked_files_and_directories() {
         Err(Error::Denied)
     ));
 }
+
+#[test]
+fn host_script_bytes_are_separate_from_model_resources() {
+    let root = fixture("report", "body");
+    let dir = root.path().join("report/scripts");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("demo.wat"), "guest").unwrap();
+    let catalog = SkillCatalog::discover(root.path()).unwrap();
+    assert_eq!(
+        catalog.script_bytes("report", "scripts/demo.wat").unwrap(),
+        b"guest"
+    );
+    assert_eq!(
+        catalog.read_resource("report", "scripts/demo.wat"),
+        Err(Error::Denied)
+    );
+    for relative in [
+        "references/demo.wat",
+        "assets/demo.wat",
+        "scripts/../SKILL.md",
+        "/scripts/demo.wat",
+        "scripts//demo.wat",
+        "scripts/demo.wat/..",
+    ] {
+        assert_eq!(catalog.script_bytes("report", relative), Err(Error::Denied));
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("demo.wat"), dir.join("indirect")).unwrap();
+        assert_eq!(
+            catalog.script_bytes("report", "scripts/indirect"),
+            Err(Error::Denied)
+        );
+    }
+}
