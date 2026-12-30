@@ -222,6 +222,18 @@ fn subset(child: &AgentDefinition, parent: &AgentDefinition) -> bool {
             .iter()
             .all(|n| parent.write_tools.contains(n))
         && child.skills.iter().all(|n| parent.skills.contains(n))
+        && child
+            .available_skills
+            .iter()
+            .all(|n| parent.available_skills.contains(n))
+        && child
+            .explicit_skills
+            .iter()
+            .all(|n| parent.explicit_skills.contains(n))
+        && child
+            .skill_resources
+            .iter()
+            .all(|n| parent.skill_resources.contains(n))
         && parent
             .max_context_bytes
             .is_none_or(|limit| child.max_context_bytes.is_some_and(|v| v <= limit))
@@ -437,6 +449,18 @@ impl AgentInstance<'_> {
     pub async fn send(&mut self, input: &str) -> RunReport {
         self.session
             .send_inner(input, &self.control.tree.cancel, None, Some(&self.control))
+            .await
+    }
+    /// Explicit selection does not bypass the instance's lineage or budget.
+    pub async fn send_with_skills(&mut self, input: &str, selected: &[&str]) -> RunReport {
+        self.session
+            .send_turn(
+                &self.session.agent.select(selected),
+                toma_core::Turn::User(input.into()),
+                &self.control.tree.cancel,
+                None,
+                Some(&self.control),
+            )
             .await
     }
     pub async fn send_stream(&mut self, input: &str, previews: Sender<Preview>) -> RunReport {

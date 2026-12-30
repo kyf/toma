@@ -284,6 +284,9 @@ impl ModelProvider for Responses {
     fn uses_continuation(&self) -> bool {
         self.mode != Continuation::Stateless
     }
+    fn continuation_binds_instructions(&self) -> bool {
+        self.transport.ark.is_some_and(|ark| ark.cached())
+    }
     fn accepts_parts(&self) -> bool {
         true
     }

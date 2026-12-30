@@ -75,7 +75,15 @@ impl AgentInstance<'_> {
         }
         let def = template.agent.definition();
         let runtime = self.pool.runtime;
-        let prepared = runtime.prepare(def)?;
+        runtime.check_durable_skills(def)?;
+        let mut prepared = runtime.prepare(def)?;
+        for name in &def.skills {
+            crate::skills::append(
+                &mut prepared.instructions,
+                prepared.contract,
+                &runtime.skills[name],
+            );
+        }
         let model = prepared.model;
         // Reject interactive or lossy bindings before claiming a durable action.
         if model.provider.uses_continuation()

@@ -55,10 +55,19 @@ pub(super) struct Menu {
 }
 impl Menu {
     /// Search can hide a prior declaration. Its results still require a live binding.
-    pub fn check_history(&self, runtime: &Runtime, scope: &Scope, history: &[Turn]) -> Result<()> {
+    pub fn check_history(
+        &self,
+        runtime: &Runtime,
+        scope: &Scope,
+        history: &[Turn],
+        skills: &skills::Activation<'_>,
+    ) -> Result<()> {
+        skills.check()?;
         if !self.catalog.is_empty() {
             for turn in history {
-                if let Turn::Assistant(Reply::Call(call)) = turn {
+                if let Turn::Assistant(Reply::Call(call)) = turn
+                    && !skills.internal(&call.name)
+                {
                     runtime.check_tool_binding(scope, &call.name)?;
                 }
             }
@@ -80,7 +89,7 @@ impl Menu {
             return Err(Error::InvalidInput);
         }
         let query = query.trim().to_lowercase();
-        let terms: Vec<_> = query.split_whitespace().take(16).collect();
+
         let mut hits = Vec::new();
         for spec in &self.catalog {
             match runtime.check_tool_binding(scope, &spec.name) {
@@ -88,24 +97,7 @@ impl Menu {
                 Err(e) => return Err(e),
                 Ok(()) => {}
             }
-            let name = spec.name.to_lowercase();
-            let desc = spec.description.to_lowercase();
-            let score = if name == query {
-                1000
-            } else {
-                terms
-                    .iter()
-                    .map(|t| {
-                        if name.contains(t) {
-                            4
-                        } else if desc.contains(t) {
-                            1
-                        } else {
-                            0
-                        }
-                    })
-                    .sum::<usize>()
-            };
+            let score = score(&spec.name, &spec.description, &query);
             if score > 0 {
                 hits.push((std::cmp::Reverse(score), spec));
             }
@@ -117,5 +109,27 @@ impl Menu {
         runtime.check_offers(scope, &self.visible)?;
         let names: Vec<_> = self.visible.iter().skip(1).map(|t| &t.name).collect();
         Ok(json!({"available":names}))
+    }
+}
+
+pub(super) fn score(name: &str, description: &str, query: &str) -> usize {
+    let name = name.to_lowercase();
+    let desc = description.to_lowercase();
+    if name == query {
+        1000
+    } else {
+        query
+            .split_whitespace()
+            .take(16)
+            .map(|t| {
+                if name.contains(t) {
+                    4
+                } else if desc.contains(t) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .sum::<usize>()
     }
 }

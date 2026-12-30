@@ -90,6 +90,10 @@ pub trait ModelProvider: Send + Sync {
     fn uses_continuation(&self) -> bool {
         false
     }
+    /// The adapter needs a fresh continuation when the instruction set changes.
+    fn continuation_binds_instructions(&self) -> bool {
+        false
+    }
     fn accepts_parts(&self) -> bool {
         false
     }

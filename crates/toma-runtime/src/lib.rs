@@ -5,6 +5,7 @@ mod conversation;
 mod discovery;
 mod plan;
 mod reads;
+mod skills;
 pub use conversation::ContextStats;
 pub use plan::{PlanItem, PlanStatus, PlanUpdate};
 mod instance;
@@ -69,6 +70,7 @@ impl Cancellation {
 
 enum Binding {
     Search(usize),
+    Script(skills::Script),
     Plan(Box<plan::PlanSink>),
     Native(Box<dyn DynTool>),
     Isolated(Box<dyn Sandbox>),
@@ -205,7 +207,8 @@ pub struct Runtime {
     models: HashMap<String, ModelBinding>,
     tools: HashMap<String, Entry>,
     reads: reads::ReadConfig,
-    skills: HashMap<String, Skill>,
+    skills: HashMap<String, Arc<Skill>>,
+    registry: skills::Registry,
     outputs: HashMap<String, output::Contract>,
     policies: Vec<Box<dyn Policy>>,
     observer: Arc<Observer>,
@@ -219,6 +222,7 @@ impl Runtime {
             tools: HashMap::new(),
             reads: reads::ReadConfig::default(),
             skills: HashMap::new(),
+            registry: skills::Registry::default(),
             outputs: HashMap::new(),
             policies: vec![],
             observer: Arc::new(|_| {}),
@@ -290,9 +294,10 @@ impl Runtime {
         self.register(tool.spec(), Binding::Isolated(Box::new(tool)))
     }
     pub fn skill(mut self, skill: Skill) -> Result<Self> {
-        if self.skills.insert(skill.name().into(), skill).is_some() {
+        if self.skill_description(skill.name()).is_ok() {
             return Err(Error::Config("duplicate skill".into()));
         }
+        self.skills.insert(skill.name().into(), Arc::new(skill));
         Ok(self)
     }
     pub async fn run(&self, agent: &Agent, scope: &Scope, input: &str) -> RunReport {
@@ -533,13 +538,6 @@ impl Runtime {
             .get(&def.model)
             .ok_or_else(|| Error::Unknown(def.model.clone()))?;
         let mut instructions = def.instructions.clone();
-        for name in &def.skills {
-            let skill = self
-                .skills
-                .get(name)
-                .ok_or_else(|| Error::Unknown(name.clone()))?;
-            instructions.push_str(&format!("\n\n[skill {name}]\n{}", skill.activate()));
-        }
         let contract = def
             .output
             .as_ref()
@@ -550,7 +548,7 @@ impl Runtime {
             })
             .transpose()?;
         if let Some(contract) = contract {
-            instructions.push_str("\nReturn only JSON matching this schema: ");
+            instructions.push_str(skills::PREFIX);
             instructions.push_str(&contract.schema);
         }
         let mut specs = vec![];
@@ -559,8 +557,16 @@ impl Runtime {
                 .tools
                 .get(name)
                 .ok_or_else(|| Error::Unknown(name.clone()))?;
-            if def.isolated_tools.contains(name) != matches!(entry.binding, Binding::Isolated(_)) {
+            if def.isolated_tools.contains(name)
+                != matches!(entry.binding, Binding::Isolated(_) | Binding::Script(_))
+            {
                 return Err(Error::Denied);
+            }
+            if let Binding::Script(script) = &entry.binding {
+                if !def.declares(&script.skill) {
+                    return Err(Error::Denied);
+                }
+                continue;
             }
             specs.push(entry.spec.clone());
         }
@@ -593,13 +599,19 @@ impl Runtime {
             return Err(Error::Denied);
         }
         let def = &agent.definition;
+        let mut prepared = self.prepare(def)?;
+        let mut skills =
+            skills::Activation::start(self, agent, scope, &mut prepared, journal).await?;
         let Prepared {
             model,
-            instructions,
             specs,
             contract,
-        } = self.prepare(def)?;
+            ..
+        } = prepared;
 
+        if !agent.selected.is_empty() {
+            state.clear();
+        }
         let mut menu = self.menu(
             specs,
             agent.strategy.is_none() && journal.checkpoint.is_none(),
@@ -631,13 +643,13 @@ impl Runtime {
             journal.check_wait(cancel, deadline)?;
             match action {
                 Action::CallModel => {
-                    let offered = if agent.strategy().offer_model_tools() {
+                    let regular = if agent.strategy().offer_model_tools() {
                         menu.visible.as_slice()
                     } else {
                         &[]
                     };
-                    self.check_offers(scope, offered)?;
-                    menu.check_history(self, scope, &history)?;
+                    self.check_offers(scope, regular)?;
+                    menu.check_history(self, scope, &history, &skills)?;
                     if model.provider.uses_continuation()
                         && (journal.checkpoint.is_some() || agent.strategy.is_some())
                     {
@@ -648,8 +660,25 @@ impl Runtime {
                     {
                         return Err(Error::UnsupportedModel);
                     }
-                    let (request, reservation) =
-                        model.request(def, scope, &instructions, offered, &history, journal)?;
+                    let combined;
+                    let offered = if skills.tools.is_empty() {
+                        regular
+                    } else {
+                        combined = regular
+                            .iter()
+                            .chain(&skills.tools)
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        &combined
+                    };
+                    let (request, reservation) = model.request(
+                        def,
+                        scope,
+                        &skills.instructions,
+                        offered,
+                        &history,
+                        journal,
+                    )?;
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
                         let quoted = reservation.output_cap();
@@ -660,8 +689,8 @@ impl Runtime {
                         {
                             return Err(Error::UnsupportedModel);
                         }
-                        self.check_offers(scope, offered)?;
-                        menu.check_history(self, scope, &history)?;
+                        self.check_offers(scope, regular)?;
+                        menu.check_history(self, scope, &history, &skills)?;
                         journal.check_wait(cancel, deadline)?;
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
@@ -678,11 +707,12 @@ impl Runtime {
                     }
                     let redact = journal.previews.is_some()
                         && (contract.is_some()
+                            || skills.restricted()
                             || !self.policies.is_empty()
                             || !agent.strategy().allow_text_previews());
                     // Host callbacks and asynchronous reservations can invalidate the offer.
-                    self.check_offers(scope, offered)?;
-                    menu.check_history(self, scope, &history)?;
+                    self.check_offers(scope, regular)?;
+                    menu.check_history(self, scope, &history, &skills)?;
                     journal.check_wait(cancel, deadline)?;
                     // Never reintroduce a pair removed by a context window.
                     if request.history.len() != history.len()
@@ -744,10 +774,12 @@ impl Runtime {
                                 if !offered.iter().any(|spec| spec.name == call.name) {
                                     return Err(Error::Denied);
                                 }
-                                if matches!(
-                                    self.tools.get(&call.name).map(|e| &e.binding),
-                                    Some(Binding::Search(_) | Binding::Plan(_))
-                                ) {
+                                if skills.offers(&call.name)
+                                    || matches!(
+                                        self.tools.get(&call.name).map(|e| &e.binding),
+                                        Some(Binding::Search(_) | Binding::Plan(_))
+                                    )
+                                {
                                     return Err(Error::UnsupportedModel);
                                 }
                                 self.check_tool_binding(scope, &call.name)?;
@@ -766,7 +798,8 @@ impl Runtime {
                 }
                 Action::RequestWrite { .. } => return Err(Error::Denied),
                 Action::CallTool(call) => {
-                    if !menu.visible.iter().any(|s| s.name == call.name) {
+                    let internal = skills.offers(&call.name);
+                    if !internal && !menu.visible.iter().any(|s| s.name == call.name) {
                         return Err(Error::Denied);
                     }
                     if call.id.trim().is_empty() || !seen.insert(call.id.clone()) {
@@ -779,6 +812,7 @@ impl Runtime {
                         Some(Turn::Assistant(Reply::Call(_))) => {}
                         _ => history.push(Turn::Assistant(Reply::Call(call.clone()))),
                     }
+                    skills.check()?;
                     if width > 1 && !queued.is_empty() {
                         let mut group = vec![call];
                         for next in queued.drain(..(width - 1).min(queued.len())) {
@@ -788,7 +822,7 @@ impl Runtime {
                             group.push(next);
                         }
                         let outputs = self
-                            .read_group(scope, journal, cancel, deadline, &group)
+                            .read_group(scope, journal, cancel, deadline, &group, &skills)
                             .await?;
                         for (index, (call, output)) in group.into_iter().zip(outputs).enumerate() {
                             let call_id = call.id.clone();
@@ -803,10 +837,6 @@ impl Runtime {
                         tokio::task::yield_now().await;
                         continue;
                     }
-                    let entry = self
-                        .tools
-                        .get(&call.name)
-                        .ok_or_else(|| Error::Unknown(call.name.clone()))?;
                     let name = call.name.clone();
                     let call_id = call.id.clone();
                     journal.record(EventKind::ToolStarted { name: name.clone() });
@@ -816,18 +846,32 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::CallTool(call.clone())
                     })?;
-                    let output = match &entry.binding {
-                        Binding::Native(tool) => {
-                            tool.check_binding(scope)?;
-                            journal.check_wait(cancel, deadline)?;
-                            entry.bound(tool.call(scope, call.arguments).await?)?
+                    let output = if internal {
+                        let prior = skills.instructions.len();
+                        let result = skills.dispatch(call, journal, cancel, deadline).await?;
+                        if prior != skills.instructions.len()
+                            && model.provider.continuation_binds_instructions()
+                        {
+                            state.clear();
                         }
-                        Binding::Isolated(tool) => tool.execute(call).await?,
-                        Binding::Plan(sink) => {
-                            plan::publish(scope, journal, sink.as_ref(), call.arguments)?
-                        }
-                        Binding::Search(limit) => {
-                            menu.search(self, scope, call.arguments, *limit)?
+                        result
+                    } else {
+                        skills.check()?;
+                        let entry = self.tools.get(&name).ok_or(Error::Denied)?;
+                        match &entry.binding {
+                            Binding::Script(_) => return Err(Error::Denied),
+                            Binding::Native(tool) => {
+                                tool.check_binding(scope)?;
+                                journal.check_wait(cancel, deadline)?;
+                                entry.bound(tool.call(scope, call.arguments).await?)?
+                            }
+                            Binding::Isolated(tool) => tool.execute(call).await?,
+                            Binding::Plan(sink) => {
+                                plan::publish(scope, journal, sink.as_ref(), call.arguments)?
+                            }
+                            Binding::Search(limit) => {
+                                menu.search(self, scope, call.arguments, *limit)?
+                            }
                         }
                     };
                     history.push(Turn::ToolResult { call_id, output });
@@ -841,6 +885,11 @@ impl Runtime {
                     self.before_dispatch(scope, journal, cancel, deadline, || {
                         Action::Complete(validated.clone())
                     })?;
+                    skills.check()?;
+                    // Opaque provider handles may contain tool data and transient instructions.
+                    if skills.restricted() || !agent.selected.is_empty() {
+                        state.clear();
+                    }
                     return Ok(if approval {
                         Progress::AwaitingApproval(validated)
                     } else {
@@ -912,12 +961,24 @@ impl Session<'_> {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
-        self.send_turn(Turn::User(input.into()), cancel, previews, control)
-            .await
+        self.send_turn(
+            self.agent,
+            Turn::User(input.into()),
+            cancel,
+            previews,
+            control,
+        )
+        .await
     }
     pub async fn send_parts(&mut self, parts: Vec<ContentPart>) -> RunReport {
-        self.send_turn(Turn::UserParts(parts), &Cancellation::default(), None, None)
-            .await
+        self.send_turn(
+            self.agent,
+            Turn::UserParts(parts),
+            &Cancellation::default(),
+            None,
+            None,
+        )
+        .await
     }
     pub async fn send_parts_stream(
         &mut self,
@@ -925,11 +986,29 @@ impl Session<'_> {
         cancel: &Cancellation,
         previews: Sender<Preview>,
     ) -> RunReport {
-        self.send_turn(Turn::UserParts(parts), cancel, Some(&previews), None)
-            .await
+        self.send_turn(
+            self.agent,
+            Turn::UserParts(parts),
+            cancel,
+            Some(&previews),
+            None,
+        )
+        .await
+    }
+    /// Explicit selections apply to this exchange only.
+    pub async fn send_with_skills(&mut self, input: &str, selected: &[&str]) -> RunReport {
+        self.send_turn(
+            &self.agent.select(selected),
+            Turn::User(input.into()),
+            &Cancellation::default(),
+            None,
+            None,
+        )
+        .await
     }
     async fn send_turn(
         &mut self,
+        agent: &Agent,
         user: Turn,
         cancel: &Cancellation,
         previews: Option<&Sender<Preview>>,
@@ -941,7 +1020,7 @@ impl Session<'_> {
         let report = self
             .runtime
             .run_exchange(
-                self.agent,
+                agent,
                 &self.scope,
                 (history, &mut staged),
                 cancel,

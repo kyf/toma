@@ -98,6 +98,9 @@ fn template(file: File) -> Result<Agent> {
         || !def.isolated_tools.is_empty()
         || !def.write_tools.is_empty()
         || !def.skills.is_empty()
+        || !def.available_skills.is_empty()
+        || !def.explicit_skills.is_empty()
+        || !def.skill_resources.is_empty()
     {
         return Err("unsupported local capability".into());
     }

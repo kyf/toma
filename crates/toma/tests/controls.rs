@@ -477,3 +477,27 @@ async fn model_profile_blocks_unsupported_inputs_before_estimation() -> Result<(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_skill_request_in_a_batch_prevents_all_effects() -> Result<()> {
+    let stats = Stats::default();
+    let provider = Batch(vec![
+        call("first", "lookup", json!({})),
+        call("second", "skill_search", json!({"query":"*"})),
+    ]);
+    let rt = Runtime::new(provider)
+        .tool(Read("lookup", stats.clone()))?
+        .skill(Skill::parse(
+            "---\nname: guide\ndescription: example\n---\nbody",
+        )?)?;
+    let a = Agent::builder("a")
+        .available_skill("guide")
+        .tool("lookup")
+        .build()?;
+    assert_eq!(
+        rt.run(&a, &scope(), "test").await.output,
+        Err(Error::UnsupportedModel)
+    );
+    assert_eq!(stats.calls.load(SeqCst), 0);
+    Ok(())
+}

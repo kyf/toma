@@ -14,7 +14,7 @@ fn default_timeout() -> u64 {
     30_000
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AgentDefinition {
     pub name: String,
@@ -32,6 +32,15 @@ pub struct AgentDefinition {
     pub write_tools: Vec<String>,
     #[serde(default)]
     pub skills: Vec<String>,
+    /// Discoverable through skill_search, never implicitly activated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_skills: Vec<String>,
+    /// Only the caller of a run can activate these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explicit_skills: Vec<String>,
+    /// Public aliases bound to approved text resources by the host.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_resources: Vec<String>,
     #[serde(default = "default_steps")]
     pub max_steps: u32,
     #[serde(default)]
@@ -69,16 +78,37 @@ impl AgentDefinition {
             }
         }
         names.clear();
-        for name in &self.skills {
+        for name in self
+            .skills
+            .iter()
+            .chain(&self.available_skills)
+            .chain(&self.explicit_skills)
+        {
             if name.trim().is_empty() || !names.insert(name) {
                 return Err(Error::Config("empty or duplicate skill".into()));
             }
         }
+        names.clear();
+        for name in &self.skill_resources {
+            if name.trim().is_empty() || !names.insert(name) {
+                return Err(Error::Config("empty or duplicate skill resource".into()));
+            }
+        }
         Ok(())
+    }
+
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        self.skills
+            .iter()
+            .chain(&self.available_skills)
+            .chain(&self.explicit_skills)
+            .any(|s| s == name)
     }
 }
 
+#[derive(Clone)]
 pub struct Agent {
+    pub(crate) selected: Vec<String>,
     pub(crate) definition: AgentDefinition,
     pub(crate) strategy: Option<Arc<dyn Strategy>>,
 }
@@ -94,12 +124,16 @@ impl Agent {
                 isolated_tools: vec![],
                 write_tools: vec![],
                 skills: vec![],
+                available_skills: vec![],
+                explicit_skills: vec![],
+                skill_resources: vec![],
                 max_steps: default_steps(),
                 max_context_bytes: None,
                 token_budget: None,
                 run_budget: None,
                 timeout_ms: default_timeout(),
             },
+            selected: vec![],
             strategy: None,
         })
     }
@@ -116,12 +150,18 @@ impl Agent {
     pub(crate) fn from_definition(definition: AgentDefinition) -> Result<Self> {
         AgentBuilder(Self {
             definition,
+            selected: vec![],
             strategy: None,
         })
         .build()
     }
     pub(crate) fn strategy(&self) -> &dyn Strategy {
         self.strategy.as_deref().unwrap_or(&ToolLoop)
+    }
+    pub(crate) fn select(&self, requested: &[&str]) -> Self {
+        let mut agent = self.clone();
+        agent.selected = requested.iter().map(|s| (*s).to_owned()).collect();
+        agent
     }
     pub fn definition(&self) -> &AgentDefinition {
         &self.definition
@@ -153,6 +193,22 @@ impl AgentBuilder {
     }
     pub fn skill(mut self, value: impl Into<String>) -> Self {
         self.0.definition.skills.push(value.into());
+        self
+    }
+    /// Identical to the original skill() binding.
+    pub fn always_skill(self, name: impl Into<String>) -> Self {
+        self.skill(name)
+    }
+    pub fn available_skill(mut self, name: impl Into<String>) -> Self {
+        self.0.definition.available_skills.push(name.into());
+        self
+    }
+    pub fn explicit_skill(mut self, name: impl Into<String>) -> Self {
+        self.0.definition.explicit_skills.push(name.into());
+        self
+    }
+    pub fn skill_resource(mut self, alias: impl Into<String>) -> Self {
+        self.0.definition.skill_resources.push(alias.into());
         self
     }
     pub fn output(mut self, name: impl Into<String>) -> Self {
