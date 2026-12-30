@@ -664,6 +664,7 @@ impl Runtime {
                     {
                         state.clear();
                     }
+                    state.take_usage();
                     let reply = match journal.previews {
                         Some(tx) => {
                             stream::collect(
@@ -679,6 +680,18 @@ impl Runtime {
                         }
                         None => model.provider.generate_in(request, state).await?,
                     };
+                    let count = match &reply {
+                        ModelTurn::Single(Reply::Call(_)) => 1,
+                        ModelTurn::Single(Reply::Final(_)) => 0,
+                        ModelTurn::Batch(calls) => calls.len(),
+                    };
+                    if model
+                        .profile
+                        .as_ref()
+                        .is_some_and(|p| count > p.max_calls())
+                    {
+                        return Err(Error::UnsupportedModel);
+                    }
                     match reply {
                         ModelTurn::Single(reply) => history.push(Turn::Assistant(reply)),
                         ModelTurn::Batch(calls) => {
@@ -712,6 +725,9 @@ impl Runtime {
                                 queued.pop_front().ok_or(Error::Protocol)?,
                             )));
                         }
+                    }
+                    if let Some(u) = state.take_usage() {
+                        journal.record(EventKind::TokensReported(u));
                     }
                     journal.record(EventKind::ModelFinished);
                 }

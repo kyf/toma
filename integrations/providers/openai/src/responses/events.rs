@@ -14,6 +14,7 @@ pub(super) struct Decoder {
     sequence: Option<u64>,
     continuing: bool,
     terminal: Option<Value>,
+    usage: Option<toma_core::TokenUsage>,
     commentary: HashMap<u64, String>,
 }
 
@@ -37,6 +38,9 @@ impl Decoder {
             continuing,
             ..Self::default()
         }
+    }
+    pub(super) fn usage(&self) -> Option<toma_core::TokenUsage> {
+        self.usage
     }
     pub(super) fn terminal(&self) -> Option<&Value> {
         self.terminal.as_ref()
@@ -164,6 +168,7 @@ impl Decoder {
                     return Err(Error::Protocol);
                 }
                 let turn = checked_output(resp, batch, self.continuing)?;
+                self.usage = crate::usage::parse(&resp["usage"], false)?;
                 for (i, id) in &self.commentary {
                     let item = &resp["output"][*i as usize];
                     if item["id"] != id.as_str() || item["phase"] != "commentary" {

@@ -67,6 +67,16 @@ impl AuditContext {
                 output_cap: *output_cap,
                 cost_units: *cost_units,
             },
+            EventKind::TokensReported(usage) => AuditKind::TokensReported { usage: *usage },
+            EventKind::PlanUpdated {
+                items,
+                completed,
+                active,
+            } => AuditKind::PlanUpdated {
+                items: *items,
+                completed: *completed,
+                active: *active,
+            },
             EventKind::ModelFinished => AuditKind::ModelFinished,
             EventKind::OutputRecoveryRequested => AuditKind::OutputRecoveryRequested,
             EventKind::OutputReviewRequested => AuditKind::OutputReviewRequested,
@@ -120,6 +130,14 @@ pub enum AuditKind {
         input: u64,
         output_cap: u64,
         cost_units: u64,
+    },
+    TokensReported {
+        usage: toma_core::TokenUsage,
+    },
+    PlanUpdated {
+        items: usize,
+        completed: usize,
+        active: bool,
     },
     ModelFinished,
     OutputRecoveryRequested,

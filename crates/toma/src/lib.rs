@@ -13,8 +13,8 @@ pub use toma_memory::{
     FactStore, MemoryAccess, MemoryBank, MemoryChange, MemoryFact, MemoryKey, MemorySnapshot,
 };
 pub use toma_model::{
-    DeltaSink, ModelCapabilities, ModelProvider, ModelRequest, ModelState, ModelTurn, StreamEnd,
-    StreamSupport,
+    DeltaSink, InputModality, ModelCapabilities, ModelProfile, ModelProvider, ModelRequest,
+    ModelState, ModelTurn, StreamEnd, StreamSupport,
 };
 pub use toma_policy::Policy;
 pub use toma_runtime::{

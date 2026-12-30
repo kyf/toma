@@ -5,18 +5,20 @@ mod content;
 mod options;
 pub mod responses;
 mod stream;
+mod usage;
 use async_trait::async_trait;
 pub use responses::{Continuation, Responses};
 use serde_json::{Value, json};
 use std::num::NonZeroU32;
 use toma_core::{Error, Reply, Result, ToolCall, Turn};
-use toma_model::{DeltaSink, ModelProvider, ModelRequest, StreamEnd};
+use toma_model::{DeltaSink, ModelProvider, ModelRequest, ModelState, ModelTurn, StreamEnd};
 use toma_text_transport::Endpoint;
 
 pub struct OpenAi {
     endpoint: Endpoint,
     options: options::Options,
     ark: Option<ark::Ark>,
+    stream_usage: bool,
     model: String,
     key: String,
     max_completion_tokens: Option<NonZeroU32>,
@@ -31,6 +33,7 @@ impl OpenAi {
             endpoint: Endpoint::new("https://api.openai.com/v1")?,
             model,
             key,
+            stream_usage: false,
             max_completion_tokens: None,
             options: options::Options::default(),
             ark: None,
@@ -67,6 +70,11 @@ impl OpenAi {
         Ok(self)
     }
 
+    /// Request the usage-only SSE chunk. Off for gateways without stream_options.
+    pub fn include_stream_usage(mut self) -> Self {
+        self.stream_usage = true;
+        self
+    }
     /// Set a supported Chat tuning field. Routing, credentials, tools and limits are reserved.
     pub fn option(mut self, key: &str, value: Value) -> Result<Self> {
         self.options.add(key, value, false)?;
@@ -91,6 +99,9 @@ impl OpenAi {
         }
         if stream {
             body["stream"] = json!(true);
+            if self.stream_usage {
+                body["stream_options"] = json!({"include_usage":true});
+            }
         }
         Ok(body)
     }
@@ -257,6 +268,17 @@ impl ModelProvider for OpenAi {
         request: ModelRequest<'_>,
         sink: &mut dyn DeltaSink,
     ) -> Result<StreamEnd> {
+        self.stream_in(request, sink, &mut ModelState::default())
+            .await?
+            .single()
+    }
+    async fn stream_in(
+        &self,
+        request: ModelRequest<'_>,
+        sink: &mut dyn DeltaSink,
+        state: &mut ModelState,
+    ) -> Result<ModelTurn<StreamEnd>> {
+        state.take_usage();
         let body = self.body(request, true)?;
         let mut response = self.post(&body).await?;
         let is_sse = response
@@ -271,7 +293,10 @@ impl ModelProvider for OpenAi {
         let mut decoder = stream::Decoder::default();
         while let Some(bytes) = response.chunk().await.map_err(|_| Error::Model)? {
             if let Some(end) = decoder.feed(&bytes, sink).await? {
-                return Ok(end);
+                if let Some(u) = decoder.usage() {
+                    state.report_usage(u)?;
+                }
+                return Ok(ModelTurn::Single(end));
             }
         }
         Err(Error::Protocol)
@@ -280,6 +305,16 @@ impl ModelProvider for OpenAi {
         toma_model::ModelCapabilities { tool_calling: true }
     }
     async fn generate(&self, request: ModelRequest<'_>) -> Result<Reply> {
+        self.generate_in(request, &mut ModelState::default())
+            .await?
+            .single()
+    }
+    async fn generate_in(
+        &self,
+        request: ModelRequest<'_>,
+        state: &mut ModelState,
+    ) -> Result<ModelTurn<Reply>> {
+        state.take_usage();
         let body = self.body(request, false)?;
         let mut response = self.post(&body).await?;
         let mut bytes = Vec::new();
@@ -289,7 +324,13 @@ impl ModelProvider for OpenAi {
             }
             bytes.extend_from_slice(&chunk);
         }
-        decode(toma_core::parse_unique_json::<true>(&bytes).map_err(|_| Error::Protocol)?)
+        let doc = toma_core::parse_unique_json::<true>(&bytes).map_err(|_| Error::Protocol)?;
+        let usage = usage::parse(&doc["usage"], true)?;
+        let reply = decode(doc)?;
+        if let Some(u) = usage {
+            state.report_usage(u)?;
+        }
+        Ok(ModelTurn::Single(reply))
     }
 }
 

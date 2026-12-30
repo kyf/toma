@@ -37,6 +37,18 @@ struct Counter {
 }
 
 impl Runtime {
+    /// Restrict one registered deployment before estimation and reservation.
+    pub fn model_profile(mut self, name: &str, profile: toma_model::ModelProfile) -> Result<Self> {
+        let binding = self
+            .models
+            .get_mut(name)
+            .ok_or_else(|| Error::Unknown(name.into()))?;
+        if binding.profile.is_some() {
+            return Err(Error::Config("duplicate model profile".into()));
+        }
+        binding.profile = Some(profile);
+        Ok(self)
+    }
     /// Set an always-on input budget for a registered model alias.
     ///
     /// Use a trusted, local, deterministic estimator that accounts for the complete
@@ -71,6 +83,7 @@ impl Runtime {
 
 pub(super) struct ModelBinding {
     pub provider: Box<dyn ModelProvider>,
+    pub(super) profile: Option<toma_model::ModelProfile>,
     counter: Option<Counter>,
     meter: Option<Meter>,
 }
@@ -79,6 +92,7 @@ impl ModelBinding {
     pub fn new(provider: impl ModelProvider + 'static) -> Self {
         Self {
             provider: Box::new(provider),
+            profile: None,
             counter: None,
             meter: None,
         }
@@ -131,6 +145,9 @@ impl ModelBinding {
         history: &'a [Turn],
         journal: &mut Journal<'_>,
     ) -> Result<(ModelRequest<'a>, Option<Reservation>)> {
+        if let Some(profile) = &self.profile {
+            profile.validate(history, !tools.is_empty(), journal.previews.is_some())?;
+        }
         if def.run_budget.is_some() && self.meter.is_none() {
             return Err(Error::UnsupportedModel);
         }
