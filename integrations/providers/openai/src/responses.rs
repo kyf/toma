@@ -310,6 +310,7 @@ impl ModelProvider for Responses {
         req: ModelRequest<'_>,
         state: &mut ModelState,
     ) -> Result<ModelTurn<Reply>> {
+        state.take_usage();
         let body = self.body(&req, false, state)?;
         let mut resp = self.send(&body, false).await?;
         let mut bytes = vec![];
@@ -321,7 +322,11 @@ impl ModelProvider for Responses {
         }
         let doc = parse(&bytes)?;
         let result = checked_output(&doc, self.batch, self.uses_continuation())?;
+        let usage = super::usage::parse(&doc["usage"], false)?;
         self.advance(state, &req, body, &doc, &result)?;
+        if let Some(u) = usage {
+            state.report_usage(u)?;
+        }
         Ok(result)
     }
     async fn stream(&self, req: ModelRequest<'_>, sink: &mut dyn DeltaSink) -> Result<StreamEnd> {
@@ -343,6 +348,7 @@ impl ModelProvider for Responses {
         sink: &mut dyn DeltaSink,
         state: &mut ModelState,
     ) -> Result<ModelTurn<StreamEnd>> {
+        state.take_usage();
         let body = self.body(&req, true, state)?;
         let mut resp = self.send(&body, true).await?;
         let mut events = events::Decoder::new(self.uses_continuation());
@@ -352,6 +358,9 @@ impl ModelProvider for Responses {
                     let doc = events.terminal().ok_or(Error::Protocol)?;
                     let turn = checked_output(doc, self.batch, true)?;
                     self.advance(state, &req, body, doc, &turn)?;
+                }
+                if let Some(u) = events.usage() {
+                    state.report_usage(u)?;
                 }
                 return Ok(end);
             }

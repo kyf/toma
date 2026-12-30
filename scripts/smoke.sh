@@ -29,6 +29,7 @@ check_example toma-server http-write-recovery $'{"phase":"Completed"}\n{"phase":
 check_example toma hello-agent '"Hello, Toma"'
 check_example toma stream-agent 'accepted "Hello streaming Toma"'
 check_example toma custom-tool '"days_inactive":16'
+check_example toma order-lookup 'order=7 paid=true shipped=true steps=7 fixture_tokens=150'
 check_example toma fixed-workflow $'order-7 4 steps "route=review"\norder-8 4 steps "route=standard"'
 check_example toma chatbot '"second -> third"'
 check_example toma skill-agent 'ticket number'

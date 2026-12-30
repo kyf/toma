@@ -1,9 +1,11 @@
 //! Runtime contracts. Provider-specific wire types belong in integrations.
 mod json;
+mod usage;
 pub use json::parse_unique_json;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
+pub use usage::TokenUsage;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -218,6 +220,12 @@ pub enum EventKind {
         input: u64,
         output_cap: u64,
         cost_units: u64,
+    },
+    TokensReported(TokenUsage),
+    PlanUpdated {
+        items: usize,
+        completed: usize,
+        active: bool,
     },
     ModelFinished,
     /// A read-only validation of an already committed output.

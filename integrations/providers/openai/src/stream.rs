@@ -45,6 +45,7 @@ fn required(v: &Value) -> Result<&str> {
 
 #[derive(Default)]
 struct Completion {
+    usage: Option<toma_core::TokenUsage>,
     has_text: bool,
     has_reasoning: bool,
     call: Option<Function>,
@@ -52,13 +53,21 @@ struct Completion {
 }
 impl Completion {
     async fn update(&mut self, frame: &str, sink: &mut dyn DeltaSink) -> Result<()> {
-        if self.end.is_some() {
-            return Err(Error::Protocol);
-        }
         let chunk: Value =
             toma_core::parse_unique_json::<true>(frame.as_bytes()).map_err(|_| Error::Protocol)?;
         if chunk.get("error").is_some() {
             return Err(Error::Model);
+        }
+        let usage = super::usage::parse(&chunk["usage"], true)?;
+        if self.end.is_some() {
+            if self.usage.is_none()
+                && usage.is_some()
+                && chunk["choices"].as_array().is_some_and(Vec::is_empty)
+            {
+                self.usage = usage;
+                return Ok(());
+            }
+            return Err(Error::Protocol);
         }
         let [choice] = chunk["choices"]
             .as_array()
@@ -67,6 +76,10 @@ impl Completion {
         else {
             return Err(Error::Protocol);
         };
+        if usage.is_some() && choice["finish_reason"].is_null() {
+            return Err(Error::Protocol);
+        }
+        self.usage = usage;
         let delta = &choice["delta"];
         if choice["index"] != 0
             || !delta.is_object()
@@ -144,6 +157,9 @@ pub(crate) struct Decoder {
 }
 
 impl Decoder {
+    pub(crate) fn usage(&self) -> Option<toma_core::TokenUsage> {
+        self.state.usage
+    }
     pub(crate) async fn feed(
         &mut self,
         bytes: &[u8],

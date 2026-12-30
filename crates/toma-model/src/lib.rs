@@ -1,5 +1,7 @@
 //! Provider contracts isolate transport and authentication details.
+mod profile;
 use async_trait::async_trait;
+pub use profile::{InputModality, ModelProfile};
 use toma_core::{Error, Reply, Result, ToolCall, ToolSpec, Turn};
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -36,7 +38,7 @@ pub enum StreamEnd {
 }
 
 /// One provider response. A batch is a proposal, never permission to dispatch.
-/// The default, non-checkpointed ToolLoop serializes 2..=32 ordinary calls.
+/// The default, non-checkpointed ToolLoop accepts 2..=32 ordinary calls.
 #[derive(Debug, PartialEq)]
 pub enum ModelTurn<T> {
     Single(T),
@@ -55,17 +57,30 @@ impl<T> ModelTurn<T> {
 /// A private, in-memory continuation. The runtime stages a replacement per run
 /// and only publishes it on success. Never serialize it into turns or audit events.
 #[derive(Default, Clone)]
-pub struct ModelState(Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>);
+pub struct ModelState {
+    cursor: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+    usage: Option<toma_core::TokenUsage>,
+}
 
 impl ModelState {
     pub fn get<T: 'static>(&self) -> Option<&T> {
-        self.0.as_deref()?.downcast_ref()
+        self.cursor.as_deref()?.downcast_ref()
     }
     pub fn replace<T: Send + Sync + 'static>(&mut self, next: T) {
-        self.0 = Some(std::sync::Arc::new(next));
+        self.cursor = Some(std::sync::Arc::new(next));
     }
     pub fn clear(&mut self) {
-        self.0 = None;
+        self.cursor = None;
+        self.usage = None;
+    }
+    /// A single numerical observation for the latest accepted response.
+    pub fn report_usage(&mut self, u: toma_core::TokenUsage) -> Result<()> {
+        u.total()?;
+        self.usage = Some(u);
+        Ok(())
+    }
+    pub fn take_usage(&mut self) -> Option<toma_core::TokenUsage> {
+        self.usage.take()
     }
 }
 

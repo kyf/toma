@@ -312,12 +312,14 @@ async fn replay_preserves_order_and_previous_sends_only_matching_tool_results() 
 #[tokio::test]
 async fn live_stream_continuation_waits_for_validated_terminal() -> Result<()> {
     let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let mut terminal = complete("r1", "ok");
+    terminal["usage"] = json!({"input_tokens":21,"output_tokens":6});
     let events = [
         json!({"type":"response.created","response":{"id":"r1"}}),
         json!({"type":"response.reasoning_summary_text.delta","delta":"not a preview"}),
         json!({"type":"response.output_item.added","output_index":0,"item":{"id":"msg","type":"message","phase":"final_answer"}}),
         json!({"type":"response.output_text.delta","output_index":0,"item_id":"msg","content_index":0,"delta":"ok"}),
-        json!({"type":"response.completed","response":complete("r1","ok")}),
+        json!({"type":"response.completed","response":terminal}),
     ];
     let mut wire = String::new();
     for (n, mut e) in events.into_iter().enumerate() {
@@ -333,6 +335,7 @@ async fn live_stream_continuation_waits_for_validated_terminal() -> Result<()> {
         p.stream_in(request(&h), &mut sink, &mut state)
     );
     res?;
+    assert_eq!(state.take_usage().unwrap().total()?, 27);
     assert_eq!(sink.0, "ok");
     h.extend([
         Turn::Assistant(Reply::Final(json!("ok"))),
@@ -616,5 +619,117 @@ async fn ark_chat_is_explicit_and_does_not_retarget_credentials() -> Result<()> 
     assert_eq!(sent["messages"][0]["role"], "system");
     assert_eq!(sent["thinking"]["type"], "disabled");
     assert!(sent.get("store").is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn usage_is_per_response_not_settlement_or_stale_session_data() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let app = Runtime::new(p);
+    let agent = Agent::builder("probe").build()?;
+    let mut session = app.session(&agent, Scope::new("a", "s", "c")?, 8)?;
+    let mut doc = complete("r1", "ok");
+    doc["usage"] = json!({"input_tokens":120,"input_tokens_details":{"cached_tokens":70},"output_tokens":50,"output_tokens_details":{"reasoning_tokens":25},"total_tokens":170,"private_id":"secret"});
+    let (_, r) = response(&listener, doc, session.send("hello")).await;
+    let u = r.token_usage()?.unwrap();
+    assert_eq!(
+        (u.total()?, u.cached_input, u.reasoning_output),
+        (170, Some(70), Some(25))
+    );
+    assert!(!serde_json::to_string(&r.events).unwrap().contains("secret"));
+    let mut bad = complete("bad", "ok");
+    bad["usage"] = json!({"input_tokens":1,"output_tokens":1,"total_tokens":99});
+    let (_, r) = response(&listener, bad, session.send("invalid")).await;
+    assert_eq!(r.output, Err(Error::Protocol));
+    let (sent, r) = response(&listener, complete("r2", "ok"), session.send("again")).await;
+    assert_eq!(sent["previous_response_id"], "r1");
+    assert_eq!(r.token_usage()?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn chat_usage_only_chunk_is_optional_and_must_follow_a_valid_finish() -> Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let p = OpenAi::new("m", "fixture")?
+        .with_base_url(format!("http://{}/v1", listener.local_addr().unwrap()))?
+        .include_stream_usage();
+    let usage = json!({"prompt_tokens":11,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":1},"completion_tokens_details":{"reasoning_tokens":2}});
+    let text = format!(
+        "data: {}\n\n",
+        json!({"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]})
+    );
+    let receipt = format!("data: {}\n\n", json!({"choices":[],"usage":usage}));
+    let mut state = ModelState::default();
+    let h = [Turn::User("test".into())];
+    for (wire, valid) in [
+        (format!("{text}{receipt}data: [DONE]\n\n"), true),
+        (format!("{receipt}{text}data: [DONE]\n\n"), false),
+        (format!("{text}{receipt}{receipt}data: [DONE]\n\n"), false),
+        (format!("{text}{receipt}"), false),
+    ] {
+        let mut sink = Text::default();
+        let packet = packet("text/event-stream", &wire);
+        let (sent, out) = tokio::join!(
+            respond(&listener, "/v1/chat/completions", "fixture", &packet),
+            p.stream_in(request(&h), &mut sink, &mut state)
+        );
+        assert_eq!(sent["stream_options"]["include_usage"], true);
+        if valid {
+            out?;
+            let u = state.take_usage().unwrap();
+            assert_eq!(
+                (u.total()?, u.cached_input, u.reasoning_output),
+                (14, Some(1), Some(2))
+            );
+            assert_eq!(sink.0, "ok");
+        } else {
+            assert_eq!(out, Err(Error::Protocol));
+            assert_eq!(state.take_usage(), None);
+        }
+    }
+    let reply=packet("application/json",&json!({"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":usage}).to_string());
+    let (_, out) = tokio::join!(
+        respond(&listener, "/v1/chat/completions", "fixture", &reply),
+        p.generate_in(request(&h), &mut state)
+    );
+    out?;
+    assert_eq!(state.take_usage().unwrap().total()?, 14);
+    Ok(())
+}
+
+#[tokio::test]
+async fn edited_transcripts_do_not_reuse_a_remote_branch() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let app = Runtime::new(p);
+    let agent = Agent::builder("reader").instructions("system").build()?;
+    let mut a = app.session(&agent, Scope::new("t", "u", "chat")?, 8)?;
+    for (idx, name) in ["one", "two", "confidential"].iter().enumerate() {
+        let (_, r) = response(&listener, complete(&format!("r{idx}"), name), a.send(name)).await;
+        r.output?;
+    }
+    let mut b = a.fork();
+    b.rewind(1)?;
+    let (sent, r) = response(&listener, complete("fork", "ok"), b.send("branch")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("confidential"));
+    let (sent, r) = response(&listener, complete("r4", "ok"), a.send("original")).await;
+    r.output?;
+    assert_eq!(sent["previous_response_id"], "r2");
+    a.rewind(1)?;
+    let (sent, r) = response(&listener, complete("r5", "ok"), a.send("changed")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("original"));
+    a.compact(1, 128, |older| {
+        assert_eq!(older.len(), 6);
+        Ok("summary".into())
+    })?;
+    let (sent, r) = response(&listener, complete("r6", "ok"), a.send("after")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("confidential"));
+    assert_eq!(sent["input"][1]["content"], "summary");
+    assert_eq!(sent["instructions"], "system");
     Ok(())
 }
