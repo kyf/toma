@@ -696,3 +696,40 @@ async fn chat_usage_only_chunk_is_optional_and_must_follow_a_valid_finish() -> R
     assert_eq!(state.take_usage().unwrap().total()?, 14);
     Ok(())
 }
+
+#[tokio::test]
+async fn edited_transcripts_do_not_reuse_a_remote_branch() -> Result<()> {
+    let (listener, p) = setup(Continuation::PreviousResponse).await;
+    let app = Runtime::new(p);
+    let agent = Agent::builder("reader").instructions("system").build()?;
+    let mut a = app.session(&agent, Scope::new("t", "u", "chat")?, 8)?;
+    for (idx, name) in ["one", "two", "confidential"].iter().enumerate() {
+        let (_, r) = response(&listener, complete(&format!("r{idx}"), name), a.send(name)).await;
+        r.output?;
+    }
+    let mut b = a.fork();
+    b.rewind(1)?;
+    let (sent, r) = response(&listener, complete("fork", "ok"), b.send("branch")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("confidential"));
+    let (sent, r) = response(&listener, complete("r4", "ok"), a.send("original")).await;
+    r.output?;
+    assert_eq!(sent["previous_response_id"], "r2");
+    a.rewind(1)?;
+    let (sent, r) = response(&listener, complete("r5", "ok"), a.send("changed")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("original"));
+    a.compact(1, 128, |older| {
+        assert_eq!(older.len(), 6);
+        Ok("summary".into())
+    })?;
+    let (sent, r) = response(&listener, complete("r6", "ok"), a.send("after")).await;
+    r.output?;
+    assert!(sent["previous_response_id"].is_null());
+    assert!(!sent.to_string().contains("confidential"));
+    assert_eq!(sent["input"][1]["content"], "summary");
+    assert_eq!(sent["instructions"], "system");
+    Ok(())
+}

@@ -1,6 +1,12 @@
 //! Embedded execution. A run owns its history, deadline, policy checks and event sequence.
 mod agent;
 mod budget;
+mod conversation;
+mod discovery;
+mod plan;
+mod reads;
+pub use conversation::ContextStats;
+pub use plan::{PlanItem, PlanStatus, PlanUpdate};
 mod instance;
 mod meter;
 use budget::ModelBinding;
@@ -62,12 +68,15 @@ impl Cancellation {
 }
 
 enum Binding {
+    Search(usize),
+    Plan(Box<plan::PlanSink>),
     Native(Box<dyn DynTool>),
     Isolated(Box<dyn Sandbox>),
 }
 struct Entry {
     spec: ToolSpec,
     binding: Binding,
+    text_limit: Option<usize>,
 }
 
 type Observer = dyn Fn(&RunEvent) + Send + Sync;
@@ -195,6 +204,7 @@ impl Journal<'_> {
 pub struct Runtime {
     models: HashMap<String, ModelBinding>,
     tools: HashMap<String, Entry>,
+    reads: reads::ReadConfig,
     skills: HashMap<String, Skill>,
     outputs: HashMap<String, output::Contract>,
     policies: Vec<Box<dyn Policy>>,
@@ -207,6 +217,7 @@ impl Runtime {
         Self {
             models: HashMap::from([("default".into(), model)]),
             tools: HashMap::new(),
+            reads: reads::ReadConfig::default(),
             skills: HashMap::new(),
             outputs: HashMap::new(),
             policies: vec![],
@@ -262,8 +273,14 @@ impl Runtime {
         if spec.name.trim().is_empty() || self.tools.contains_key(&spec.name) {
             return Err(Error::Config("empty or duplicate tool".into()));
         }
-        self.tools
-            .insert(spec.name.clone(), Entry { spec, binding });
+        self.tools.insert(
+            spec.name.clone(),
+            Entry {
+                spec,
+                binding,
+                text_limit: None,
+            },
+        );
         Ok(self)
     }
     pub fn tool(self, tool: impl DynTool + 'static) -> Result<Self> {
@@ -583,6 +600,11 @@ impl Runtime {
             contract,
         } = self.prepare(def)?;
 
+        let mut menu = self.menu(
+            specs,
+            agent.strategy.is_none() && journal.checkpoint.is_none(),
+        )?;
+        let mut width = 0;
         let mut queued = std::collections::VecDeque::<ToolCall>::new();
         let mut seen = HashSet::new();
         if journal.checkpoint.is_some() {
@@ -591,7 +613,8 @@ impl Runtime {
                 _ => None,
             }));
         }
-        for step in journal.step + 1..=def.max_steps {
+        while journal.step < def.max_steps {
+            let step = journal.step + 1;
             if let Some(control) = journal.control {
                 control.charge(scope)?;
                 if let Some(task) = &control.stored {
@@ -609,11 +632,12 @@ impl Runtime {
             match action {
                 Action::CallModel => {
                     let offered = if agent.strategy().offer_model_tools() {
-                        specs.as_slice()
+                        menu.visible.as_slice()
                     } else {
                         &[]
                     };
                     self.check_offers(scope, offered)?;
+                    menu.check_history(self, scope, &history)?;
                     if model.provider.uses_continuation()
                         && (journal.checkpoint.is_some() || agent.strategy.is_some())
                     {
@@ -637,6 +661,7 @@ impl Runtime {
                             return Err(Error::UnsupportedModel);
                         }
                         self.check_offers(scope, offered)?;
+                        menu.check_history(self, scope, &history)?;
                         journal.check_wait(cancel, deadline)?;
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
@@ -657,6 +682,7 @@ impl Runtime {
                             || !agent.strategy().allow_text_previews());
                     // Host callbacks and asynchronous reservations can invalidate the offer.
                     self.check_offers(scope, offered)?;
+                    menu.check_history(self, scope, &history)?;
                     journal.check_wait(cancel, deadline)?;
                     // Never reintroduce a pair removed by a context window.
                     if request.history.len() != history.len()
@@ -718,8 +744,15 @@ impl Runtime {
                                 if !offered.iter().any(|spec| spec.name == call.name) {
                                     return Err(Error::Denied);
                                 }
+                                if matches!(
+                                    self.tools.get(&call.name).map(|e| &e.binding),
+                                    Some(Binding::Search(_) | Binding::Plan(_))
+                                ) {
+                                    return Err(Error::UnsupportedModel);
+                                }
                                 self.check_tool_binding(scope, &call.name)?;
                             }
+                            width = self.read_width(&calls, journal);
                             queued = calls.into();
                             history.push(Turn::Assistant(Reply::Call(
                                 queued.pop_front().ok_or(Error::Protocol)?,
@@ -733,7 +766,7 @@ impl Runtime {
                 }
                 Action::RequestWrite { .. } => return Err(Error::Denied),
                 Action::CallTool(call) => {
-                    if !specs.iter().any(|s| s.name == call.name) {
+                    if !menu.visible.iter().any(|s| s.name == call.name) {
                         return Err(Error::Denied);
                     }
                     if call.id.trim().is_empty() || !seen.insert(call.id.clone()) {
@@ -745,6 +778,30 @@ impl Runtime {
                         }
                         Some(Turn::Assistant(Reply::Call(_))) => {}
                         _ => history.push(Turn::Assistant(Reply::Call(call.clone()))),
+                    }
+                    if width > 1 && !queued.is_empty() {
+                        let mut group = vec![call];
+                        for next in queued.drain(..(width - 1).min(queued.len())) {
+                            if !seen.insert(next.id.clone()) {
+                                return Err(Error::Protocol);
+                            }
+                            group.push(next);
+                        }
+                        let outputs = self
+                            .read_group(scope, journal, cancel, deadline, &group)
+                            .await?;
+                        for (index, (call, output)) in group.into_iter().zip(outputs).enumerate() {
+                            let call_id = call.id.clone();
+                            if index != 0 {
+                                history.push(Turn::Assistant(Reply::Call(call)));
+                            }
+                            history.push(Turn::ToolResult { call_id, output });
+                        }
+                        if let Some(next) = queued.pop_front() {
+                            history.push(Turn::Assistant(Reply::Call(next)));
+                        }
+                        tokio::task::yield_now().await;
+                        continue;
                     }
                     let entry = self
                         .tools
@@ -763,9 +820,15 @@ impl Runtime {
                         Binding::Native(tool) => {
                             tool.check_binding(scope)?;
                             journal.check_wait(cancel, deadline)?;
-                            tool.call(scope, call.arguments).await?
+                            entry.bound(tool.call(scope, call.arguments).await?)?
                         }
                         Binding::Isolated(tool) => tool.execute(call).await?,
+                        Binding::Plan(sink) => {
+                            plan::publish(scope, journal, sink.as_ref(), call.arguments)?
+                        }
+                        Binding::Search(limit) => {
+                            menu.search(self, scope, call.arguments, *limit)?
+                        }
                     };
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });
@@ -802,6 +865,7 @@ pub struct Session<'a> {
     turns: Vec<Turn>,
     state: ModelState,
     max_pairs: usize,
+    auto_compact: Option<conversation::AutoCompact>,
 }
 impl Runtime {
     pub fn session<'a>(
@@ -818,6 +882,7 @@ impl Runtime {
             agent,
             scope,
             turns: vec![],
+            auto_compact: None,
             state: ModelState::default(),
             max_pairs,
         })
@@ -885,14 +950,11 @@ impl Session<'_> {
             )
             .await;
         if let Ok(value) = &report.output {
-            if self.turns.len() == 2 * self.max_pairs {
-                self.turns.drain(..2);
-                staged.clear();
-            }
             self.state = staged;
             self.turns.push(user);
             self.turns
                 .push(Turn::Assistant(Reply::Final(value.clone())));
+            self.maintain_window();
         }
         report
     }

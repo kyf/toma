@@ -77,6 +77,23 @@ impl AgentInstance<'_> {
         let runtime = self.pool.runtime;
         let prepared = runtime.prepare(def)?;
         let model = prepared.model;
+        // Reject interactive or lossy bindings before claiming a durable action.
+        if model.provider.uses_continuation()
+            || prepared.specs.iter().any(|s| {
+                runtime.tools.get(&s.name).is_some_and(|e| {
+                    e.text_limit.is_some()
+                        || matches!(
+                            e.binding,
+                            crate::Binding::Search(_) | crate::Binding::Plan(_)
+                        )
+                })
+            })
+        {
+            return Err(Error::UnsupportedModel);
+        }
+        if let Some(profile) = &model.profile {
+            profile.validate(&[], !workflow && !prepared.specs.is_empty(), false)?;
+        }
         let counter = model.counter_budget();
         let prices = model.stored_prices()?;
         if def.run_budget.is_some() && prices.is_none()
