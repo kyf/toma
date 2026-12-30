@@ -35,6 +35,7 @@ fn pool(rt: &Runtime, template: AgentTemplate) -> Result<InstancePool<'_>> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir().map_err(|_| Error::Storage)?;
     let path = dir.path().join("lesson.db");
     let student = Scope::new("demo", "learner", "exercise")?;

@@ -60,11 +60,19 @@ impl EventWorker<'_> {
         let after = match &self.pass {
             Pass::Scanning(cursor) => cursor.as_ref(),
             Pass::Waiting => {
+                log::trace!(target: "toma::scheduler", "event=worker_waiting");
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
-                    ready = self.listener.wait() => if !ready { return Ok(None) },
+                    _ = cancel.cancelled() => {
+                        log::debug!(target: "toma::scheduler", "event=worker_stopped reason=cancelled");
+                        return Err(Error::Cancelled)
+                    },
+                    ready = self.listener.wait() => if !ready {
+                        log::debug!(target: "toma::scheduler", "event=worker_stopped reason=drained");
+                        return Ok(None)
+                    },
                 }
+                log::debug!(target: "toma::scheduler", "event=worker_awake");
                 self.pass = Pass::Scanning(None);
                 None
             }

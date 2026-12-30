@@ -20,6 +20,7 @@ impl ModelProvider for Offline {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+    toma::init_logging_from_env()?;
     let scope = Scope::new("demo", "operator", "tickets")?;
     let runtime = Runtime::new(Offline);
     let allowed = scope.clone();

@@ -45,6 +45,7 @@ fn definition() -> Result<Agent> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir().map_err(|_| Error::Storage)?;
     let path = dir.path().join("desk.db");
     let key = RunKey::new(
