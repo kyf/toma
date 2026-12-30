@@ -631,6 +631,15 @@ impl Runtime {
             specs,
             agent.strategy.is_none() && journal.checkpoint.is_none(),
         )?;
+        let run = journal.id;
+        let strategy = if agent.strategy.is_some() {
+            "custom"
+        } else {
+            "tool_loop"
+        };
+        log::debug!(target: "toma::scheduler",
+            "run={run} step={} event=schedule_started strategy={strategy} max_steps={} policies={} checkpoint={}",
+            journal.step, def.max_steps, self.policies.len(), journal.checkpoint.is_some());
         let mut width = 0;
         let mut queued = std::collections::VecDeque::<ToolCall>::new();
         let mut seen = HashSet::new();
@@ -650,7 +659,14 @@ impl Runtime {
                 }
             }
             journal.step = step;
-            let action = agent.strategy().decide(&history)?;
+            let action = agent.strategy().decide(&history).inspect_err(|err| {
+                let (level, code) = diagnostics::failure(err);
+                log::log!(target: "toma::scheduler", level,
+                    "run={run} step={step} event=decision_failed strategy={strategy} code={code}");
+            })?;
+            log::debug!(target: "toma::scheduler",
+                "run={run} step={step} event=decision strategy={strategy} trigger={} action={:?} remaining={} queued={}",
+                diagnostics::trigger(&history), action.kind(), def.max_steps - step, queued.len());
             journal.record(EventKind::Proposed(action.kind()));
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
                 log::warn!(
@@ -661,6 +677,8 @@ impl Runtime {
                 return Err(Error::Denied);
             }
             journal.check_wait(cancel, deadline)?;
+            log::trace!(target: "toma::scheduler",
+                "run={run} step={step} event=admitted action={:?} policies={}", action.kind(), self.policies.len());
             match action {
                 Action::CallModel => {
                     let regular = if agent.strategy().offer_model_tools() {
@@ -704,6 +722,18 @@ impl Runtime {
                         "run={} step={step} event=model_request turns={} tools={} streaming={}",
                         journal.id, request.history.len(), offered.len(), journal.previews.is_some(),
                     );
+                    if log::log_enabled!(target: "toma::tool", log::Level::Trace) {
+                        for (index, spec) in offered.iter().take(32).enumerate() {
+                            log::trace!(target: "toma::tool",
+                                "run={run} step={step} event=tool_offered index={} tool={} source={}",
+                                index + 1, payload.label(&spec.name),
+                                if index < regular.len() { "agent" } else { "skill" });
+                        }
+                        if offered.len() > 32 {
+                            log::trace!(target: "toma::tool",
+                                "run={run} step={step} event=offers_omitted count={}", offered.len()-32);
+                        }
+                    }
                     payload.prompt(journal, &request);
                     self.before_dispatch(scope, journal, cancel, deadline, || Action::CallModel)?;
                     if let Some(reservation) = reservation {
@@ -816,11 +846,15 @@ impl Runtime {
                                 }
                                 self.check_tool_binding(scope, &call.name)?;
                             }
-                            width = self.read_width(&calls, journal);
+                            let reason;
+                            (width, reason) = self.read_width(&calls, journal);
+                            log::debug!(target: "toma::scheduler",
+                                "run={run} step={step} event=batch_scheduled calls={} parallelism={} reason={reason}",
+                                calls.len(), width.max(1).min(calls.len()));
                             log::debug!(
                                 target: "toma::tool",
                                 "run={} step={step} event=tool_batch calls={} parallelism={}",
-                                journal.id, calls.len(), width.max(1),
+                                journal.id, calls.len(), width.max(1).min(calls.len()),
                             );
                             queued = calls.into();
                             history.push(Turn::Assistant(Reply::Call(
@@ -837,9 +871,13 @@ impl Runtime {
                 Action::CallTool(call) => {
                     let internal = skills.offers(&call.name);
                     if !internal && !menu.visible.iter().any(|s| s.name == call.name) {
+                        log::warn!(target: "toma::tool",
+                            "run={run} step={step} event=tool_rejected reason=not_offered");
                         return Err(Error::Denied);
                     }
                     if call.id.trim().is_empty() || !seen.insert(call.id.clone()) {
+                        log::warn!(target: "toma::tool",
+                            "run={run} step={step} event=tool_rejected reason=invalid_or_duplicate_id");
                         return Err(Error::Protocol);
                     }
                     match history.last() {
@@ -858,11 +896,19 @@ impl Runtime {
                             }
                             group.push(next);
                         }
+                        log::debug!(target: "toma::scheduler",
+                            "run={run} step={step} event=group_started count={} queued={}", group.len(), queued.len());
                         let outputs = self
                             .read_group(scope, journal, cancel, deadline, &group, &skills)
-                            .await?;
+                            .await.inspect_err(|err| {
+                                let (level, code) = diagnostics::failure(err);
+                                log::log!(target: "toma::scheduler", level,
+                                    "run={run} step={step} event=group_aborted code={code} committed=0");
+                            })?;
+                        log::debug!(target: "toma::scheduler",
+                            "run={run} step={step} event=group_joined count={} order=proposal", outputs.len());
                         for (index, (call, output)) in group.into_iter().zip(outputs).enumerate() {
-                            payload.result(journal, Some(&call.name), &output);
+                            payload.result(journal, step + index as u32, Some(&call.name), &output);
                             let call_id = call.id.clone();
                             if index != 0 {
                                 history.push(Turn::Assistant(Reply::Call(call)));
@@ -875,51 +921,60 @@ impl Runtime {
                         tokio::task::yield_now().await;
                         continue;
                     }
-                    payload.call(journal, &call);
+                    let route = if internal {
+                        "skill"
+                    } else {
+                        self.tools
+                            .get(&call.name)
+                            .ok_or(Error::Denied)?
+                            .binding
+                            .route()
+                    };
+                    let trace = diagnostics::ToolTrace::start(self, run, step, &call.name, route);
+                    payload.call(journal, step, &call);
                     let name = call.name.clone();
                     let call_id = call.id.clone();
                     journal.record(EventKind::ToolStarted { name: name.clone() });
-                    if let Some(task) = journal.control.and_then(|c| c.stored.as_ref()) {
-                        task.check().await?;
+                    let result = async {
+                        if let Some(task) = journal.control.and_then(|c| c.stored.as_ref()) {
+                            task.check().await?;
+                        }
+                        self.before_dispatch(scope, journal, cancel, deadline, || {
+                            Action::CallTool(call.clone())
+                        })?;
+                        let output = if internal {
+                            let prior = skills.instructions.len();
+                            let result = skills.dispatch(call, journal, cancel, deadline).await?;
+                            if prior != skills.instructions.len()
+                                && model.provider.continuation_binds_instructions()
+                            {
+                                state.clear();
+                            }
+                            result
+                        } else {
+                            skills.check()?;
+                            let entry = self.tools.get(&name).ok_or(Error::Denied)?;
+                            match &entry.binding {
+                                Binding::Script(_) => return Err(Error::Denied),
+                                Binding::Native(tool) => {
+                                    tool.check_binding(scope)?;
+                                    journal.check_wait(cancel, deadline)?;
+                                    entry.bound(tool.call(scope, call.arguments).await?)?
+                                }
+                                Binding::Isolated(tool) => tool.execute(call).await?,
+                                Binding::Plan(sink) => {
+                                    plan::publish(scope, journal, sink.as_ref(), call.arguments)?
+                                }
+                                Binding::Search(limit) => {
+                                    menu.search(self, scope, call.arguments, *limit, journal)?
+                                }
+                            }
+                        };
+                        Ok(output)
                     }
-                    self.before_dispatch(scope, journal, cancel, deadline, || {
-                        Action::CallTool(call.clone())
-                    })?;
-                    let dispatch = std::time::Instant::now();
-                    let output = if internal {
-                        let prior = skills.instructions.len();
-                        let result = skills.dispatch(call, journal, cancel, deadline).await?;
-                        if prior != skills.instructions.len()
-                            && model.provider.continuation_binds_instructions()
-                        {
-                            state.clear();
-                        }
-                        result
-                    } else {
-                        skills.check()?;
-                        let entry = self.tools.get(&name).ok_or(Error::Denied)?;
-                        match &entry.binding {
-                            Binding::Script(_) => return Err(Error::Denied),
-                            Binding::Native(tool) => {
-                                tool.check_binding(scope)?;
-                                journal.check_wait(cancel, deadline)?;
-                                entry.bound(tool.call(scope, call.arguments).await?)?
-                            }
-                            Binding::Isolated(tool) => tool.execute(call).await?,
-                            Binding::Plan(sink) => {
-                                plan::publish(scope, journal, sink.as_ref(), call.arguments)?
-                            }
-                            Binding::Search(limit) => {
-                                menu.search(self, scope, call.arguments, *limit)?
-                            }
-                        }
-                    };
-                    log::trace!(
-                        target: "toma::tool",
-                        "run={} step={step} event=tool_return elapsed_ms={}",
-                        journal.id, dispatch.elapsed().as_millis(),
-                    );
-                    payload.result(journal, Some(&name), &output);
+                    .await;
+                    let output = trace.finish(result)?;
+                    payload.result(journal, step, Some(&name), &output);
                     history.push(Turn::ToolResult { call_id, output });
                     journal.record(EventKind::ToolFinished { name });
                     if let Some(next) = queued.pop_front() {
@@ -933,12 +988,14 @@ impl Runtime {
                     })?;
                     skills.check()?;
                     if !approval {
-                        payload.result(journal, None, &validated);
+                        payload.result(journal, step, None, &validated);
                     }
                     // Opaque provider handles may contain tool data and transient instructions.
                     if skills.restricted() || !agent.selected.is_empty() {
                         state.clear();
                     }
+                    log::debug!(target: "toma::scheduler",
+                        "run={run} step={step} event=output_validated awaiting_approval={approval}");
                     return Ok(if approval {
                         Progress::AwaitingApproval(validated)
                     } else {
@@ -947,10 +1004,13 @@ impl Runtime {
                 }
             }
             if journal.checkpoint.is_some() {
+                log::debug!(target: "toma::scheduler", "run={run} step={step} event=checkpoint_yield");
                 return Ok(Progress::Yield(history.pop().ok_or(Error::Protocol)?));
             }
             tokio::task::yield_now().await;
         }
+        log::warn!(target: "toma::scheduler",
+            "run={run} step={} event=steps_exhausted limit={}", journal.step, def.max_steps);
         Err(Error::StepLimit)
     }
 }

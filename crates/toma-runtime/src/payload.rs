@@ -111,6 +111,20 @@ impl CopyBudget {
 }
 
 impl Payload<'_> {
+    // Only registered names after visibility checks. Never format a path,
+    // caller identity, model-supplied call ID or a free-form label here.
+    pub(super) fn label(&self, name: &str) -> String {
+        if name.is_empty()
+            || name.len() > 96
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        {
+            return OMIT.into();
+        }
+        self.plain(name)
+    }
+
     fn plain(&self, s: &str) -> String {
         if s.contains("-----BEGIN ") || s.trim_start().starts_with("data:") {
             return MASK.into();
@@ -197,11 +211,11 @@ impl Payload<'_> {
         }
     }
 
-    fn emit(&self, j: &Journal<'_>, event: &'static str, content: Value) {
+    fn emit(&self, j: &Journal<'_>, step: u32, event: &'static str, content: Value) {
         log::trace!(
             target: TARGET,
             "run={} step={} event={} data={}",
-            j.id, j.step, event, Self::line(content),
+            j.id, step, event, Self::line(content),
         );
     }
 
@@ -244,6 +258,7 @@ impl Payload<'_> {
         }
         self.emit(
             j,
+            j.step,
             "prompt",
             json!({"instructions":instructions,"history":history}),
         );
@@ -255,9 +270,9 @@ impl Payload<'_> {
         json!({"tool":name,"arguments":args})
     }
 
-    pub fn call(&self, j: &Journal<'_>, call: &ToolCall) {
+    pub fn call(&self, j: &Journal<'_>, step: u32, call: &ToolCall) {
         if log::log_enabled!(target: TARGET, log::Level::Trace) {
-            self.emit(j, "tool_call", self.arguments(call));
+            self.emit(j, step, "tool_call", self.arguments(call));
         }
     }
 
@@ -271,7 +286,7 @@ impl Payload<'_> {
         }
     }
 
-    pub fn result(&self, j: &Journal<'_>, tool: Option<&str>, value: &Value) {
+    pub fn result(&self, j: &Journal<'_>, step: u32, tool: Option<&str>, value: &Value) {
         if !log::log_enabled!(target: TARGET, log::Level::Trace) {
             return;
         }
@@ -280,11 +295,12 @@ impl Payload<'_> {
         if let Some(tool) = tool {
             self.emit(
                 j,
+                step,
                 "tool_result",
                 json!({"tool":self.text(tool,&mut budget,0),"result":data}),
             );
         } else {
-            self.emit(j, "answer", data);
+            self.emit(j, step, "answer", data);
         }
     }
 }

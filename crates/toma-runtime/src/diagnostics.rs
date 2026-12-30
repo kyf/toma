@@ -65,12 +65,8 @@ impl Journal<'_> {
             Proposed(action) => {
                 trace!(target: "toma::runtime", "run={run} step={step} event=proposed action={action:?}")
             }
-            ToolStarted { .. } => {
-                debug!(target: "toma::tool", "run={run} step={step} event=tool_started")
-            }
-            ToolFinished { .. } => {
-                debug!(target: "toma::tool", "run={run} step={step} event=tool_finished")
-            }
+            // Each concurrent call's local step is known at dispatch.
+            ToolStarted { .. } | ToolFinished { .. } => {}
             ContextTrimmed {
                 dropped_pairs,
                 bytes,
@@ -138,6 +134,90 @@ impl Journal<'_> {
             WriteStatusRequested => {
                 debug!(target: "toma::write", "run={run} step={step} event=write_status_requested")
             }
+        }
+    }
+}
+
+pub(super) fn trigger(history: &[Turn]) -> &'static str {
+    match history.last() {
+        Some(Turn::User(_) | Turn::UserParts(_)) => "user",
+        Some(Turn::Assistant(Reply::Call(_))) => "tool_request",
+        Some(Turn::ToolResult { .. }) => "tool_result",
+        Some(Turn::Assistant(Reply::Final(_))) => "model_answer",
+        None => "empty",
+    }
+}
+
+impl Binding {
+    pub(super) fn route(&self) -> &'static str {
+        match self {
+            Self::Native(_) => "native",
+            Self::Isolated(_) => "sandbox",
+            Self::Plan(_) => "plan",
+            Self::Search(_) => "discovery",
+            Self::Script(_) => "script",
+        }
+    }
+}
+
+// No reference to a journal or an argument is held across the await.
+// Dropped futures must not be mistaken for successful calls.
+pub(super) struct ToolTrace {
+    run: u64,
+    step: u32,
+    tool: String,
+    started: std::time::Instant,
+    done: bool,
+}
+impl ToolTrace {
+    pub(super) fn start(
+        runtime: &Runtime,
+        run: u64,
+        step: u32,
+        name: &str,
+        route: &'static str,
+    ) -> Self {
+        let tool = if log::log_enabled!(target: "toma::tool", Level::Debug) {
+            payload::Payload(runtime).label(name)
+        } else {
+            String::new()
+        };
+        debug!(target: "toma::tool", "run={run} step={step} event=tool_started tool={tool} route={route}");
+        Self {
+            run,
+            step,
+            tool,
+            started: std::time::Instant::now(),
+            done: false,
+        }
+    }
+    pub(super) fn finish<T>(mut self, result: Result<T>) -> Result<T> {
+        self.done = true;
+        let Self {
+            run,
+            step,
+            ref tool,
+            ..
+        } = self;
+        let elapsed = self.started.elapsed().as_micros();
+        match &result {
+            Ok(_) => debug!(target: "toma::tool",
+                "run={run} step={step} event=tool_finished tool={tool} elapsed_us={elapsed}"),
+            Err(err) => {
+                let (level, code) = failure(err);
+                log::log!(target: "toma::tool", level,
+                    "run={run} step={step} event=tool_failed tool={tool} code={code} elapsed_us={elapsed}");
+            }
+        }
+        result
+    }
+}
+impl Drop for ToolTrace {
+    fn drop(&mut self) {
+        if !self.done {
+            debug!(target: "toma::tool",
+                "run={} step={} event=tool_interrupted tool={} elapsed_us={}",
+                self.run, self.step, self.tool, self.started.elapsed().as_micros());
         }
     }
 }

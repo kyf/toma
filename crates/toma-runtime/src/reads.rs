@@ -56,11 +56,19 @@ impl Runtime {
         self.reads.width = width;
         Ok(self)
     }
-    pub(super) fn read_width(&self, calls: &[ToolCall], journal: &Journal<'_>) -> usize {
-        if journal.control.is_none() && calls.iter().all(|c| self.reads.names.contains(&c.name)) {
-            self.reads.width
+    pub(super) fn read_width(
+        &self,
+        calls: &[ToolCall],
+        journal: &Journal<'_>,
+    ) -> (usize, &'static str) {
+        if journal.control.is_some() {
+            (0, "instance_control")
+        } else if self.reads.width == 0 {
+            (0, "parallel_disabled")
+        } else if !calls.iter().all(|c| self.reads.names.contains(&c.name)) {
+            (0, "not_all_parallel_reads")
         } else {
-            0
+            (self.reads.width, "independent_reads")
         }
     }
 
@@ -75,6 +83,7 @@ impl Runtime {
     ) -> Result<Vec<Value>> {
         // The outer loop already charged the first call. Admit the whole group
         // before polling any handler, with one charged step per action.
+        let first = journal.step;
         for call in calls.iter().skip(1) {
             journal.step += 1;
             journal.record(EventKind::Proposed(ActionKind::Tool));
@@ -90,19 +99,26 @@ impl Runtime {
             journal.check_wait(cancel, deadline)?;
         }
         let view = &*journal;
-        let results = try_join_all(calls.iter().map(|call| async move {
-            let entry = self.tools.get(&call.name).ok_or(Error::Denied)?;
-            let Binding::Native(tool) = &entry.binding else {
-                return Err(Error::Denied);
-            };
-            payload::Payload(self).call(view, call);
-            self.before_dispatch(scope, view, cancel, deadline, || {
-                Action::CallTool(call.clone())
-            })?;
-            tool.check_binding(scope)?;
-            skills.check()?;
-            view.check_wait(cancel, deadline)?;
-            entry.bound(tool.call(scope, call.arguments.clone()).await?)
+        let results = try_join_all(calls.iter().enumerate().map(|(index, call)| async move {
+            let step = first + index as u32;
+            let trace =
+                diagnostics::ToolTrace::start(self, view.id, step, &call.name, "parallel_read");
+            let result = async {
+                let entry = self.tools.get(&call.name).ok_or(Error::Denied)?;
+                let Binding::Native(tool) = &entry.binding else {
+                    return Err(Error::Denied);
+                };
+                payload::Payload(self).call(view, step, call);
+                self.before_dispatch(scope, view, cancel, deadline, || {
+                    Action::CallTool(call.clone())
+                })?;
+                tool.check_binding(scope)?;
+                skills.check()?;
+                view.check_wait(cancel, deadline)?;
+                entry.bound(tool.call(scope, call.arguments.clone()).await?)
+            }
+            .await;
+            trace.finish(result)
         }))
         .await?;
         // Commit in proposal order only after every member succeeded.
