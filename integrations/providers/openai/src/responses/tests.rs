@@ -423,3 +423,43 @@ fn replay_keeps_phase_and_rejects_missing_state_and_foreign_cursors() -> Result<
     assert_eq!(next["input"][2]["encrypted_content"], "opaque");
     Ok(())
 }
+
+#[test]
+fn replay_scopes_repeated_call_ids_to_their_original_exchange() -> Result<()> {
+    let mut turns = vec![];
+    for id in ["reused", "toma_history_0", "reused"] {
+        turns.extend([
+            Turn::User("question".into()),
+            Turn::Assistant(Reply::Call(ToolCall {
+                id: id.into(),
+                name: "lookup".into(),
+                arguments: json!({}),
+            })),
+            Turn::ToolResult {
+                call_id: id.into(),
+                output: json!("result"),
+            },
+            Turn::Assistant(Reply::Final("ok".into())),
+        ]);
+    }
+    let req = || ModelRequest {
+        instructions: "",
+        history: &turns,
+        tools: &[],
+    };
+    let chat = crate::encode("m", req())?;
+    let response = encode("m", NonZeroU32::new(256).unwrap(), req(), false, false)?;
+    for (idx, id) in [
+        (1usize, "toma_history_1"),
+        (5, "toma_history_0"),
+        (9, "reused"),
+    ] {
+        assert_eq!(chat["messages"][idx]["tool_calls"][0]["id"], id);
+        assert_eq!(chat["messages"][idx + 1]["tool_call_id"], id);
+        assert_eq!(response["input"][idx]["call_id"], id);
+        assert_eq!(response["input"][idx + 1]["call_id"], id);
+    }
+    turns.drain(3..9);
+    assert_eq!(crate::history_aliases(&turns), Err(Error::Protocol));
+    Ok(())
+}

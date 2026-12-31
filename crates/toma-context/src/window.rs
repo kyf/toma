@@ -28,65 +28,71 @@ pub struct Window<'a> {
     pub bytes: usize,
 }
 
-/// Keep the entire current exchange, including all tool calls and results.
-/// Prior successful user/answer pairs form a contiguous suffix selected newest first.
+fn user(turn: &Turn) -> bool {
+    matches!(turn, Turn::User(_) | Turn::UserParts(_))
+}
+
+pub use toma_core::validate_tool_steps;
+
+/// Exclusive offsets of complete exchanges. Never split a call from its output.
+pub fn exchange_ends(history: &[Turn]) -> Result<Vec<usize>> {
+    let mut ends = Vec::new();
+    let mut start = 0;
+    for (idx, turn) in history.iter().enumerate() {
+        if matches!(turn, Turn::Assistant(Reply::Final(_))) {
+            if idx <= start || !user(&history[start]) {
+                return Err(Error::InvalidTransition);
+            }
+            validate_tool_steps(&history[start + 1..idx]).map_err(|_| Error::InvalidTransition)?;
+            ends.push(idx + 1);
+            start = idx + 1;
+        }
+    }
+    if start != history.len() {
+        return Err(Error::InvalidTransition);
+    }
+    Ok(ends)
+}
+
+/// Keep the entire current exchange and the longest suffix of complete exchanges.
 pub fn fit<'a>(
     instructions: &str,
     tools: &[ToolSpec],
     history: &'a [Turn],
     limit: usize,
 ) -> Result<Window<'a>> {
-    let mut start = history
-        .iter()
-        .rposition(|turn| matches!(turn, Turn::User(_) | Turn::UserParts(_)))
-        .ok_or(Error::Protocol)?;
-    let (current, remainder) = history[start + 1..].as_chunks::<2>();
-    for pair in current {
-        match pair {
-            [
-                Turn::Assistant(Reply::Call(call)),
-                Turn::ToolResult { call_id, .. },
-            ] if call.id == *call_id && !call_id.trim().is_empty() => {}
-            _ => return Err(Error::Protocol),
-        }
-    }
-    if !remainder.is_empty() || !start.is_multiple_of(2) {
-        return Err(Error::Protocol);
-    }
+    let mut start = history.iter().rposition(user).ok_or(Error::Protocol)?;
+    validate_tool_steps(&history[start + 1..])?;
+    let mut ends = exchange_ends(&history[..start]).map_err(|_| Error::Protocol)?;
     let mut bytes = size((instructions, tools, &history[start..]))?;
     if bytes > limit {
         return Err(Error::ContextLimit);
     }
-    while start > 0 {
-        let pair = &history[start - 2..start];
-        if !matches!(
-            pair,
-            [
-                Turn::User(_) | Turn::UserParts(_),
-                Turn::Assistant(Reply::Final(_))
-            ]
-        ) {
-            return Err(Error::Protocol);
-        }
-        // Prepending [a,b] inserts a,b, into the nonempty suffix: remove
-        // the two brackets, then add one comma before the existing items.
-        let candidate = bytes.saturating_add(size(pair)? - 1);
+    while !ends.is_empty() {
+        let prev = if ends.len() == 1 {
+            0
+        } else {
+            ends[ends.len() - 2]
+        };
+        // Replace the brackets around the prepended array with one comma.
+        let candidate = bytes.saturating_add(size(&history[prev..start])? - 1);
         if candidate > limit {
             break;
         }
         bytes = candidate;
-        start -= 2;
+        start = prev;
+        ends.pop();
     }
     Ok(Window {
         turns: &history[start..],
-        dropped_pairs: start / 2,
+        dropped_pairs: ends.len(),
         bytes,
     })
 }
 
 /// Apply the byte cap first, then find the longest suffix within the input token cap.
 /// The trusted host counts the entire request for each candidate. Counts must be
-/// deterministic and nondecreasing when prepending complete historical pairs.
+/// deterministic and nondecreasing when prepending complete historical exchanges.
 pub fn fit_tokens<'a>(
     instructions: &str,
     tools: &[ToolSpec],
@@ -112,14 +118,20 @@ pub fn fit_tokens<'a>(
     // Number of additional pairs to drop. The lower bound fails and the
     // upper bound fits. Never split the current exchange or its tool calls.
     let mut low = 0;
-    let mut high = current / 2;
+    let starts: Vec<_> = window
+        .turns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, turn)| user(turn).then_some(i))
+        .collect();
+    let mut high = starts.len() - 1;
     let mut best = estimate(&window.turns[current..])?;
     if best > input_limit {
         return Err(Error::ContextLimit);
     }
     while high - low > 1 {
         let mid = low + (high - low) / 2;
-        let count = estimate(&window.turns[2 * mid..])?;
+        let count = estimate(&window.turns[starts[mid]..])?;
         if count <= input_limit {
             high = mid;
             best = count;
@@ -128,7 +140,7 @@ pub fn fit_tokens<'a>(
         }
     }
     window.dropped_pairs += high;
-    window.turns = &window.turns[high * 2..];
+    window.turns = &window.turns[starts[high]..];
     window.bytes = size((instructions, tools, window.turns))?;
     Ok((window, best))
 }
@@ -263,5 +275,76 @@ mod token_tests {
             fit_tokens("", &[], &turns, 100, 10, |_| Ok(usize::MAX)),
             Err(Error::ContextLimit)
         ));
+    }
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    use toma_core::ToolCall;
+
+    fn transcript() -> Vec<Turn> {
+        let mut history = vec![];
+        for count in [0, 2, 1] {
+            history.push(Turn::User("ask".into()));
+            for i in 0..count {
+                history.push(Turn::Assistant(Reply::Call(ToolCall {
+                    id: i.to_string(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })));
+                history.push(Turn::ToolResult {
+                    call_id: i.to_string(),
+                    output: "result".into(),
+                });
+            }
+            history.push(Turn::Assistant(Reply::Final("ok".into())));
+        }
+        history
+    }
+
+    #[test]
+    fn budgets_and_compaction_agree_on_variable_width_boundaries() -> Result<()> {
+        let mut turns = transcript();
+        assert_eq!(exchange_ends(&turns)?, [2, 8, 12]);
+        assert_eq!(crate::stats(&turns)?.pairs, 3);
+        turns.push(Turn::User("new".into()));
+        for (i, start) in [0, 2, 8, 12].into_iter().enumerate() {
+            let cap = size(("", &[] as &[ToolSpec], &turns[start..]))?;
+            for (bytes, tokens) in [(cap, usize::MAX), (usize::MAX, turns.len() - start)] {
+                let (w, _) = fit_tokens("", &[], &turns, bytes, tokens, |slice| Ok(slice.len()))?;
+                assert_eq!(
+                    (w.turns, w.dropped_pairs, w.bytes),
+                    (&turns[start..], i, cap)
+                );
+            }
+        }
+        turns.pop();
+        let stats = crate::compact(&mut turns, 1, 32, |prefix| {
+            assert_eq!(prefix, &transcript()[..8]);
+            Ok("summary".into())
+        })?;
+        assert_eq!(stats.pairs, 2);
+        assert_eq!(&turns[2..], &transcript()[8..]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_broken_or_duplicate_calls_before_trimming() {
+        for id in ["bad", "0"] {
+            let mut turns = transcript();
+            if id == "0"
+                && let Turn::Assistant(Reply::Call(call)) = &mut turns[5]
+            {
+                call.id = id.into();
+            }
+            turns[6] = Turn::ToolResult {
+                call_id: id.into(),
+                output: "value".into(),
+            };
+            assert!(crate::stats(&turns).is_err());
+            turns.push(Turn::User("new".into()));
+            assert!(matches!(fit("", &[], &turns, 1), Err(Error::Protocol)));
+        }
     }
 }

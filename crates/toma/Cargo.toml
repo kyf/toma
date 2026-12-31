@@ -86,3 +86,7 @@ path = "../../examples/order-lookup/main.rs"
 [[example]]
 name = "plan-trace"
 path = "../../examples/plan-trace/main.rs"
+
+[[example]]
+name = "session-history"
+path = "../../examples/session-history/main.rs"

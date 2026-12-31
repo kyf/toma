@@ -20,7 +20,7 @@ impl AgentInstance<'_> {
         let session = &self.session;
         if &session.scope != key.scope()
             || self.control.lineage.len() != 1
-            || !session.turns.is_empty()
+            || !session.history.turns.is_empty()
             || session.agent.strategy.is_some()
         {
             return Err(Error::Denied);

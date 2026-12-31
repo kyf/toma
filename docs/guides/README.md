@@ -15,7 +15,7 @@ tokio = { version = "1", features = ["rt", "macros"] }
 
 ## 2. 约束业务边界
 
-1. 在宿主认证后创建 Scope，绑定租户、用户和会话。同一 Runtime 下的独立 run 默认不共享历史。需要连续对话时显式创建 [Session](../../examples/chatbot/main.rs)，通过可变借用串行推进，窗口按成功的问答对裁剪。
+1. 在宿主认证后创建 Scope，绑定租户、用户和会话。同一 Runtime 下的独立 run 默认不共享历史。需要连续对话时显式创建 [Session](../../examples/chatbot/main.rs)，通过可变借用串行推进，窗口按成功的完整交互裁剪。查看[会话历史和工具复用](session-history.md)。
 2. 为业务工具定义输入和输出。输入用强类型及 `deny_unknown_fields`，业务校验在服务内部完成。凭证和主体由宿主注入，模型参数只包含业务数据。
 3. 用 `Runtime::tool` 注册可信工具，或用 `Runtime::sandbox` 注册受限执行器。Agent 的 `tool` 和 `isolated_tool` 分开授权。可追加多个 `policy`，全部同意才会执行。默认没有自定义策略时仍检查显式白名单。原生插件、策略和回调必须可信。
 4. 业务应用根据 `report.output` 和领域验收条件判定成功。Run ID 为进程内标识。通过 `observe` 即时接收步骤事件，重型日志处理应移出同步回调。
@@ -102,7 +102,7 @@ TOML 在 [agent] 下设置 `output = "ticket"`。Runtime 将 Schema 提示加入
 
 Builder 的 `max_context_bytes(16384)` 和 TOML 的 `[agent]` 字段 `max_context_bytes = 16384` 等价。未配置时沿用原有的会话问答对数限制。配置为零会在创建定义时失败。
 
-每次调用模型前，框架对紧凑 JSON 元组 `[instructions, tools, turns]` 计算 UTF-8 字节数，含指令、已激活的技能、结果契约、工具 Schema 和消息转义开销。先完整保留本轮用户输入及每组工具请求和结果，再从新到旧加入完整的历史问答对。遇到装不下的一对就停止。裁剪只影响本次模型视图，不删除 Session 中的问答。ContextTrimmed 元数据给出丢弃对数和最终字节数。
+每次调用模型前，框架对紧凑 JSON 元组 `[instructions, tools, turns]` 计算 UTF-8 字节数，含指令、已激活的技能、结果契约、工具 Schema 和消息转义开销。先完整保留本轮用户输入及每组工具请求和结果，再从新到旧加入历史问答及获准回放的成组工具步骤。遇到装不下的一轮就停止。裁剪只影响本次模型视图，不删除 Session 中的问答。ContextTrimmed 元数据给出丢弃对数和最终字节数。
 
 本轮自身超过预算时返回 ContextLimit，停止下一次模型请求，不会截断工具结果。已经执行的动作仍有效。此上限控制内部请求表示的大小，不能当作供应商的 Token 数、实际 HTTP 载荷或进程内存上限。
 

@@ -1,28 +1,15 @@
 //! Summaries are history. No extra instructions, permissions or partial pairs.
-use super::window::size;
+use super::window::{exchange_ends, size};
 use toma_core::{Error, Reply, Result, Turn};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContextStats {
+    /// Number of complete exchanges, including any summary exchange.
     pub pairs: usize,
     pub bytes: usize,
 }
 pub fn stats(turns: &[Turn]) -> Result<ContextStats> {
-    let (pairs, tail) = turns.as_chunks::<2>();
-    if !tail.is_empty()
-        || !pairs.iter().all(|pair| {
-            matches!(
-                pair,
-                [
-                    Turn::User(_) | Turn::UserParts(_),
-                    Turn::Assistant(Reply::Final(_))
-                ]
-            )
-        })
-    {
-        return Err(Error::InvalidTransition);
-    }
     Ok(ContextStats {
-        pairs: pairs.len(),
+        pairs: exchange_ends(turns)?.len(),
         bytes: size(turns)?,
     })
 }
@@ -34,13 +21,13 @@ pub fn compact(
     max_bytes: usize,
     summarize: impl FnOnce(&[Turn]) -> Result<String>,
 ) -> Result<ContextStats> {
-    let before = stats(turns)?;
-    let prefix = before
-        .pairs
+    let ends = exchange_ends(turns)?;
+    let count = ends
+        .len()
         .checked_sub(keep)
         .filter(|n| *n >= 2)
-        .ok_or(Error::InvalidInput)?
-        * 2;
+        .ok_or(Error::InvalidInput)?;
+    let prefix = ends[count - 1];
     if max_bytes == 0 {
         return Err(Error::InvalidInput);
     }

@@ -202,6 +202,15 @@ impl Payload<'_> {
         }
     }
 
+    pub(super) fn preview(&self, value: &Value) -> String {
+        let mut text = Self::line(self.value(value, &mut CopyBudget(LIMIT), 0));
+        // Work on the masked copy, never the source or a prefix of an unmasked secret.
+        if toma_context::bound_text(&mut text, 512).is_err() {
+            return OMIT.into();
+        }
+        text
+    }
+
     fn line(content: Value) -> String {
         let line = content.to_string();
         if line.len() > LIMIT {

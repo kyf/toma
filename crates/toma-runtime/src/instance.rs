@@ -85,6 +85,7 @@ pub trait InstanceQuota: Send + Sync {
 }
 
 pub struct InstancePool<'a> {
+    persist_tools: bool,
     runtime: &'a Runtime,
     limits: InstanceLimits,
     templates: HashMap<TemplateId, AgentTemplate>,
@@ -261,6 +262,7 @@ impl<'r> InstancePool<'r> {
             return Err(Error::Config("invalid instance limits".into()));
         }
         Ok(Self {
+            persist_tools: false,
             runtime,
             limits,
             templates: HashMap::new(),
@@ -269,6 +271,18 @@ impl<'r> InstancePool<'r> {
             next: AtomicU64::new(1),
         })
     }
+    /// Allow storing replay-authorized ordinary tool results in sleeping instances.
+    /// Use only with a trusted store approved for the same data as the session.
+    pub fn persist_tool_history(mut self) -> Result<Self> {
+        if self.runtime.replay.is_none() || self.persist_tools {
+            return Err(Error::Config(
+                "tool persistence requires a replay policy".into(),
+            ));
+        }
+        self.persist_tools = true;
+        Ok(self)
+    }
+
     /// Install before first use. Previously issued handles cannot be
     /// retroactively counted by a shared quota.
     pub fn shared_quota(mut self, quota: impl InstanceQuota + 'static) -> Result<Self> {

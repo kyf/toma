@@ -155,6 +155,24 @@ pub enum Turn {
     ToolResult { call_id: String, output: Value },
 }
 
+/// Each call is adjacent to its result, including when tools ran concurrently.
+/// IDs are scoped to a single exchange.
+pub fn validate_tool_steps(steps: &[Turn]) -> Result<()> {
+    let (pairs, tail) = steps.as_chunks::<2>();
+    let mut ids = std::collections::HashSet::new();
+    if !tail.is_empty()
+        || !pairs.iter().all(|pair| {
+            matches!(pair,
+                [Turn::Assistant(Reply::Call(call)), Turn::ToolResult { call_id, .. }]
+                if call.id == *call_id && !call_id.trim().is_empty() && ids.insert(call_id)
+            )
+        })
+    {
+        return Err(Error::Protocol);
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     CallModel,

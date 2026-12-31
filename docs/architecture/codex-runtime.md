@@ -47,6 +47,8 @@ let agent = Agent::builder("orders")
 
 ## 会话与计量
 
+- [历史管理](../../crates/toma-runtime/src/history.rs)用本轮长度检查点和 Drop 守卫原地追加。每轮记录模型窗口的结束位置，私有步骤移出模型数组，两个视图借用同一份工具载荷。普通会话失败详情与成功历史分开。授权复用、持久化和查看方式见[会话指南](../guides/session-history.md)。
+
 - `Session::fork()` 沿用已认证身份和可见历史，不继承远端响应句柄。分支不能用来切换用户。用 `rewind(n)` 撤掉本地最近 n 个完整问答。它不回滚业务操作，也不删除远端数据。
 - `context_stats()` 统计本地问答对和 JSON 字节。手动 `compact(keep, max_bytes, summarize)` 至少将两个旧问答合成一个带标记的历史问答，保留最近 keep 对。只给受信函数传入旧历史，拒绝空白、超限或没有缩短历史的摘要。摘要不会追加到系统指令中。回退或压缩成功后重新建立模型上下文。
 - `with_auto_compaction(threshold_bytes, keep, max_bytes, summarize)` 在交付成功后、淘汰旧轮次前按本地字节或对数触发。摘要失败时按原窗口淘汰。回调应为快速、无副作用的本地函数。它不自动访问模型，不能替代请求前的 Token 预算检查，也不能挽救已经超限的当前输入。会话维护 API 只作用于内存 Session。
