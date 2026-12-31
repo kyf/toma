@@ -47,18 +47,25 @@ pub(super) fn publish(
     sink: &PlanSink,
     args: Value,
 ) -> Result<Value> {
-    let update: PlanUpdate = serde_json::from_value(args).map_err(|_| Error::InvalidInput)?;
+    let run = journal.id;
+    let step = journal.step;
+    let reject = |reason: &'static str| {
+        log::warn!(target: "toma::plan",
+            "run={run} step={step} event=plan_rejected reason={reason}");
+        Error::InvalidInput
+    };
+    let update: PlanUpdate = serde_json::from_value(args).map_err(|_| reject("schema"))?;
     if !(1..=32).contains(&update.plan.len())
         || update.explanation.as_ref().is_some_and(|v| v.len() > 2048)
     {
-        return Err(Error::InvalidInput);
+        return Err(reject("size_limit"));
     }
     let mut active = 0;
     let mut completed = 0;
     let mut seen = HashSet::new();
     for item in &update.plan {
         if item.step.trim().is_empty() || item.step.len() > 512 || !seen.insert(item.step.trim()) {
-            return Err(Error::InvalidInput);
+            return Err(reject("invalid_or_duplicate_step"));
         }
         match item.status {
             PlanStatus::Pending => {}
@@ -67,9 +74,24 @@ pub(super) fn publish(
         }
     }
     if active > 1 {
-        return Err(Error::InvalidInput);
+        return Err(reject("multiple_active_steps"));
     }
-    sink(scope, journal.id, &update)?;
+    log::trace!(target: "toma::plan",
+        "run={run} step={step} event=plan_validated items={} explanation={}",
+        update.plan.len(), update.explanation.is_some());
+    sink(scope, journal.id, &update).inspect_err(|err| {
+        let (level, code) = diagnostics::failure(err);
+        log::log!(target: "toma::plan", level, "run={run} step={step} event=plan_sink_failed code={code}");
+    })?;
+    log::debug!(target: "toma::plan",
+        "run={run} step={step} event=plan_published items={} completed={completed} active={active} pending={}",
+        update.plan.len(), update.plan.len()-completed-active);
+    if log::log_enabled!(target: "toma::plan", log::Level::Trace) {
+        for (index, item) in update.plan.iter().enumerate() {
+            log::trace!(target: "toma::plan",
+                "run={run} step={step} event=plan_item index={} status={:?}", index+1, item.status);
+        }
+    }
     journal.record(EventKind::PlanUpdated {
         items: update.plan.len(),
         completed,

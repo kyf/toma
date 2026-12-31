@@ -80,6 +80,7 @@ impl Menu {
         scope: &Scope,
         args: Value,
         limit: usize,
+        journal: &Journal<'_>,
     ) -> Result<Value> {
         let query = args["query"]
             .as_str()
@@ -103,10 +104,21 @@ impl Menu {
             }
         }
         hits.sort_unstable_by(|(a, x), (b, y)| a.cmp(b).then(x.name.cmp(&y.name)));
+        let total = hits.len();
         self.visible.truncate(1);
         self.visible
-            .extend(hits.into_iter().take(limit).map(|(_, s)| s.clone()));
+            .extend(hits.iter().take(limit).map(|(_, spec)| (*spec).clone()));
         runtime.check_offers(scope, &self.visible)?;
+        log::debug!(target: "toma::tool",
+            "run={} step={} event=tool_matches matched={total} selected={} limit={limit}",
+            journal.id, journal.step, self.visible.len()-1);
+        if log::log_enabled!(target: "toma::tool", log::Level::Trace) {
+            for (index, (std::cmp::Reverse(score), spec)) in hits.iter().take(limit).enumerate() {
+                log::trace!(target: "toma::tool",
+                    "run={} step={} event=tool_rank rank={} score={score} tool={}",
+                    journal.id, journal.step, index+1, payload::Payload(runtime).label(&spec.name));
+            }
+        }
         let names: Vec<_> = self.visible.iter().skip(1).map(|t| &t.name).collect();
         Ok(json!({"available":names}))
     }

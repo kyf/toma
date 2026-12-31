@@ -231,6 +231,14 @@ impl<'a> Activation<'a> {
         journal: &mut Journal<'_>,
     ) -> Result<Self> {
         let def = agent.definition();
+        if !def.skills.is_empty()
+            || !def.available_skills.is_empty()
+            || !def.explicit_skills.is_empty()
+        {
+            log::debug!(target: "toma::skill",
+                "run={} step={} event=skill_setup always={} on_demand={} explicit={} selected={}",
+                journal.id, journal.step, def.skills.len(), def.available_skills.len(), def.explicit_skills.len(), agent.selected.len());
+        }
         let mut turn = Self {
             runtime,
             def,
@@ -281,7 +289,7 @@ impl<'a> Activation<'a> {
         for name in &agent.selected {
             turn.activate(name, SkillMode::Explicit, journal).await?;
         }
-        turn.refresh()?;
+        turn.refresh(journal)?;
         Ok(turn)
     }
     async fn activate(
@@ -293,9 +301,27 @@ impl<'a> Activation<'a> {
         if !self.runtime.allows_skill(self.scope, name) || !self.active.insert(name.into()) {
             return Err(Error::Denied);
         }
-        let skill = self.runtime.load_skill(name).await?;
+        let run = journal.id;
+        let step = journal.step;
+        let source = if self.runtime.skills.contains_key(name) {
+            "registered"
+        } else {
+            "catalog"
+        };
+        log::trace!(target: "toma::skill", "run={run} step={step} event=skill_loading source={source} mode={mode:?}");
+        let started = std::time::Instant::now();
+        let skill = self.runtime.load_skill(name).await.inspect_err(|err| {
+            let (level,code) = diagnostics::failure(err);
+            log::log!(target: "toma::skill", level, "run={run} step={step} event=skill_load_failed source={source} code={code}");
+        })?;
         self.check()?;
+        let before = self.instructions.len();
         append(&mut self.instructions, self.contract, &skill);
+        if log::log_enabled!(target: "toma::skill", log::Level::Debug) {
+            log::debug!(target: "toma::skill",
+                "run={run} step={step} event=skill_injected skill={} mode={mode:?} source={source} added_bytes={} active={} elapsed_us={}",
+                payload::Payload(self.runtime).label(name), self.instructions.len()-before, self.active.len(), started.elapsed().as_micros());
+        }
         journal.record(EventKind::SkillActivated {
             name: name.into(),
             mode,
@@ -329,7 +355,7 @@ impl<'a> Activation<'a> {
     pub fn offers(&self, name: &str) -> bool {
         self.tools.iter().any(|s| s.name == name)
     }
-    fn refresh(&mut self) -> Result<()> {
+    fn refresh(&mut self, journal: &Journal<'_>) -> Result<()> {
         self.tools.clear();
         let string = json!({"type":"string","minLength":1});
         if !self.def.available_skills.is_empty() {
@@ -354,6 +380,7 @@ impl<'a> Activation<'a> {
                 resources.push(json!({"skill":r.skill,"resource":name}));
             }
         }
+        let resource_count = resources.len();
         if !resources.is_empty() {
             self.tools.push(spec(
                 READ,
@@ -389,10 +416,16 @@ impl<'a> Activation<'a> {
                 json!({"skill":string,"script":string,"arguments":input}),
             ));
         }
-        self.check()
+        self.check()?;
+        if !self.tools.is_empty() {
+            log::trace!(target: "toma::skill",
+                "run={} step={} event=skill_menu commands={} activatable={} resources={resource_count} scripts={}",
+                journal.id, journal.step, self.tools.len(), self.matches.len(), inputs.len());
+        }
+        Ok(())
     }
 
-    fn search(&mut self, query: String) -> Result<Value> {
+    fn search(&mut self, query: String, journal: &Journal<'_>) -> Result<Value> {
         if query.trim().is_empty() || query.len() > 256 {
             return Err(Error::InvalidInput);
         }
@@ -411,13 +444,23 @@ impl<'a> Activation<'a> {
         hits.sort_unstable();
         self.matches.clear();
         let mut results = vec![];
-        for (_, name, description) in hits.into_iter().take(8) {
+        for (_, name, description) in hits.iter().copied().take(8) {
             self.disclosed.insert(name.clone());
             self.matches.insert(name.clone());
             results.push(json!({"name":name,"description":description}));
         }
-        self.refresh()?;
-        log::debug!(target: "toma::skill", "event=skill_matches count={}", results.len());
+        self.refresh(journal)?;
+        let run = journal.id;
+        let step = journal.step;
+        log::debug!(target: "toma::skill",
+            "run={run} step={step} event=skill_matches matched={} count={} limit=8", hits.len(), results.len());
+        if log::log_enabled!(target: "toma::skill", log::Level::Trace) {
+            for (index, (std::cmp::Reverse(score), name, _)) in hits.iter().take(8).enumerate() {
+                log::trace!(target: "toma::skill",
+                    "run={run} step={step} event=skill_rank rank={} score={score} skill={}",
+                    index+1, payload::Payload(self.runtime).label(name));
+            }
+        }
         Ok(json!({"skills":results}))
     }
     pub async fn dispatch(
@@ -441,13 +484,15 @@ impl<'a> Activation<'a> {
             serde_json::from_value(json!({"name":call.name,"arguments":call.arguments}))
                 .map_err(|_| Error::InvalidInput)?;
         match command {
-            Command::Search { query } => self.search(query),
+            Command::Search { query } => self.search(query, journal),
             Command::Activate { skill } => {
                 if !self.matches.remove(&skill) {
+                    log::warn!(target: "toma::skill",
+                        "run={} step={} event=skill_rejected reason=not_in_latest_matches", journal.id, journal.step);
                     return Err(Error::Denied);
                 }
                 self.activate(&skill, SkillMode::OnDemand, journal).await?;
-                self.refresh()?;
+                self.refresh(journal)?;
                 Ok(json!({"active":skill}))
             }
             Command::Read { skill, resource } => {
@@ -459,6 +504,8 @@ impl<'a> Activation<'a> {
                     return Err(Error::Denied);
                 }
                 let catalog = self.runtime.registry.catalog.clone().ok_or(Error::Denied)?;
+                log::trace!(target: "toma::skill",
+                    "run={} step={} event=resource_authorized", journal.id, journal.step);
                 let path = entry.path.clone();
                 let data =
                     tokio::task::spawn_blocking(move || catalog.read_resource(&skill, &path))
@@ -474,11 +521,12 @@ impl<'a> Activation<'a> {
                 {
                     return Err(Error::InvalidInput);
                 }
-                log::trace!(
-                    target: "toma::skill",
-                    "run={} step={} event=resource_read bytes={}",
-                    journal.id, journal.step, text.len(),
-                );
+                if log::log_enabled!(target: "toma::skill", log::Level::Debug) {
+                    let labels = payload::Payload(self.runtime);
+                    log::debug!(target: "toma::skill",
+                        "run={} step={} event=resource_read skill={} resource={} bytes={}",
+                        journal.id, journal.step, labels.label(&entry.skill), labels.label(&resource), text.len());
+                }
                 Ok(json!({"resource":resource,"text":text}))
             }
             Command::Run {
@@ -511,13 +559,25 @@ impl<'a> Activation<'a> {
                     );
                     return Err(Error::Denied);
                 }
+                if log::log_enabled!(target: "toma::skill", log::Level::Debug) {
+                    let labels = payload::Payload(self.runtime);
+                    log::debug!(target: "toma::skill",
+                        "run={} step={} event=script_approved skill={} script={} route=sandbox",
+                        journal.id, journal.step, labels.label(&entry.skill), labels.label(&inner.name));
+                }
                 self.runtime
                     .before_dispatch(self.scope, journal, cancel, deadline, || {
                         Action::CallTool(inner.clone())
                     })?;
                 self.check()?;
                 journal.check_wait(cancel, deadline)?;
-                entry.sandbox.execute(inner).await
+                let started = std::time::Instant::now();
+                let result = entry.sandbox.execute(inner).await;
+                log::debug!(target: "toma::skill",
+                    "run={} step={} event=script_return status={} elapsed_us={}",
+                    journal.id, journal.step, result.as_ref().err().map_or("ok", |e| diagnostics::failure(e).1),
+                    started.elapsed().as_micros());
+                result
             }
         }
     }

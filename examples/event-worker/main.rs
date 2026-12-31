@@ -8,6 +8,7 @@ use toma_storage_sqlite::SqliteStore;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir()?;
     let store = SqliteStore::open(dir.path().join("events.db")).await?;
     let scope = Scope::new("demo", "operator", "orders")?;

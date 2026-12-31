@@ -42,6 +42,7 @@ fn allowed(scope: &Scope, parent: Option<&TemplateId>) -> bool {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    toma::init_logging_from_env()?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("tasks.db");
     let agent = || {

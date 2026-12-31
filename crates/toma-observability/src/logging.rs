@@ -10,6 +10,8 @@ use toma_core::{Error, Result};
 // Never turn on dependency diagnostics (e.g. HTTP wire tracing) by accident.
 const TARGETS: &[&str] = &[
     "toma::runtime",
+    "toma::scheduler",
+    "toma::plan",
     "toma::model",
     "toma::context",
     "toma::tool",
@@ -31,10 +33,12 @@ fn invalid() -> Error {
 impl Filter {
     fn parse(spec: &str) -> Result<Self> {
         let mut default = None;
+        let mut flow = None;
         let mut overrides = [None; TARGETS.len()];
         for part in spec.split(',') {
             let (slot, level) = match part.split_once('=') {
                 None => (&mut default, part),
+                Some((module, level)) if module.trim() == "flow" => (&mut flow, level),
                 Some((module, level)) => {
                     let name = module.trim();
                     let index = TARGETS
@@ -49,9 +53,18 @@ impl Filter {
             }
             *slot = Some(level.trim().parse::<LevelFilter>().map_err(|_| invalid())?);
         }
-        Ok(Self(
-            overrides.map(|v| v.or(default).unwrap_or(LevelFilter::Off)),
-        ))
+        // Module overrides win irrespective of directive order.
+        Ok(Self(std::array::from_fn(|i| {
+            let group = match TARGETS[i] {
+                "toma::scheduler" | "toma::plan" | "toma::skill" | "toma::tool"
+                | "toma::runtime" | "toma::policy" | "toma::model" | "toma::write" => flow,
+                _ => None,
+            };
+            overrides[i]
+                .or(group)
+                .or(default)
+                .unwrap_or(LevelFilter::Off)
+        })))
     }
     fn max(&self) -> LevelFilter {
         self.0.iter().copied().max().unwrap_or(LevelFilter::Off)
@@ -128,6 +141,20 @@ mod tests {
 
     fn allowed(f: &Filter, target: &str, level: Level) -> bool {
         f.allows(&Metadata::builder().level(level).target(target).build())
+    }
+
+    #[test]
+    fn flow_excludes_payload_and_respects_explicit_overrides() {
+        for spec in ["flow=trace,tool=off", "tool=off,flow=trace"] {
+            let f = Filter::parse(spec).unwrap();
+            for name in ["scheduler", "plan", "skill", "runtime", "model"] {
+                assert!(allowed(&f, &format!("toma::{name}"), Level::Trace));
+            }
+            for name in ["tool", "payload", "openai"] {
+                assert!(!allowed(&f, &format!("toma::{name}"), Level::Error));
+            }
+        }
+        assert!(Filter::parse("flow=debug,flow=trace").is_err());
     }
 
     #[test]

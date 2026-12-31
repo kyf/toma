@@ -473,6 +473,9 @@ impl InstancePool<'_> {
         )
         .await?;
         root.authorize(key, cancel, expires_at_ms)?;
+        log::debug!(target: "toma::scheduler",
+            "event=checkpoint_claimed kind=loop revision={} action={:?}",
+            claim.revision(), action.kind());
         let segment = self
             .runtime
             .run_segment(
@@ -512,6 +515,9 @@ impl InstancePool<'_> {
         } else {
             root.authorize(key, cancel, expires_at_ms)?;
         }
+        log::debug!(target: "toma::scheduler",
+            "run={} step={} event=checkpoint_saved kind=loop revision={} phase={:?} next={:?}",
+            segment.id, saved.steps(), saved.revision(), saved.phase(), saved.next_action());
         Ok(LoopReport {
             run_id: segment.id,
             events: segment.events,

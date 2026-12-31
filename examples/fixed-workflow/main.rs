@@ -25,6 +25,7 @@ async fn suggest(_scope: &Scope, queue: String) -> Result<String> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
+    toma::init_logging_from_env()?;
     let route = |queue: &str| Tool {
         name: "suggest".into(),
         input: Fixed(json!(queue)),

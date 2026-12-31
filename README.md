@@ -30,6 +30,8 @@ cargo run --locked -p toma-cli -- run examples/hello-agent/agent.toml "你好，
 
 在上面的客户查询示例中，运行 `TOMA_LOG=debug,payload=trace cargo run --locked -q -p toma --example custom-tool` 可以在标准错误中查看提示词、工具参数和结果。密钥值用 `*` 代替。正文可能包含业务数据，日常排查可用 `TOMA_LOG=debug`。详见[调试日志指南](docs/guides/README.md#39-按日志级别查看提示词和工具参数)。
 
+用 `python3 scripts/trace.py --demo plan` 查看中文执行时间线。加 `--payload` 可以看到脱敏后的提示词、计划文本、工具参数和结果。按模块查看 Skill、并发调用、事件调度和检查点的方法见[指南第 40 节](docs/guides/README.md#40-用时间线排查-skill工具和调度过程)。
+
 ## 嵌入 Rust 应用
 
 ```rust
