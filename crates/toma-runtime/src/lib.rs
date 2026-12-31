@@ -2,6 +2,8 @@
 mod agent;
 mod budget;
 mod conversation;
+mod history;
+pub use history::{Attempt, ExchangeView};
 mod diagnostics;
 mod discovery;
 mod payload;
@@ -210,6 +212,7 @@ impl Journal<'_> {
     }
 }
 pub struct Runtime {
+    replay: Option<history::Replay>,
     log_secrets: Vec<String>,
     models: HashMap<String, ModelBinding>,
     tools: HashMap<String, Entry>,
@@ -225,6 +228,7 @@ impl Runtime {
     pub fn new(model: impl ModelProvider + 'static) -> Self {
         let model = ModelBinding::new(model);
         Self {
+            replay: None,
             log_secrets: vec![],
             models: HashMap::from([("default".into(), model)]),
             tools: HashMap::new(),
@@ -387,7 +391,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        history: Vec<Turn>,
+        mut history: Vec<Turn>,
         cancel: &Cancellation,
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
@@ -395,7 +399,7 @@ impl Runtime {
         self.run_exchange(
             agent,
             scope,
-            (history, &mut ModelState::default()),
+            (&mut history, &mut ModelState::default()),
             cancel,
             previews,
             control,
@@ -407,7 +411,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        exchange: (Vec<Turn>, &mut ModelState),
+        exchange: (&mut Vec<Turn>, &mut ModelState),
         cancel: &Cancellation,
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
@@ -473,7 +477,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        exchange: (Vec<Turn>, &mut ModelState),
+        exchange: (&mut Vec<Turn>, &mut ModelState),
         cancel: &Cancellation,
         options: SegmentOptions<'_>,
     ) -> Segment {
@@ -597,7 +601,7 @@ impl Runtime {
         &self,
         agent: &Agent,
         scope: &Scope,
-        (mut history, state): (Vec<Turn>, &mut ModelState),
+        (history, state): (&mut Vec<Turn>, &mut ModelState),
         journal: &mut Journal<'_>,
         cancel: &Cancellation,
         deadline: tokio::time::Instant,
@@ -632,6 +636,14 @@ impl Runtime {
             agent.strategy.is_none() && journal.checkpoint.is_none(),
         )?;
         let run = journal.id;
+        let prior = if self.replay.is_some() && journal.checkpoint.is_none() {
+            history
+                .iter()
+                .rposition(|t| matches!(t, Turn::User(_) | Turn::UserParts(_)))
+                .unwrap_or(0)
+        } else {
+            0
+        };
         let strategy = if agent.strategy.is_some() {
             "custom"
         } else {
@@ -659,14 +671,14 @@ impl Runtime {
                 }
             }
             journal.step = step;
-            let action = agent.strategy().decide(&history).inspect_err(|err| {
+            let action = agent.strategy().decide(history).inspect_err(|err| {
                 let (level, code) = diagnostics::failure(err);
                 log::log!(target: "toma::scheduler", level,
                     "run={run} step={step} event=decision_failed strategy={strategy} code={code}");
             })?;
             log::debug!(target: "toma::scheduler",
                 "run={run} step={step} event=decision strategy={strategy} trigger={} action={:?} remaining={} queued={}",
-                diagnostics::trigger(&history), action.kind(), def.max_steps - step, queued.len());
+                diagnostics::trigger(history), action.kind(), def.max_steps - step, queued.len());
             journal.record(EventKind::Proposed(action.kind()));
             if !self.policies.iter().all(|p| p.allows(scope, &action)) {
                 log::warn!(
@@ -687,7 +699,8 @@ impl Runtime {
                         &[]
                     };
                     self.check_offers(scope, regular)?;
-                    menu.check_history(self, scope, &history, &skills)?;
+                    menu.check_history(self, scope, history, &skills)?;
+                    self.authorize_replay(scope, &history[..prior])?;
                     if model.provider.uses_continuation()
                         && (journal.checkpoint.is_some() || agent.strategy.is_some())
                     {
@@ -714,7 +727,7 @@ impl Runtime {
                         scope,
                         &skills.instructions,
                         offered,
-                        &history,
+                        history,
                         journal,
                     )?;
                     log::debug!(
@@ -746,7 +759,8 @@ impl Runtime {
                             return Err(Error::UnsupportedModel);
                         }
                         self.check_offers(scope, regular)?;
-                        menu.check_history(self, scope, &history, &skills)?;
+                        menu.check_history(self, scope, history, &skills)?;
+                        self.authorize_replay(scope, &history[..prior])?;
                         journal.check_wait(cancel, deadline)?;
                         let event = reservation.commit(&mut journal.remaining).await?;
                         journal.record(event);
@@ -768,7 +782,8 @@ impl Runtime {
                             || !agent.strategy().allow_text_previews());
                     // Host callbacks and asynchronous reservations can invalidate the offer.
                     self.check_offers(scope, regular)?;
-                    menu.check_history(self, scope, &history, &skills)?;
+                    menu.check_history(self, scope, history, &skills)?;
+                    self.authorize_replay(scope, &history[..prior])?;
                     journal.check_wait(cancel, deadline)?;
                     // Never reintroduce a pair removed by a context window.
                     if request.history.len() != history.len()
@@ -898,6 +913,16 @@ impl Runtime {
                         }
                         log::debug!(target: "toma::scheduler",
                             "run={run} step={step} event=group_started count={} queued={}", group.len(), queued.len());
+                        // Retain all in-flight proposals on cancellation. No partial
+                        // group can reach another decision or a model request.
+                        let first_end = history.len();
+                        history.extend(
+                            group
+                                .iter()
+                                .skip(1)
+                                .cloned()
+                                .map(|c| Turn::Assistant(Reply::Call(c))),
+                        );
                         let outputs = self
                             .read_group(scope, journal, cancel, deadline, &group, &skills)
                             .await.inspect_err(|err| {
@@ -905,6 +930,7 @@ impl Runtime {
                                 log::log!(target: "toma::scheduler", level,
                                     "run={run} step={step} event=group_aborted code={code} committed=0");
                             })?;
+                        history.truncate(first_end);
                         log::debug!(target: "toma::scheduler",
                             "run={run} step={step} event=group_joined count={} order=proposal", outputs.len());
                         for (index, (call, output)) in group.into_iter().zip(outputs).enumerate() {
@@ -1015,12 +1041,12 @@ impl Runtime {
     }
 }
 
-/// A bounded, host-owned conversation. Only successful user/answer pairs cross run boundaries.
+/// A bounded, host-owned conversation with independent chat and execution views.
 pub struct Session<'a> {
     runtime: &'a Runtime,
     agent: &'a Agent,
     scope: Scope,
-    turns: Vec<Turn>,
+    history: history::History,
     state: ModelState,
     max_pairs: usize,
     auto_compact: Option<conversation::AutoCompact>,
@@ -1039,7 +1065,7 @@ impl Runtime {
             runtime: self,
             agent,
             scope,
-            turns: vec![],
+            history: history::History::default(),
             auto_compact: None,
             state: ModelState::default(),
             max_pairs,
@@ -1049,7 +1075,7 @@ impl Runtime {
 impl Session<'_> {
     pub fn clear(&mut self) {
         self.state.clear();
-        self.turns.clear()
+        self.history = history::History::default();
     }
     pub async fn send(&mut self, input: &str) -> RunReport {
         self.send_inner(input, &Cancellation::default(), None, None)
@@ -1123,26 +1149,33 @@ impl Session<'_> {
         previews: Option<&Sender<Preview>>,
         control: Option<&instance::Control<'_>>,
     ) -> RunReport {
+        if self.history.restrict(self.runtime, &self.scope) {
+            self.state.clear();
+        }
         let mut staged = self.state.clone();
-        let mut history = self.turns.clone();
-        history.push(user.clone());
+        let mut pending = self.history.begin(user, self.max_pairs);
         let report = self
             .runtime
             .run_exchange(
                 agent,
                 &self.scope,
-                (history, &mut staged),
+                (pending.turns(), &mut staged),
                 cancel,
                 previews,
                 control,
             )
             .await;
-        if let Ok(value) = &report.output {
-            self.state = staged;
-            self.turns.push(user);
-            self.turns
-                .push(Turn::Assistant(Reply::Final(value.clone())));
-            self.maintain_window();
+        match &report.output {
+            Ok(value) => {
+                let replay = self.runtime.supports_replay(agent);
+                if pending.commit(value, replay, self.runtime, &self.scope) {
+                    // Hidden outputs must not survive in an opaque provider cursor.
+                    staged.clear();
+                }
+                self.state = staged;
+                self.maintain_window();
+            }
+            Err(error) => pending.fail(report.status, error.clone()),
         }
         report
     }

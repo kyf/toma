@@ -178,15 +178,33 @@ impl InstancePool<'_> {
         tree.cancel = cancel.clone();
         let max_pairs = old.max_pairs().min(self.limits.max_pairs);
         root.session.max_pairs = max_pairs;
-        for pair in old
+        for (index, pair) in old
             .history()
             .iter()
+            .enumerate()
             .skip(old.history().len().saturating_sub(max_pairs))
         {
-            root.session.turns.push(Turn::User(pair.user.clone()));
-            root.session
+            let session = &mut root.session;
+            session.history.turns.push(Turn::User(pair.user.clone()));
+            if self.persist_tools && self.runtime.supports_replay(session.agent) {
+                let steps = old.tool_steps(index).ok_or(Error::Storage)?;
+                // Never load steps for a tool outside this template, even if the
+                // scoped runtime has such a tool. send_turn rechecks grants.
+                if steps.iter().all(|step| match step {
+                    Turn::Assistant(Reply::Call(c)) => {
+                        session.agent.definition.tools.contains(&c.name)
+                    }
+                    Turn::ToolResult { .. } => true,
+                    _ => false,
+                }) {
+                    session.history.turns.extend_from_slice(steps);
+                }
+            }
+            session
+                .history
                 .turns
                 .push(Turn::Assistant(Reply::Final(pair.answer.clone())));
+            session.history.record(vec![]);
         }
         root.control.check(key.scope())?;
         // A default ToolLoop always starts a user turn by offering its tools.
@@ -210,8 +228,21 @@ impl InstancePool<'_> {
             user: input.into(),
             answer: answer.clone(),
         });
+        let change = match exchange {
+            Some(exchange)
+                if self.persist_tools && !root.session.history.latest_model_steps().is_empty() =>
+            {
+                InstanceCommand::ParkWithTools {
+                    remaining,
+                    max_pairs,
+                    exchange,
+                    steps: root.session.history.latest_model_steps().to_vec(),
+                }
+            }
+            other => park(other),
+        };
         let saved = self
-            .commit_instance(store, key, Some(&claimed), park(exchange))
+            .commit_instance(store, key, Some(&claimed), change)
             .await;
         match saved {
             Ok(state) => Ok(WakeReport { state, report }),

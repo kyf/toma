@@ -8,6 +8,7 @@
 | [销售和教育本地检查](business-acceptance/README.md) | `cargo run --locked -p toma-business-acceptance` |
 | [按步骤查看计划、Skill 和工具执行](plan-trace/main.rs) | `python3 scripts/trace.py --demo plan` |
 | [按需发现工具和并发查询订单](order-lookup/main.rs) | `cargo run --locked -p toma --example order-lookup` |
+| [授权复用上一轮查询结果](session-history/main.rs) | `cargo run --locked -p toma --example session-history` |
 | [最小嵌入式应用](hello-agent/main.rs) | `cargo run --locked -p toma --example hello-agent` |
 | [从工具请求恢复执行](resumable-loop/README.md) | `cargo run --locked -p toma-storage-sqlite --example resumable-loop` |
 | [固定流程审批后创建跟进单](write-workflow/README.md) | `cargo run --locked -p toma-storage-sqlite --example write-workflow` |

@@ -11,7 +11,7 @@ pub(super) struct AutoCompact {
 }
 impl Session<'_> {
     pub fn context_stats(&self) -> Result<ContextStats> {
-        toma_context::stats(&self.turns)
+        toma_context::stats(&self.history.turns)
     }
     /// A fork inherits the authenticated scope and visible history. It always
     /// starts a fresh provider chain.
@@ -20,7 +20,7 @@ impl Session<'_> {
             runtime: self.runtime,
             agent: self.agent,
             scope: self.scope.clone(),
-            turns: self.turns.clone(),
+            history: self.history.fork(),
             state: ModelState::default(),
             max_pairs: self.max_pairs,
             auto_compact: self.auto_compact.clone(),
@@ -28,11 +28,8 @@ impl Session<'_> {
     }
     /// Remove whole pairs. Does not reverse an operation or delete remote data.
     pub fn rewind(&mut self, pairs: usize) -> Result<()> {
-        let n = (self.turns.len() / 2)
-            .checked_sub(pairs)
-            .ok_or(Error::InvalidInput)?;
+        self.history.rewind(pairs)?;
         if pairs > 0 {
-            self.turns.truncate(n * 2);
             self.state.clear();
         }
         Ok(())
@@ -43,8 +40,13 @@ impl Session<'_> {
         max_bytes: usize,
         summarize: impl FnOnce(&[Turn]) -> Result<String>,
     ) -> Result<ContextStats> {
-        let stats = toma_context::compact(&mut self.turns, keep_recent, max_bytes, summarize)?;
+        if self.history.restrict(self.runtime, &self.scope) {
+            self.state.clear();
+        }
+        let stats =
+            toma_context::compact(&mut self.history.turns, keep_recent, max_bytes, summarize)?;
         self.state.clear();
+        self.history.compacted(keep_recent);
         Ok(stats)
     }
     /// Try a bounded local summary after successful delivery and before eviction.
@@ -73,8 +75,8 @@ impl Session<'_> {
     }
     pub(super) fn maintain_window(&mut self) {
         if let Some(options) = self.auto_compact.clone()
-            && self.turns.len() / 2 >= options.keep + 2
-            && (self.turns.len() / 2 > self.max_pairs
+            && self.history.len() >= options.keep + 2
+            && (self.history.len() > self.max_pairs
                 || self
                     .context_stats()
                     .is_ok_and(|s| s.bytes >= options.threshold))
@@ -84,8 +86,8 @@ impl Session<'_> {
                 (options.summarize)(turns)
             });
         }
-        if self.turns.len() / 2 > self.max_pairs {
-            self.turns.drain(..2);
+        if self.history.len() > self.max_pairs {
+            self.history.evict();
             self.state.clear();
         }
     }

@@ -217,7 +217,7 @@ impl InstancePool<'_> {
                 root.session.agent,
                 key.scope(),
                 (
-                    state.history().to_vec(),
+                    &mut state.history().to_vec(),
                     &mut toma_model::ModelState::default(),
                 ),
                 cancel,

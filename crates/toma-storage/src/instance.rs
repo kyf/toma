@@ -3,7 +3,7 @@ use super::{MAX_CHECKPOINT_BYTES, valid};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use toma_core::{Error, Result, Scope};
+use toma_core::{Error, Result, Scope, Turn, validate_tool_steps};
 
 /// A durable, host-assigned ID scoped to one trusted tenant, subject and session.
 #[derive(Clone, Hash, PartialEq, Eq)]
@@ -127,6 +127,13 @@ pub enum InstanceCommand {
         max_pairs: usize,
         exchange: Option<Exchange>,
     },
+    /// Opt-in, successful delivery with correlated tool steps in the same CAS.
+    ParkWithTools {
+        remaining: u32,
+        max_pairs: usize,
+        exchange: Exchange,
+        steps: Vec<Turn>,
+    },
     Close,
     CloseInterrupted {
         actor: String,
@@ -165,6 +172,9 @@ struct Record {
     revision: u64,
     phase: InstancePhase,
     history: Vec<Exchange>,
+    // When present, this vector is aligned with the public exchanges, including empty entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tool_history: Vec<Vec<Turn>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pending: Option<Pending>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +323,11 @@ impl InstanceState {
     pub fn max_pairs(&self) -> usize {
         self.0.max_pairs
     }
+    /// Sensitive host-only payload. Never part of Debug, public answers or events.
+    pub fn tool_steps(&self, index: usize) -> Option<&[Turn]> {
+        self.0.history.get(index)?;
+        Some(self.0.tool_history.get(index).map_or(&[], Vec::as_slice))
+    }
     pub fn history(&self) -> &[Exchange] {
         &self.0.history
     }
@@ -406,6 +421,7 @@ impl InstanceState {
             && a.remaining == b.remaining
             && a.max_pairs == b.max_pairs
             && a.history == b.history
+            && a.tool_history == b.tool_history
             && a.pending == b.pending
             && a.receipts == b.receipts
             && a.interruption == b.interruption
@@ -426,6 +442,27 @@ impl InstanceState {
             return Err(Error::Storage);
         }
         let revision = expected.checked_add(1).ok_or(Error::Storage)?;
+        let (change, steps) = match change {
+            InstanceCommand::ParkWithTools {
+                remaining,
+                max_pairs,
+                exchange,
+                steps,
+            } => {
+                if steps.is_empty() || validate_tool_steps(&steps).is_err() {
+                    return Err(Error::InvalidInput);
+                }
+                (
+                    InstanceCommand::Park {
+                        remaining,
+                        max_pairs,
+                        exchange: Some(exchange),
+                    },
+                    steps,
+                )
+            }
+            other => (other, vec![]),
+        };
         let record = match (current, change) {
             (
                 None,
@@ -453,6 +490,7 @@ impl InstanceState {
                     revision,
                     phase: InstancePhase::Sleeping,
                     history: Vec::new(),
+                    tool_history: Vec::new(),
                     pending: None,
                     receipts: Vec::new(),
                     interruption: None,
@@ -531,7 +569,21 @@ impl InstanceState {
                     DeliveryStatus::Failed
                 });
                 if let Some(exchange) = exchange {
+                    if !steps.is_empty() || !record.tool_history.is_empty() {
+                        record
+                            .tool_history
+                            .resize_with(record.history.len(), Vec::new);
+                        record.tool_history.push(steps);
+                    }
                     record.history.push(exchange);
+                }
+                let drop_count = record.history.len().saturating_sub(max_pairs);
+                record.history.drain(..drop_count);
+                if !record.tool_history.is_empty() {
+                    record.tool_history.drain(..drop_count);
+                    if record.tool_history.iter().all(Vec::is_empty) {
+                        record.tool_history.clear();
+                    }
                 }
                 record
                     .history
@@ -546,6 +598,7 @@ impl InstanceState {
                     phase: InstancePhase::Closed,
                     remaining: 0,
                     history: Vec::new(),
+                    tool_history: Vec::new(),
                     ..old.0.clone()
                 };
                 record.acknowledge(DeliveryStatus::Withdrawn);
@@ -568,6 +621,7 @@ impl InstanceState {
                     phase: InstancePhase::Closed,
                     remaining: 0,
                     history: Vec::new(),
+                    tool_history: Vec::new(),
                     interruption: Some(InterruptionReview {
                         actor,
                         evidence,
@@ -631,6 +685,12 @@ impl InstanceState {
             || r.expires_at_ms == 0
             || !(1..=1024).contains(&r.max_pairs)
             || r.history.len() > r.max_pairs
+            || (!r.tool_history.is_empty()
+                && (r.tool_history.len() != r.history.len()
+                    || r.tool_history.iter().all(Vec::is_empty)
+                    || r.tool_history
+                        .iter()
+                        .any(|steps| validate_tool_steps(steps).is_err())))
             || (r.phase == InstancePhase::Processing && r.remaining == 0)
             || (r.phase == InstancePhase::Closed && (r.remaining != 0 || !r.history.is_empty()))
         {

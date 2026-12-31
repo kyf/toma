@@ -30,6 +30,7 @@ check_example toma hello-agent '"Hello, Toma"'
 check_example toma stream-agent 'accepted "Hello streaming Toma"'
 check_example toma custom-tool '"days_inactive":16'
 check_example toma order-lookup 'order=7 paid=true shipped=true steps=7 fixture_tokens=150'
+check_example toma session-history 'total=98000 average=3062.5 lookups=1 chat_messages=4'
 check_example toma plan-trace "plan=completed steps=14"
 python3 scripts/check_trace.py
 check_example toma fixed-workflow $'order-7 4 steps "route=review"\norder-8 4 steps "route=standard"'

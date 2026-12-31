@@ -10,6 +10,8 @@
 
 [运行时改进与 Codex 源码对照](docs/architecture/codex-runtime.md)介绍会话分支和摘要、按需工具发现、只读并发、计划进度、模型能力配置及实际 Token 统计。运行 `cargo run --locked -p toma --example order-lookup` 可离线验证[订单查询](examples/order-lookup/main.rs)。
 
+[会话历史示例](docs/guides/session-history.md)演示两轮提问只查一次订单，并分别读取对话和工具执行过程。
+
 ## 第一次运行
 
 使用带 Cargo、rustfmt、Clippy 的稳定版 Rust。首次获取依赖需要联网。首次运行的客户查询示例不使用外部模型服务、密钥或数据库。运行完整工作区检查还需要能编译内置 SQLite 的 C 工具链。

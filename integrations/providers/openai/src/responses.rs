@@ -134,8 +134,8 @@ fn encode_for(
 ) -> Result<Value> {
     let mut input = Vec::new();
     let mut outstanding = None;
-    let mut seen = HashSet::new();
-    for turn in req.history {
+    let aliases = super::history_aliases(req.history)?;
+    for (i, turn) in req.history.iter().enumerate() {
         if outstanding.is_some() && !matches!(turn, Turn::ToolResult { .. }) {
             return Err(Error::Protocol);
         }
@@ -144,15 +144,15 @@ fn encode_for(
             Turn::User(s)=>json!({"role":"user","content":s}),
             Turn::Assistant(Reply::Final(value))=> json!({"role":"assistant","content":value.as_str().map(str::to_owned).unwrap_or_else(||value.to_string())}),
             Turn::Assistant(Reply::Call(c))=>{
-                if !function_name(&c.name) || c.id.trim().is_empty() || !c.arguments.is_object() || !seen.insert(&c.id) {
+                if !function_name(&c.name) || c.id.trim().is_empty() || !c.arguments.is_object() {
                     return Err(Error::Protocol);
                 }
                 outstanding=Some(&c.id);
-                json!({"type":"function_call","name":c.name,"arguments":c.arguments.to_string(),"call_id":c.id})
+                json!({"type":"function_call","name":c.name,"arguments":c.arguments.to_string(),"call_id":aliases.get(&i).unwrap_or(&c.id)})
             }
             Turn::ToolResult{call_id,output}=>{
                 if outstanding.take()!=Some(call_id) {return Err(Error::Protocol);}
-                json!({"type":"function_call_output","call_id":call_id,"output":output.to_string()})
+                json!({"type":"function_call_output","call_id":aliases.get(&i).unwrap_or(call_id),"output":output.to_string()})
             }
         });
     }

@@ -114,6 +114,50 @@ fn function_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
+/// Some compatible endpoints restart call numbering each exchange. Keep the
+/// newest ID verbatim for continuations. Rename only older pairs on the wire.
+fn history_aliases(turns: &[Turn]) -> Result<std::collections::HashMap<usize, String>> {
+    use std::collections::{HashMap, HashSet};
+    let mut aliases = HashMap::new();
+    let used: HashSet<&str> = turns
+        .iter()
+        .filter_map(|turn| match turn {
+            Turn::Assistant(Reply::Call(c)) => Some(c.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut seen = HashSet::new();
+    let mut current = HashSet::new();
+    let mut suffix = 0usize;
+    for (i, turn) in turns.iter().enumerate().rev() {
+        match turn {
+            Turn::User(_) | Turn::UserParts(_) => current.clear(),
+            Turn::Assistant(Reply::Call(c)) => {
+                if !current.insert(&c.id) {
+                    return Err(Error::Protocol);
+                }
+                if seen.insert(&c.id) {
+                    continue;
+                }
+                if !matches!(turns.get(i+1),Some(Turn::ToolResult{call_id,..}) if *call_id==c.id) {
+                    return Err(Error::Protocol);
+                }
+                loop {
+                    let alias = format!("toma_history_{suffix}");
+                    suffix += 1;
+                    if !used.contains(alias.as_str()) {
+                        aliases.insert(i, alias.clone());
+                        aliases.insert(i + 1, alias);
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(aliases)
+}
+
 fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
     if req
         .tools
@@ -126,14 +170,15 @@ fn encode(model: &str, req: ModelRequest<'_>) -> Result<Value> {
     if !req.instructions.is_empty() {
         messages.push(json!({"role":"developer","content":req.instructions}));
     }
-    for turn in req.history {
+    let aliases = history_aliases(req.history)?;
+    for (i, turn) in req.history.iter().enumerate() {
         messages.push(match turn {
             Turn::UserParts(parts)=>json!({"role":"user","content":content::parts(parts,false)?}),
             Turn::User(text)=>json!({"role":"user","content":text}),
             Turn::Assistant(Reply::Call(c))=>json!({"role":"assistant","tool_calls":[{
-                "type":"function","id":c.id,"function":{"name":c.name,"arguments":c.arguments.to_string()}
+                "type":"function","id":aliases.get(&i).unwrap_or(&c.id),"function":{"name":c.name,"arguments":c.arguments.to_string()}
             }]}),
-            Turn::ToolResult{call_id,output}=>json!({"role":"tool","tool_call_id":call_id,"content":output.to_string()}),
+            Turn::ToolResult{call_id,output}=>json!({"role":"tool","tool_call_id":aliases.get(&i).unwrap_or(call_id),"content":output.to_string()}),
             Turn::Assistant(Reply::Final(v))=>json!({"role":"assistant","content":v.as_str().map(str::to_owned).unwrap_or_else(||v.to_string())}),
         });
     }
