@@ -138,9 +138,12 @@ impl History {
         changed
     }
 
-    pub fn latest_model_steps(&self) -> &[Turn] {
+    // A sleeping instance discards this session after a successful delivery.
+    // Move just the latest replayable steps into the checkpoint command.
+    pub fn into_latest_model_steps(mut self) -> Vec<Turn> {
         let start = self.end(self.len() - 1);
-        &self.turns[start + 1..self.turns.len() - 1]
+        self.turns.pop(); // validated answer
+        self.turns.split_off(start + 1)
     }
 
     pub fn begin(&mut self, input: Turn, capacity: usize) -> Pending<'_> {

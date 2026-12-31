@@ -229,14 +229,17 @@ impl InstancePool<'_> {
             answer: answer.clone(),
         });
         let change = match exchange {
-            Some(exchange)
-                if self.persist_tools && !root.session.history.latest_model_steps().is_empty() =>
-            {
-                InstanceCommand::ParkWithTools {
-                    remaining,
-                    max_pairs,
-                    exchange,
-                    steps: root.session.history.latest_model_steps().to_vec(),
+            Some(exchange) if self.persist_tools => {
+                let steps = std::mem::take(&mut root.session.history).into_latest_model_steps();
+                if steps.is_empty() {
+                    park(Some(exchange))
+                } else {
+                    InstanceCommand::ParkWithTools {
+                        remaining,
+                        max_pairs,
+                        exchange,
+                        steps,
+                    }
                 }
             }
             other => park(other),

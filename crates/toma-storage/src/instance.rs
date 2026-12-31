@@ -586,9 +586,6 @@ impl InstanceState {
                     }
                 }
                 record
-                    .history
-                    .drain(..record.history.len().saturating_sub(max_pairs));
-                record
             }
             (Some(old), InstanceCommand::Close)
                 if matches!(old.phase(), InstancePhase::Sleeping | InstancePhase::Queued) =>
