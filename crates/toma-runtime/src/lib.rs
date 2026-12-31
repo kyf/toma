@@ -3,7 +3,7 @@ mod agent;
 mod budget;
 mod conversation;
 mod history;
-pub use history::{Attempt, ExchangeView};
+pub use history::{Attempt, ExchangeView, ToolPreview};
 mod diagnostics;
 mod discovery;
 mod payload;

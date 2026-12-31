@@ -242,3 +242,55 @@ async fn owned_multimodal_input_keeps_the_same_allocation_across_requests() -> R
     s.send("follow up").await.output?;
     Ok(())
 }
+
+#[tokio::test]
+async fn previews_mask_before_trimming_and_leave_raw_steps_unchanged() -> Result<()> {
+    struct Sensitive;
+    #[async_trait]
+    impl DynTool for Sensitive {
+        fn spec(&self) -> Result<ToolSpec> {
+            Orders::default().spec()
+        }
+        async fn call(&self, _: &Scope, _: Value) -> Result<Value> {
+            Ok(json!({"api_key":"sensitive", "body":"长".repeat(300), "password":"hidden"}))
+        }
+    }
+    let rt = Runtime::new(Orders::default())
+        .tool(Sensitive)?
+        .redact_log_secret("opaque")?;
+    let agent = agent()?;
+    let mut s = rt.session(&agent, scope(), 1)?;
+    s.send("opaque").await.output?;
+    let exchange = s.exchanges().next().unwrap();
+    let preview = exchange.tool_previews().next().unwrap();
+    assert_eq!(preview.name, "orders");
+    assert_eq!(preview.arguments, r#"{"key":"*"}"#);
+    assert!(preview.result.len() <= 512 && preview.result.contains("truncated"));
+    assert!(!preview.result.contains("sensitive") && !preview.result.contains("hidden"));
+    assert!(
+        matches!(&exchange.steps[1], Turn::ToolResult{output,..} if output["api_key"]=="sensitive")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn revoking_in_token_estimator_stops_dispatch_after_authorized_projection() -> Result<()> {
+    let granted = Arc::new(AtomicBool::new(true));
+    let check = granted.clone();
+    let orders = Orders::default();
+    let rt = runtime(&orders)?
+        .tool_replay(2, move |_, _| check.load(SeqCst))?
+        .token_counter("default", 128, 16, move |req| {
+            if matches!(req.history.last(),Some(Turn::User(t)) if t=="count") {
+                granted.store(false, SeqCst);
+            }
+            Ok(req.history.len())
+        })?;
+    let agent = agent()?;
+    let mut s = rt.session(&agent, scope(), 2)?;
+    s.send("lookup").await.output?;
+    assert_eq!(s.send("count").await.output, Err(Error::Denied));
+    assert_eq!(s.send("count").await.output?, 0);
+    assert_eq!(orders.calls.load(SeqCst), 1);
+    Ok(())
+}

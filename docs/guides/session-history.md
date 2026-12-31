@@ -12,6 +12,7 @@ cargo run --locked -p toma --example session-history
 |---|---|---|
 | `session.messages()` | 每轮的用户输入和通过输出校验的最终结果 | 常规聊天展示 |
 | `session.exchanges()` | 按时间顺序借用每轮的 `input`、`steps` 和 `answer` | 经授权的工具过程详情 |
+| `exchange.tool_previews()` | 逐项返回工具名和脱敏后的参数、结果预览，每个正文字段最多 512 字节 | 受信宿主按权限展开详情 |
 | `session.attempts()` | 中断、超时或包含工具步骤的失败尝试，含状态、错误和当时已记录的输入与工具步骤 | 仅供宿主排查，永不送进后续模型请求 |
 | `session.context_stats()` | 本地模型历史的完整轮数和 JSON 字节数 | 不含私有步骤和失败尝试，实际请求还会按预算裁剪 |
 

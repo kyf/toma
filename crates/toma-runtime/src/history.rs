@@ -7,9 +7,37 @@ use std::collections::VecDeque;
 /// A successful exchange. Only the input and validated answer are chat messages.
 /// Steps are sensitive, unredacted data for the authenticated host.
 pub struct ExchangeView<'a> {
+    runtime: &'a Runtime,
     pub input: &'a Turn,
     pub steps: &'a [Turn],
     pub answer: &'a Turn,
+}
+
+/// Opt-in, bounded preview for a trusted application. Values are display text,
+/// not executable JSON. Access control for business data remains with the host.
+pub struct ToolPreview {
+    pub name: String,
+    pub arguments: String,
+    pub result: String,
+}
+
+impl ExchangeView<'_> {
+    /// Mask credentials before shortening the displayed text. Do not expose
+    /// provider-assigned call IDs or the raw payloads via this view.
+    pub fn tool_previews(&self) -> impl Iterator<Item = ToolPreview> + '_ {
+        let mask = payload::Payload(self.runtime);
+        self.steps.windows(2).filter_map(move |pair| match pair {
+            [
+                Turn::Assistant(Reply::Call(call)),
+                Turn::ToolResult { call_id, output },
+            ] if *call_id == call.id => Some(ToolPreview {
+                name: mask.label(&call.name),
+                arguments: mask.preview(&call.arguments),
+                result: mask.preview(output),
+            }),
+            _ => None,
+        })
+    }
 }
 
 /// A non-delivered exchange, never replayed to a model or included in a summary.
@@ -136,6 +164,7 @@ impl Session<'_> {
             let start = self.history.end(i);
             let turns = &self.history.turns[start..entry.end];
             ExchangeView {
+                runtime: self.runtime,
                 input: &turns[0],
                 steps: if entry.private.is_empty() {
                     &turns[1..turns.len() - 1]

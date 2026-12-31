@@ -24,8 +24,8 @@ pub use toma_runtime::{
     FlushReport, InstanceCursor, InstanceLimits, InstancePool, InstanceQuota, LogControl,
     LoopApproval, LoopReport, ModelBudget, PlanItem, PlanStatus, PlanUpdate, Preview, QueuedEvent,
     QueuedPage, Runtime, Session, StagedEvent, StagedPage, StoredTeam, TaskStatus, Team,
-    TemplateId, TokenBudget, TokenRates, WakeReport, WorkflowApproval, WorkflowReport, WriteRun,
-    init_logging, init_logging_from_env,
+    TemplateId, TokenBudget, TokenRates, ToolPreview, WakeReport, WorkflowApproval, WorkflowReport,
+    WriteRun, init_logging, init_logging_from_env,
 };
 pub use toma_sandbox::{
     ProcessBackend, ProcessIsolation, ProcessJob, ProcessLimits, ProcessPipes, ProcessSupervisor,
